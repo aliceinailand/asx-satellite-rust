@@ -5,15 +5,21 @@
    Copper remains only in CREDITS.md (MIT).
 */
 
+/* FORCE: Black text on white background during startup (before tint_css runs) */
+* {
+    background-color: #FFFFFF !important;
+    color: #000000 !important;
+}
+
 /* —— Cosmic (dark) + Light (lilac paper) via prefers-color-scheme / libadwaita —— */
 window,
 .copper-root,
 window.copper {
     /* Light · Lilac paper (default before dark media) */
-    --asx-canvas: #F7F4FC;
+    --asx-canvas: #FFFFFF;
     --asx-panel: #FFFFFF;
     --asx-border: #D4C4EF;
-    --asx-text: #1A1228;
+    --asx-text: #000000;
     --asx-text-muted: #4A3F63;
     --asx-brand: #6D28D9;
     --asx-action: #6D28D9;
@@ -52,19 +58,24 @@ window.copper {
 
 /* Default copper colors (before tint_css dynamically applies per-space tints).
    These are overridden by tint_css() once a space is loaded. */
-@define-color copper_ground #F7F4FC;
-@define-color copper_ink #1A1228;
+@define-color copper_ground #FFFFFF;
+@define-color copper_ink #000000;
 @define-color copper_accent #6D28D9;
 
 @media (prefers-color-scheme: dark) {
+    * {
+        background-color: #000000 !important;
+        color: #FFFFFF !important;
+    }
+
     window,
     .copper-root,
     window.copper {
         /* Cosmic — night instrument */
-        --asx-canvas: #0A0809;
-        --asx-panel: #13111A;
+        --asx-canvas: #000000;
+        --asx-panel: #000000;
         --asx-border: #2D1B4E;
-        --asx-text: #E8E6F0;
+        --asx-text: #FFFFFF;
         --asx-text-muted: #C4BFD4;
         --asx-brand: #A78BFA;
         --asx-action: #7C3AED;
@@ -76,8 +87,8 @@ window.copper {
     }
 
     /* Dark mode copper color defaults */
-    @define-color copper_ground #0A0809;
-    @define-color copper_ink #E8E6F0;
+    @define-color copper_ground #000000;
+    @define-color copper_ink #FFFFFF;
     @define-color copper_accent #A78BFA;
     }
 }
