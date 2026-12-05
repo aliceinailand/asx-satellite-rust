@@ -50,6 +50,12 @@ window.copper {
     font-family: "IBM Plex Sans", "Inter", system-ui, sans-serif;
 }
 
+/* Default copper colors (before tint_css dynamically applies per-space tints).
+   These are overridden by tint_css() once a space is loaded. */
+@define-color copper_ground #F7F4FC;
+@define-color copper_ink #1A1228;
+@define-color copper_accent #6D28D9;
+
 @media (prefers-color-scheme: dark) {
     window,
     .copper-root,
@@ -67,6 +73,12 @@ window.copper {
         --asx-data: #22D3EE;
         --asx-pass: #34D399;
         --asx-fail: #F87171;
+    }
+
+    /* Dark mode copper color defaults */
+    @define-color copper_ground #0A0809;
+    @define-color copper_ink #E8E6F0;
+    @define-color copper_accent #A78BFA;
     }
 }
 
