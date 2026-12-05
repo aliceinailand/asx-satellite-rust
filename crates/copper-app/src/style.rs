@@ -28,6 +28,12 @@ pub fn load_asx_palette() {
 
 /// The stylesheet that does not change.
 pub const BASE: &str = r#"
+/* FORCE: Black on white until tint_css() runs */
+window, .copper-root, .copper-root * {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+
 window.copper { background: transparent; }
 .copper-root { background-color: @copper_ground; color: @copper_ink; }
 
