@@ -162,6 +162,20 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     // Build-embedded release notes (changelogs/*.md via build.rs).
     page.add(&crate::changelog::about_group(shell));
     crate::addons::updates::attach(shell, &page); // Addons: "Update available" for addons, Flatpak too
+    
+    // Feedback group
+    let feedback_group = group(Some("Feedback"));
+    let feedback_btn = crate::features::settings::button(
+        "Send Feedback…",
+        false
+    );
+    let window = shell.window().clone();
+    feedback_btn.connect_clicked(move |_| {
+        crate::features::feedback::show(&window, true);
+    });
+    feedback_group.add(&feedback_btn);
+    page.add(&feedback_group);
+    
     let view = Rc::new(View {
         group: g.downgrade(),
         rows: RefCell::default(),
