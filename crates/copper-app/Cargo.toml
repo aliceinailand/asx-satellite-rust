@@ -46,6 +46,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 # RDAP / sitemap HEAD (workspace crate; rustls + json).
 reqwest.workspace = true
+chrono.workspace = true
+directories.workspace = true
 # Memory allocator.
 mimalloc.workspace = true
 # Crash-report backtrace fingerprint (dedup).
