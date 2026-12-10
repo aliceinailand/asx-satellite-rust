@@ -8,6 +8,9 @@
 
 use std::process::ExitCode;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     // Everything shared reads "this build" from here (copper_core::version).
     copper_core::version::set_app(env!("CARGO_PKG_VERSION"));

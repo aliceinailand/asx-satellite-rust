@@ -46,6 +46,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 # RDAP / sitemap HEAD (workspace crate; rustls + json).
 reqwest.workspace = true
+# Memory allocator.
+mimalloc.workspace = true
 # Crash-report backtrace fingerprint (dedup).
 sha2 = "0.10"
 # Only the runtime-agnostic channels (`tokio::sync`): the control API is

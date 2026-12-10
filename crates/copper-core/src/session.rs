@@ -96,7 +96,7 @@ pub struct Space {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ledger_root: String,
     /// ASX ops ceiling (default 1000 for new containers).
-    #[serde(default = "default_ops_ceiling")]
+    #[serde(default = "default_ops_ceiling", skip_serializing_if = "is_default_ops_ceiling")]
     pub ops_ceiling: u32,
     /// 0…1 on the colour wheel; `None` is plain grey.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,6 +125,10 @@ pub struct Space {
 
 fn default_ops_ceiling() -> u32 {
     1000
+}
+
+fn is_default_ops_ceiling(val: &u32) -> bool {
+    *val == default_ops_ceiling()
 }
 
 impl Space {
