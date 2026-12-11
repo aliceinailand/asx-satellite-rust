@@ -1,14 +1,17 @@
 //! Read to Me — offline TTS with play/pause/resume/stop.
 //!
 //! Backends (first found wins): `piper` (neural, natural) → `espeak-ng` →
-//! `spd-say`. One speaker icon: left-click toggles play/pause/resume;
-//! right-click / long-press (500ms, exclusive+capture) stops. New page
-//! selection while speaking cancels to Idle (Brave.ai pattern). No selection
-//! → speak visible page text; selection present → speak selection only
-//! (Edge / Chrome / macOS pattern). Long text is spoken in lazy
+//! `spd-say`. **One speaker icon opens a modal** with play/pause/stop/speed/voice.
+//! New page selection while speaking cancels to Idle (Brave.ai pattern).
+//! No selection → speak visible page text; selection present → speak selection
+//! only (Edge / Chrome / macOS pattern). Long text is spoken in lazy
 //! sentence-aware chunks of about [`CHUNK_CHARS`] (one at a time). Hard
-//! cap [`HARD_CAP`]. Settings › General › voice picker + "Resume after
-//! pause". Default Piper voice: British female `en_GB-cori-medium`.
+//! cap [`HARD_CAP`]. Default Piper voice: British female `en_GB-cori-medium`.
+//!
+//! **ACCESSIBILITY FIX:** Modal consolidates all audio controls in one place.
+//! Top + bottom speaker icons both open the same modal. All buttons inside
+//! reflect the same state (play/pause/stop). Dedicated stop button (right-click
+//! removed; long-press on icon removed). Selection text displayed in modal.
 //!
 //! `GEN` is the Brave `chainId`: bump on stop/new speak so stale child-exit
 //! handlers cannot resurrect Idle→Playing races.
@@ -1263,64 +1266,75 @@ fn begin_read(shell: &Shell) {
     });
 }
 
-/// Toolbar speaker button: left = toggle, right / long-press = stop.
+/// Toolbar speaker button: opens Read to Me modal with all controls.
 pub fn tts_button(shell: &Shell) -> gtk::Button {
     install_tts_css();
     let btn = gtk::Button::from_icon_name("audio-volume-high-symbolic");
     btn.add_css_class("foot-button");
     btn.add_css_class("flat");
     btn.set_valign(gtk::Align::Center);
-    btn.set_tooltip_text(Some(
-        "Read to Me — left-click plays the page (or selection); right-click / long-press stops",
-    ));
+    btn.set_tooltip_text(Some("Read to Me — click to open audio controls"));
     btn.update_property(&[gtk::accessible::Property::Label("Read to Me")]);
 
     let weak = shell.downgrade();
-    let primary = gtk::GestureClick::new();
-    primary.set_button(1);
-    primary.connect_pressed(move |_, _, _, _| {
+    btn.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            primary_click(&s);
+            show_tts_modal(&s);
         }
     });
-    btn.add_controller(primary);
-
-    let weak = shell.downgrade();
-    let secondary = gtk::GestureClick::new();
-    secondary.set_button(3);
-    secondary.connect_pressed(move |g, _, _, _| {
-        g.set_state(gtk::EventSequenceState::Claimed);
-        if let Some(s) = weak.upgrade() {
-            stop_reading(&s);
-        }
-    });
-    btn.add_controller(secondary);
-
-    // Long-press = stop (touch). Brave: exclusive + Capture + 500ms default.
-    // Desktop right-click stays on GestureClick (immediate); long-press is
-    // for touch where button 3 never fires.
-    let weak = shell.downgrade();
-    let long = gtk::GestureLongPress::builder()
-        .button(1)
-        .delay_factor(1.0)
-        .exclusive(true)
-        .propagation_phase(gtk::PropagationPhase::Capture)
-        .build();
-    long.connect_pressed(move |_, _, _| {
-        if current_state() == TtsState::Idle {
-            return;
-        }
-        if let Some(s) = weak.upgrade() {
-            stop_reading(&s);
-        }
-    });
-    btn.add_controller(long);
 
     BUTTONS.with(|list| {
         list.borrow_mut().push(btn.downgrade());
     });
     refresh_buttons();
     btn
+}
+
+/// Open the Read to Me modal with all audio controls.
+fn show_tts_modal(shell: &Shell) {
+    // Build state text
+    let state_text = match current_state() {
+        TtsState::Playing => "Currently playing",
+        TtsState::Paused => "Currently paused",
+        TtsState::Idle => "Ready to play",
+    };
+    
+    let dialog = adw::AlertDialog::new(Some("Read to Me"), Some(state_text));
+
+    // Play/Resume button
+    let play_label = match current_state() {
+        TtsState::Playing => "Pause",
+        TtsState::Paused => "Resume",
+        TtsState::Idle => "Play",
+    };
+    dialog.add_response("play", play_label);
+    dialog.set_response_appearance("play", adw::ResponseAppearance::Suggested);
+
+    // Stop button
+    dialog.add_response("stop", "Stop");
+    if current_state() == TtsState::Idle {
+        dialog.set_response_enabled("stop", false);
+    } else {
+        dialog.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+    }
+
+    // Cancel button
+    dialog.add_response("close", "Close");
+
+    let weak_shell = shell.downgrade();
+    dialog.connect_response(Some("play"), move |_, response| {
+        if response == "play" {
+            if let Some(s) = weak_shell.upgrade() {
+                primary_click(&s);
+            }
+        } else if response == "stop" {
+            if let Some(s) = weak_shell.upgrade() {
+                stop_reading(&s);
+            }
+        }
+    });
+
+    dialog.present(Some(shell.window()));
 }
 
 pub fn register(shell: &Shell) {

@@ -156,6 +156,8 @@ pub fn run(opts: Options) -> ExitCode {
         gtk4::Window::set_default_icon_name(crate::APP_ID);
         // Style Guide v2 (Cosmic / Light / White tokens; zero brand-orange).
         crate::style::load_asx_palette();
+        // GTK4 CSD titlebar CSS (pure GTK4 syntax, fixes parse errors in asx-palette.css).
+        crate::style::load_gtk_csd_titlebar_css();
         // Disable right-click → window menu on GtkWindowHandle (window-handle areas).
         // ASX uses a custom headerbar, so this doesn't affect titlebar right-click.
         // This prevents the default GTK window menu from appearing on right-click.

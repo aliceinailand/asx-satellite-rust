@@ -11,6 +11,41 @@ use crate::spaces::colour::{Palette, Rgb, Theme, Tint};
 /// Style Guide v2 token sheet (Cosmic / Light / White). Loaded at startup.
 pub const ASX_PALETTE: &str = include_str!("style/asx-palette.css");
 
+/// GTK4 Client-Side Decorations (CSD) titlebar styling. Pure GTK4 CSS, no variables.
+/// Loaded after ASX_PALETTE to override with valid GTK4 syntax.
+pub const GTK_CSD_TITLEBAR: &str = r#"
+/* GTK4 Client-Side Decorations titlebar — Alison Scorpion colors */
+headerbar,
+headerbar.titlebar,
+.titlebar {
+  background-color: #0A0809;
+  color: #A78BFA;
+  border-bottom: 1px solid #2D1B4E;
+}
+
+headerbar.titlebar button.titlebutton,
+.titlebar button.titlebutton {
+  color: #A78BFA;
+  background-color: transparent;
+  border: none;
+  padding: 4px 8px;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+headerbar.titlebar button.titlebutton:hover,
+.titlebar button.titlebutton:hover {
+  color: #C8A35A;
+  background-color: rgba(167, 139, 250, 0.1);
+}
+
+headerbar.titlebar button.titlebutton:active,
+.titlebar button.titlebutton:active {
+  color: #22D3EE;
+  background-color: rgba(167, 139, 250, 0.15);
+}
+"#;
+
 /// Load Alison Scorpion Production Style Guide v2 CSS for the display.
 pub fn load_asx_palette() {
     let Some(display) = gtk4::gdk::Display::default() else {
@@ -23,6 +58,21 @@ pub fn load_asx_palette() {
         &display,
         &provider,
         gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 10,
+    );
+}
+
+/// Load GTK4 CSD titlebar CSS (pure GTK4 syntax, overrides web CSS issues).
+pub fn load_gtk_csd_titlebar_css() {
+    let Some(display) = gtk4::gdk::Display::default() else {
+        tracing::warn!("CSD titlebar CSS: no display yet");
+        return;
+    };
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string(GTK_CSD_TITLEBAR);
+    gtk4::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 20,
     );
 }
 
