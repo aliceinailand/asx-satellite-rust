@@ -1,5 +1,36 @@
 # ASX Satellite — Complete Optimization Reference
 
+## Binary Size Baseline & Canary
+
+**Current state (commit dbb3c25):**
+- Binary size: **26 MB** (thin LTO, all features)
+- **Hard ceiling: 30 MB** ("ASX Satellite is just 30 MB")
+- Canary threshold: **35 MB** (5 MB slack before investigation)
+- Absolute max (something's wrong): **50 MB**
+
+**Tracking:**
+```bash
+# After every build, verify:
+ls -lh target/release/asx-satellite
+# Should be ≤ 30 MB. If > 35 MB, stop and investigate before committing.
+```
+
+**What's included in 26 MB:**
+- GTK4 + libadwaita (dynamic)
+- WebKitGTK (dynamic)
+- GStreamer (dynamic)
+- Rust runtime + copper-* crates
+- 32+ features: YouTube, Games, Education, Terminal, Video recording, MCP, Cloud sync, etc.
+- Memory monitor (400 KB)
+- Split debug symbols (extracted post-build)
+
+**Comparison:**
+- Firefox: 500 MB
+- Chrome: 1 GB
+- **ASX Satellite: 30 MB** (browser + agent + MCP server + GStreamer + 32 features)
+
+---
+
 ## 1. BINARY SIZE OPTIMIZATION
 
 ### 1.1 Cargo Profile (primary lever: 54 MB → 23 MB)

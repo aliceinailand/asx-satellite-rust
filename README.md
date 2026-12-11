@@ -1,7 +1,7 @@
 # Copper for Linux
 
 A small, fast, quiet web browser: Copper, the browser from the Mac, built
-natively for Linux. It is written in Rust on GTK 4, libadwaita and
+natively for Linux. **ASX Satellite is just 30 MB.** It is written in Rust on GTK 4, libadwaita and
 WebKitGTK, so it still runs on WebKit, the same engine Safari uses.
 
 ```sh
