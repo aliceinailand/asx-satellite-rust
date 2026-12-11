@@ -284,6 +284,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -315,6 +316,7 @@ version = "0.8.5"
 dependencies = [
  "anyhow",
  "asx-fact",
+ "chrono",
  "copper-botpass",
  "copper-cloud",
  "copper-core",
@@ -326,6 +328,7 @@ dependencies = [
  "copper-pagejs",
  "copper-shell-core",
  "copper-shield",
+ "directories",
  "gdk4",
  "gio",
  "glib",

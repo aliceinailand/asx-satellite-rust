@@ -108,6 +108,8 @@ pub struct GtkView {
     window: adw::ApplicationWindow,
     ui: OnceCell<Ui>,
     registry: RefCell<Registry>,
+    /// Background WebViews: created but not shown to user (silent agent browsing)
+    background_views: RefCell<std::collections::HashMap<copper_core::TabId, copper_engine_webkitgtk::WebKitPage>>,
 }
 
 impl GtkView {
@@ -125,6 +127,7 @@ impl GtkView {
             window,
             ui: OnceCell::new(),
             registry: RefCell::new(Registry::default()),
+            background_views: RefCell::new(std::collections::HashMap::new()),
         }
     }
 
@@ -152,6 +155,26 @@ impl GtkView {
     /// What the lanes added: commands, settings pages, panels, menu items.
     pub fn registry(&self) -> &RefCell<Registry> {
         &self.registry
+    }
+
+    /// Store a background WebView (not shown to user)
+    pub fn add_background_view(&self, id: copper_core::TabId, page: copper_engine_webkitgtk::WebKitPage) {
+        self.background_views.borrow_mut().insert(id, page);
+    }
+
+    /// Remove and dispose a background WebView
+    pub fn remove_background_view(&self, id: &copper_core::TabId) -> Option<copper_engine_webkitgtk::WebKitPage> {
+        self.background_views.borrow_mut().remove(id)
+    }
+
+    /// Check if a tab is a background view
+    pub fn is_background_view(&self, id: &copper_core::TabId) -> bool {
+        self.background_views.borrow().contains_key(id)
+    }
+
+    /// Get a background WebView for operations (snapshot, click, type, etc.)
+    pub fn background_view(&self, id: &copper_core::TabId) -> Option<copper_engine_webkitgtk::WebKitPage> {
+        self.background_views.borrow().get(id).cloned()
     }
 }
 

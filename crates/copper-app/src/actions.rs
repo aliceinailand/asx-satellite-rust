@@ -321,7 +321,7 @@ pub fn register_core(shell: &Shell) {
     register_action(shell, "zoom-reset", &["<Control>0", "<Control>KP_0"], |s| {
         s.zoom(None)
     });
-    register_action(shell, "inspector", &["<Control><Shift>i", "F12"], |s| {
+    register_action(shell, "inspector", &["<Control><Shift>i", "<Control><Shift>j", "F12"], |s| {
         s.show_inspector()
     });
 

@@ -302,7 +302,9 @@ impl WebKitPage {
         if let Some(ua) = &opts.user_agent {
             settings.set_user_agent(Some(ua));
         }
-        settings.set_enable_developer_extras(opts.developer_extras);
+        // Always enable developer extras (Web Inspector): zero cost (~0 MB),
+        // inspector frontend is in the shared WebKitGTK library
+        settings.set_enable_developer_extras(true);
         settings.set_javascript_can_open_windows_automatically(opts.allow_script_popups);
         caps::enable(&settings);
 

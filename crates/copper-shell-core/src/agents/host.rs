@@ -87,6 +87,7 @@ pub fn tab_list<P: Platform>(shell: &Shell<P>) -> Vec<TabInfo> {
                 .as_ref()
                 .is_some_and(|s| s.loading.get() || s.page.is_loading()),
             cpu: None,
+            background: false,
         }
     };
     for (i, id) in visible.iter().enumerate() {
@@ -173,6 +174,18 @@ impl<P: Platform> Host for AppHost<P> {
         if let Some(p) = self.shell().and_then(|s| s.page(id)) {
             p.forward();
         }
+    }
+
+    fn inspector_show(&self, id: &TabId) {
+        if let Some(p) = self.shell().and_then(|s| s.page(id)) {
+            p.show_inspector();
+        }
+    }
+
+    fn inspector_hide(&self, id: &TabId) {
+        let _ = id;
+        // WebKit inspector doesn't have a simple public hide() method;
+        // the user can close it manually with F12 or Ctrl+Shift+I
     }
 
     fn is_loading(&self, id: &TabId) -> bool {

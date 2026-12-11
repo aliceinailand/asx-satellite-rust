@@ -37,6 +37,7 @@ pub mod asx_vimium;
 pub mod asx_waf;
 pub mod asx_warp;
 pub mod asx_workspace;
+pub mod alison_panel;
 pub mod curtain;
 pub mod feedback;
 pub mod heartbeat;

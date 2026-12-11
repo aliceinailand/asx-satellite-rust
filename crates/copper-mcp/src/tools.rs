@@ -304,6 +304,22 @@ impl<H: Host> Mcp<H> {
                 self.settle(&id, Duration::from_secs(15)).await;
                 Ok(vec![Content::Text(self.page_line(&id))])
             }
+            "browser_inspector" => {
+                let action = arg_str(args, "action").unwrap_or("show");
+                match action {
+                    "show" => {
+                        self.host.inspector_show(&id);
+                        Ok(vec![Content::Text(
+                            "Web Inspector opened. Access via F12, Ctrl+Shift+I, or visit http://127.0.0.1:9222 for remote inspection.".into()
+                        )])
+                    }
+                    "hide" => {
+                        self.host.inspector_hide(&id);
+                        Ok(vec![Content::Text("Web Inspector closed.".into())])
+                    }
+                    _ => Err(format!("inspector action must be show or hide, got: {action}").into()),
+                }
+            }
             "browser_snapshot" => {
                 let interactive = arg_bool(args, "interactive").unwrap_or(false);
                 let limit = arg_f64(args, "limit").map_or(600, |l| l.max(0.0) as u32);
@@ -796,19 +812,22 @@ impl<H: Host> Mcp<H> {
             "list" => Ok(vec![Content::Text(self.tab_list(ctx))]),
             "new" => {
                 let raw = arg_str(args, "url").filter(|u| !u.is_empty());
+                let background = arg_bool(args, "background").unwrap_or(false);
                 let url = match raw {
                     Some(r) => copper_core::url_from_typed(r)
                         .map(|u| u.to_string())
                         .ok_or_else(|| Failure(format!("not an address: {r}")))?,
                     None => "about:blank".to_string(),
                 };
-                let id = self.host.open_tab(&url, focus || pane);
+                let id = self.host.open_tab(&url, (focus || pane) && !background);
                 self.bind(&id, ctx);
                 self.prepare(&id);
                 if raw.is_some() {
                     self.settle(&id, Duration::from_secs(15)).await;
                 }
-                let note = if focus || pane {
+                let note = if background {
+                    "Opened as a background tab — not visible to the user; your calls land on it."
+                } else if focus || pane {
                     "Opened and shown to the user."
                 } else {
                     "Opened in the background — the user's tab did not change; your calls now land on it."

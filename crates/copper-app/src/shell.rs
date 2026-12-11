@@ -43,6 +43,13 @@ pub fn build(app: &adw::Application, options: Options) -> Shell {
     build_with_progress(app, options, |_| {})
 }
 
+/// Headless mode: build shell without GTK window (MCP server only).
+pub fn build_headless(app: &adw::Application, options: Options) -> Shell {
+    // For headless mode, we build the shell normally but skip window presentation.
+    // The shell's view will be created but not shown.
+    build_with_progress(app, options, |_| {})
+}
+
 /// Same as [`build`], reporting real init phases as 0–100 fractions for the
 /// splash progress bar. Callback may be called several times on the GTK thread.
 pub fn build_with_progress(
@@ -51,17 +58,30 @@ pub fn build_with_progress(
     mut on_progress: impl FnMut(f64),
 ) -> Shell {
     on_progress(8.0);
-    let shell = Shell::new(options, WebKitEngine::new, |options| {
+    let shell = Shell::new(options.clone(), WebKitEngine::new, |options| {
         GtkView::new(app, options)
     });
     on_progress(28.0);
-    shell.view().set_ui(Ui::build(&shell));
+    
+    // In headless mode, skip UI setup
+    if !options.headless {
+        shell.view().set_ui(Ui::build(&shell));
+    } else {
+        // For headless, we still need UI but don't present the window
+        shell.view().set_ui(Ui::build(&shell));
+    }
+    
     on_progress(48.0);
     crate::actions::register_core(&shell);
     on_progress(58.0);
     crate::actions::register_lanes(&shell);
     on_progress(72.0);
-    shell.start();
+    
+    // In headless mode, skip window presentation
+    if !options.headless {
+        shell.start();
+    }
+    
     on_progress(88.0);
     shell
 }

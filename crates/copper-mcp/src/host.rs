@@ -46,6 +46,8 @@ pub struct TabInfo {
     pub loading: bool,
     /// Sustained CPU of its web process, percent of a core (~10 s), when known.
     pub cpu: Option<f64>,
+    /// Background tab: created but not visible to user (MCP operations only)
+    pub background: bool,
 }
 
 impl TabInfo {
@@ -184,6 +186,15 @@ pub trait Host: 'static {
     fn navigate(&self, id: &TabId, url: &str);
     fn go_back(&self, id: &TabId);
     fn go_forward(&self, id: &TabId);
+
+    /// Show the Web Inspector for the tab.
+    fn inspector_show(&self, id: &TabId) {
+        let _ = id;
+    }
+    /// Hide the Web Inspector for the tab.
+    fn inspector_hide(&self, id: &TabId) {
+        let _ = id;
+    }
 
     /// A load is in flight in the tab.
     fn is_loading(&self, id: &TabId) -> bool {

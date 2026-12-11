@@ -19,6 +19,8 @@ pub struct Options {
     /// screenshots into `out` (`--selftest-ui <phase> [--out <dir>]`).
     pub selftest: Option<String>,
     pub selftest_out: Option<PathBuf>,
+    /// Run in headless mode: no GTK window, MCP server only.
+    pub headless: bool,
     /// Print the version and exit.
     pub version: bool,
     /// Print usage and exit.
@@ -30,6 +32,7 @@ usage: copper [options] [ADDRESS…]
 
   ADDRESS…               open each in a new tab
   --asx-session PATH     ASX: restore a session JSON (or sessions/ slug)
+  --headless             run in headless mode (no GTK window, MCP server only)
   --version              print the version
   --help                 this text
 debug builds only:
@@ -64,6 +67,7 @@ impl Options {
             match flag.as_str() {
                 "--version" | "-V" => o.version = true,
                 "--help" | "-h" => o.help = true,
+                "--headless" => o.headless = true,
                 "--asx-session" => o.asx_session = Some(PathBuf::from(value("--asx-session")?)),
                 "--screenshot" => o.screenshot = Some(PathBuf::from(value("--screenshot")?)),
                 "--selftest-ui" => o.selftest = Some(value("--selftest-ui")?),

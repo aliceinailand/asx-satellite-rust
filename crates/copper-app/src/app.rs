@@ -120,10 +120,25 @@ pub fn restart(shell: &Shell) {
 }
 
 pub fn run(opts: Options) -> ExitCode {
+    // Set WebKitGTK environment variables to prevent memory runaway on Pi
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        // Enable remote Web Inspector (zero cost, enables debugging)
+        std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", "127.0.0.1:9222");
+    }
+
+    // Headless mode: set GDK backend before GTK initialization
+    if opts.headless {
+        unsafe {
+            std::env::set_var("GDK_BACKEND", "headless");
+        }
+    }
+
     let world = std::env::var("COPPER_WORLD").is_ok_and(|w| !w.trim().is_empty());
     let mut flags =
         gio::ApplicationFlags::HANDLES_COMMAND_LINE | gio::ApplicationFlags::HANDLES_OPEN;
-    if opts.scripted() || world {
+    if opts.scripted() || world || opts.headless {
         flags |= gio::ApplicationFlags::NON_UNIQUE;
     }
     let app = adw::Application::new(Some(crate::APP_ID), flags);
@@ -188,6 +203,15 @@ pub fn run(opts: Options) -> ExitCode {
 }
 
 fn activate(app: &adw::Application, opts: Options) {
+    // Headless mode: skip window creation and UI
+    if opts.headless {
+        // Start MCP server without GTK window
+        let shell = crate::shell::build_headless(app, opts.clone());
+        SHELL.with(|s| *s.borrow_mut() = Some(shell.clone()));
+        // Keep the application running (block on main loop)
+        return;
+    }
+
     let existing = SHELL.with(|s| s.borrow().clone());
     let shell = match existing {
         Some(s) => {

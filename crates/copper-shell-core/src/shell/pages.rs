@@ -13,7 +13,7 @@ use crate::{PageOf, Platform};
 use copper_core::TabId;
 use copper_engine::{
     CrashReason, LoadState, NewWindowRequest, PageEvent, PageOptions, PageView, PermissionKind,
-    WindowDisposition,
+    WindowDisposition, World,
 };
 use copper_engine::{Engine, Profile};
 use std::cell::{Cell, RefCell};
@@ -91,6 +91,32 @@ impl<P: Platform> PageSlot<P> {
         if let Some(h) = self.pump.borrow_mut().take() {
             h.abort();
         }
+    }
+
+    /// Clean up media playback and terminate the web process before dropping.
+    /// (WebKit 6.0 bug: closing a WebView leaves the process alive if media is
+    /// playing. See: https://github.com/WebKit/WebKit/pull/82357)
+    pub(crate) fn cleanup(&self) {
+        // 1. Stop all audio/video playback via JavaScript (best effort, don't wait)
+        if self.audio.get() {
+            let stop_media_js = r#"
+                document.querySelectorAll('video,audio').forEach(m => {
+                    m.pause();
+                    m.src = '';
+                    m.load();
+                });
+                // Also stop any Web Audio contexts
+                if (window.audioContext) window.audioContext.close().catch(() => {});
+                if (window.webkitAudioContext) window.webkitAudioContext.close().catch(() => {});
+                null
+            "#;
+            // Fire and forget: we're shutting down, don't wait for the result
+            let _ = self.page.eval(stop_media_js, &World::Page);
+        }
+        // 2. Mute the view
+        self.page.set_muted(true);
+        // 3. Terminate the web process (critical for avoiding ~50MB leak)
+        self.page.terminate_web_process();
     }
 }
 
@@ -245,6 +271,7 @@ impl<P: Platform> Shell<P> {
     pub fn drop_page(&self, id: &TabId) {
         let slot = self.pages_map().borrow_mut().remove(id);
         if let Some(slot) = slot {
+            slot.cleanup();  // Stop audio, mute, terminate web process
             slot.stop_pump();
             self.view().page_removed(self, &slot);
         }
