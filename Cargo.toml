@@ -77,10 +77,10 @@ opt-level = 1
 
 [profile.release]
 opt-level = "s"
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 panic = "abort"
-strip = true
+strip = "symbols"
 debug = false
 
 # All dependencies get opt-level = "z" for size
@@ -100,3 +100,11 @@ opt-level = 3
 opt-level = 3
 [profile.release.package."polyval"]
 opt-level = 3
+
+# Shipping builds only: fat LTO, line-tables debug info, full symbol table
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "none"
+debug = "line-tables-only"

@@ -31,6 +31,7 @@ pub mod changelog;
 pub mod cloud;
 pub mod features;
 pub mod forms;
+pub mod memory_monitor; // Per-tab WebKitWebProcess memory monitoring
 pub mod palette;
 pub mod platform;
 pub mod screenshot;
