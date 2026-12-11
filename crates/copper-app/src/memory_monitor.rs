@@ -51,6 +51,34 @@ pub struct MemoryMonitor {
     tracked: HashMap<u32, i32>,
 }
 
+/// A handle to the running memory monitor, shared across threads.
+/// Use this to register and unregister tabs for memory tracking.
+pub struct MemoryMonitorHandle {
+    inner: Arc<Mutex<MemoryMonitor>>,
+}
+
+impl Clone for MemoryMonitorHandle {
+    fn clone(&self) -> Self {
+        Self { inner: Arc::clone(&self.inner) }
+    }
+}
+
+impl MemoryMonitorHandle {
+    /// Register a tab's web process for monitoring.
+    pub fn track(&self, tab_id: u32, web_process_pid: i32) {
+        if let Ok(mut monitor) = self.inner.lock() {
+            monitor.track(tab_id, web_process_pid);
+        }
+    }
+
+    /// Unregister a tab (called on tab close).
+    pub fn untrack(&self, tab_id: u32) {
+        if let Ok(mut monitor) = self.inner.lock() {
+            monitor.untrack(tab_id);
+        }
+    }
+}
+
 impl MemoryMonitor {
     pub fn new(config: MemoryMonitorConfig) -> Self {
         Self { config, tracked: HashMap::new() }
@@ -67,9 +95,9 @@ impl MemoryMonitor {
     }
 
     /// Start the background monitoring thread.
-    /// Returns (thread handle, receiver channel for events).
+    /// Returns (monitor handle for the UI thread, receiver channel for events).
     /// The receiver will emit `MemoryEvent`s that the UI should handle.
-    pub fn start(self) -> (std::thread::JoinHandle<()>, std::sync::mpsc::Receiver<MemoryEvent>) {
+    pub fn start(self) -> (MemoryMonitorHandle, std::sync::mpsc::Receiver<MemoryEvent>) {
         let (tx, rx) = channel();
         let monitor = Arc::new(Mutex::new(self));
         let monitor_clone = Arc::clone(&monitor);
@@ -83,7 +111,10 @@ impl MemoryMonitor {
             }
         });
 
-        (handle, rx)
+        // Detach the thread so it runs independently (we don't store the JoinHandle).
+        let _ = handle;
+
+        (MemoryMonitorHandle { inner: monitor }, rx)
     }
 
     /// Check all tracked tabs. Call from the monitoring thread.

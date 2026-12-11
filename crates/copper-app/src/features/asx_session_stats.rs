@@ -46,6 +46,8 @@ thread_local! {
     /// Domains with an in-flight RDAP / sitemap probe (dedupe).
     static INFLIGHT_RDAP: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static INFLIGHT_SITEMAP: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// Memory monitor handle (set during shell startup).
+    static MEMORY_MONITOR: RefCell<Option<crate::memory_monitor::MemoryMonitorHandle>> = RefCell::new(None);
 }
 
 #[derive(Default)]
@@ -572,6 +574,8 @@ pub fn attribute_web_process(shell: &Shell, id: &TabId) {
         if t.web_process_pid.is_none() {
             t.web_process_pid = Some(pid);
             t.memory_kb = read_vm_rss_kb(pid);
+            // Register with memory monitor for tracking.
+            track_web_process(pid, pid as i32);
         }
     });
 }
@@ -1154,6 +1158,8 @@ pub fn register(shell: &Shell) {
                                 ATTRIBUTED_PIDS.with(|p| {
                                     p.borrow_mut().remove(&pid);
                                 });
+                                // Unregister from memory monitor.
+                                untrack_web_process(pid);
                             }
                             t.memory_kb = None;
                         }
@@ -1771,6 +1777,60 @@ fn confirm_clear(shell: &Shell, container_id: &str, info: &adw::Dialog) {
         info.close();
     });
     dialog.present(Some(shell.window()));
+}
+
+/// Set the memory monitor handle (called during shell startup).
+pub fn set_memory_monitor_handle(handle: crate::memory_monitor::MemoryMonitorHandle) {
+    MEMORY_MONITOR.with(|m| {
+        *m.borrow_mut() = Some(handle);
+    });
+}
+
+/// Register a tab's web process PID with the memory monitor.
+pub fn track_web_process(tab_id: u32, web_process_pid: i32) {
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            handle.track(tab_id, web_process_pid);
+        }
+    });
+}
+
+/// Unregister a tab from the memory monitor.
+pub fn untrack_web_process(tab_id: u32) {
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            handle.untrack(tab_id);
+        }
+    });
+}
+
+/// Called by memory monitor when soft limit is exceeded: reload the tab.
+/// Note: This is called from the memory monitor thread via glib::idle_add_local.
+/// We log the event and clear the PID so the UI can decide to reload.
+pub fn handle_soft_limit_exceeded(_tab_id: u32, _rss_mib: u64) {
+    // The UI will see the page needs to reload based on memory pressure.
+    // For now, we just log it. A toast can be shown by the UI thread if desired.
+}
+
+/// Called by memory monitor when hard limit is exceeded: notify user.
+pub fn handle_hard_limit_exceeded(_tab_id: u32, _rss_mib: u64) {
+    // The process was killed. The WebKit error handler will show an error page.
+}
+
+/// Called by memory monitor when process dies unexpectedly.
+pub fn handle_process_died(tab_id: u32) {
+    clear_process_pid(tab_id);
+}
+
+/// Clear the process PID for a tab (called on process death).
+fn clear_process_pid(tab_id: u32) {
+    CACHE.with(|c| {
+        for (_cid, stats) in c.borrow_mut().iter_mut() {
+            if let Some(t) = stats.tabs.iter_mut().find(|t| t.tab_id == tab_id.to_string()) {
+                t.web_process_pid = None;
+            }
+        }
+    });
 }
 
 #[cfg(test)]

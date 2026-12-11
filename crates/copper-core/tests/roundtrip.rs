@@ -190,7 +190,7 @@ fn cloud_sync_payloads() {
 #[test]
 fn unknown_keys_survive() {
     let text = r#"{"tabs":[{"url":"https://a.test/","title":"A","future":{"x":[1,2]}}],"active":0,
-        "spaces":[{"id":"S","name":"N","theme":{"colors":[{"r":1,"g":0,"b":0,"alpha":0.5}],"glow":true}}],
+        "spaces":[{"id":"S","name":"N","ops_ceiling":1000,"theme":{"colors":[{"r":1,"g":0,"b":0,"alpha":0.5}],"glow":true}}],
         "newTopLevel":"kept"}"#;
     let shape: copper_core::SessionShape = serde_json::from_str(text).unwrap();
     let out: Value =

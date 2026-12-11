@@ -63,7 +63,60 @@ pub fn build_with_progress(
     on_progress(72.0);
     shell.start();
     on_progress(88.0);
+    
+    // Start memory monitor and wire event handling.
+    start_memory_monitor(&shell);
+    
     shell
+}
+
+/// Start the memory monitor thread and wire memory events to the UI.
+fn start_memory_monitor(shell: &Shell) {
+    use crate::memory_monitor::{MemoryMonitor, MemoryMonitorConfig, MemoryEvent};
+    
+    let monitor = MemoryMonitor::new(MemoryMonitorConfig::default());
+    let (handle, rx) = monitor.start();
+    
+    // Store the handle so tabs can call track/untrack on it.
+    crate::features::asx_session_stats::set_memory_monitor_handle(handle);
+    
+    // Listen for memory events on a background thread.
+    // We dispatch handlers to the main GTK thread via idle_add_local.
+    std::thread::spawn(move || {
+        for event in rx {
+            match event {
+                MemoryEvent::SoftLimitExceeded { tab_id, rss_mib } => {
+                    tracing::warn!(
+                        "Memory soft limit exceeded (tab_id={}, {} MiB). Page should reload to reclaim memory.",
+                        tab_id,
+                        rss_mib
+                    );
+                    glib::idle_add_local(move || {
+                        crate::features::asx_session_stats::handle_soft_limit_exceeded(tab_id, rss_mib);
+                        glib::ControlFlow::Break
+                    });
+                }
+                MemoryEvent::HardLimitExceeded { tab_id, rss_mib } => {
+                    tracing::error!(
+                        "Memory hard limit exceeded (tab_id={}, {} MiB). Web process killed by monitor.",
+                        tab_id,
+                        rss_mib
+                    );
+                    glib::idle_add_local(move || {
+                        crate::features::asx_session_stats::handle_hard_limit_exceeded(tab_id, rss_mib);
+                        glib::ControlFlow::Break
+                    });
+                }
+                MemoryEvent::ProcessDied { tab_id } => {
+                    tracing::debug!("Web process died unexpectedly for tab_id={}", tab_id);
+                    glib::idle_add_local(move || {
+                        crate::features::asx_session_stats::handle_process_died(tab_id);
+                        glib::ControlFlow::Break
+                    });
+                }
+            }
+        }
+    });
 }
 
 /// What the GTK app reaches through the shell besides the model: its
