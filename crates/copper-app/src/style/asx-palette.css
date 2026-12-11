@@ -304,6 +304,43 @@ button:focus-visible,
     outline-offset: 2px;
 }
 
+/* Window control buttons (minimize/restore/maximize/close) — purple on dark frame */
+windowcontrols button {
+    color: #A78BFA;
+    background-color: transparent;
+    border: none;
+    padding: 0 8px;
+    min-width: 32px;
+    min-height: 32px;
+}
+
+windowcontrols button:hover {
+    color: #E8E6F0;
+    background-color: rgba(167, 139, 250, 0.1);
+}
+
+windowcontrols button:active {
+    color: #F5EDD8;
+    background-color: rgba(167, 139, 250, 0.2);
+}
+
+@media (prefers-color-scheme: light) {
+    windowcontrols button {
+        color: #6D28D9;
+        background-color: transparent;
+    }
+    
+    windowcontrols button:hover {
+        color: #5B21B6;
+        background-color: rgba(109, 40, 217, 0.1);
+    }
+    
+    windowcontrols button:active {
+        color: #4C1D95;
+        background-color: rgba(109, 40, 217, 0.2);
+    }
+}
+
 /* Kill upstream orange leftovers if any theme leaks them into accents */
 @define-color orange_1 #7C3AED;
 @define-color orange_2 #A78BFA;
