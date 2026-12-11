@@ -74,3 +74,29 @@ all = { level = "warn", priority = -1 }
 
 [profile.dev.package."*"]
 opt-level = 1
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+# All dependencies get opt-level = "z" for size
+[profile.release.package."*"]
+opt-level = "z"
+
+# Crypto crates stay at opt-level = 3 for performance (SIMD/vectorization)
+[profile.release.package."ring"]
+opt-level = 3
+[profile.release.package."rustls"]
+opt-level = 3
+[profile.release.package."aes"]
+opt-level = 3
+[profile.release.package."aes-gcm"]
+opt-level = 3
+[profile.release.package."ghash"]
+opt-level = 3
+[profile.release.package."polyval"]
+opt-level = 3
