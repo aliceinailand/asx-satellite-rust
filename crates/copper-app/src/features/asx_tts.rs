@@ -1322,7 +1322,7 @@ fn show_tts_modal(shell: &Shell) {
     dialog.add_response("close", "Close");
 
     let weak_shell = shell.downgrade();
-    dialog.connect_response(Some("play"), move |_, response| {
+    dialog.connect_response(None, move |_, response| {
         if response == "play" {
             if let Some(s) = weak_shell.upgrade() {
                 primary_click(&s);
