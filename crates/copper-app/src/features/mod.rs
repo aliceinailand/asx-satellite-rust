@@ -47,6 +47,8 @@ pub mod asx_warp;
 pub mod asx_workspace;
 pub mod asx_youtube;
 pub mod curtain;
+pub mod feedback;
+pub mod heartbeat;
 pub mod panels;
 pub mod reader;
 pub mod settings;

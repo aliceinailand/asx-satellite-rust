@@ -56,6 +56,10 @@ tokio.workspace = true
 # Screenshot encode (PNG already from WebKit; JPG/PDF via these).
 png = "0.17"
 jpeg-encoder = "0.6"
+# Timestamps for feedback and heartbeat telemetry.
+chrono = { version = "0.4", features = ["serde"] }
+# Config and data directory paths.
+directories = "5.0"
 
 [lints]
 workspace = true
