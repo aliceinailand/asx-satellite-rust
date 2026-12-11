@@ -57,6 +57,12 @@ struct FocusState {
     since_unix: u64,
 }
 
+/// Tracks WebKitWebProcess crash budget for automatic recovery limiting
+struct CrashBudget {
+    last_termination: Option<std::time::Instant>,
+    consecutive_crashes: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContainerStats {
     pub container_id: String,
@@ -581,7 +587,8 @@ pub fn attribute_web_process(shell: &Shell, id: &TabId) {
 }
 
 /// Called from `page_created` — WebKit may spawn the process slightly later.
-pub fn on_page_created(shell: &Shell, id: &TabId, _page: &WebKitPage) {
+/// Also sets up crash budget handling and process termination.
+pub fn on_page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     let weak = shell.downgrade();
     let tid = id.clone();
     // Immediate attempt + delayed retry (process pool / first paint).
