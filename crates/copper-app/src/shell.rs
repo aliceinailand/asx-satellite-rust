@@ -71,51 +71,57 @@ pub fn build_with_progress(
 }
 
 /// Start the memory monitor thread and wire memory events to the UI.
+/// 
+/// THREAD SAFETY: The background thread only reads /proc and sends MonitorEvents
+/// (plain integers). The main thread polls the channel and calls GTK functions.
 fn start_memory_monitor(shell: &Shell) {
-    use crate::memory_monitor::{MemoryMonitor, MemoryMonitorConfig, MemoryEvent};
+    use crate::memory_monitor::{MemoryMonitor, MemoryMonitorConfig, MonitorEvent};
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::collections::HashMap;
     
-    let monitor = MemoryMonitor::new(MemoryMonitorConfig::default());
-    let (handle, rx) = monitor.start();
+    // Create the channel and PID map (shared between threads)
+    let (event_tx, event_rx) = std::sync::mpsc::channel();
+    let pid_map: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
+    let pid_map_bg = Arc::clone(&pid_map);
+    
+    // Create the monitor (background thread) with the channel and PID map
+    let monitor = MemoryMonitor::new(MemoryMonitorConfig::default(), event_tx, pid_map_bg);
+    let handle = monitor.start();
     
     // Store the handle so tabs can call track/untrack on it.
     crate::features::asx_session_stats::set_memory_monitor_handle(handle);
     
-    // Listen for memory events on a background thread.
-    // We dispatch handlers to the main GTK thread via idle_add_local.
-    std::thread::spawn(move || {
-        for event in rx {
+    // Poll the channel on the MAIN thread using glib::timeout_add_local.
+    // This is called ~100ms on the main GTK thread, so we can safely call view.reload().
+    let event_rx = std::rc::Rc::new(std::cell::RefCell::new(event_rx));
+    let event_rx_clone = std::rc::Rc::clone(&event_rx);
+    
+    glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        // Drain all pending events from the channel (non-blocking try_recv)
+        while let Ok(event) = event_rx_clone.borrow_mut().try_recv() {
             match event {
-                MemoryEvent::SoftLimitExceeded { tab_id, rss_mib } => {
-                    tracing::warn!(
-                        "Memory soft limit exceeded (tab_id={}, {} MiB). Page should reload to reclaim memory.",
-                        tab_id,
-                        rss_mib
+                MonitorEvent::SoftLimit { tab_id, pid, rss_mb } => {
+                    eprintln!(
+                        "[memory-monitor-ui] Tab {} (PID {}): {} MiB soft limit. Reloading.",
+                        tab_id, pid, rss_mb
                     );
-                    glib::idle_add_local(move || {
-                        crate::features::asx_session_stats::handle_soft_limit_exceeded(tab_id, rss_mib);
-                        glib::ControlFlow::Break
-                    });
+                    crate::features::asx_session_stats::handle_soft_limit_exceeded(tab_id, rss_mb);
                 }
-                MemoryEvent::HardLimitExceeded { tab_id, rss_mib } => {
-                    tracing::error!(
-                        "Memory hard limit exceeded (tab_id={}, {} MiB). Web process killed by monitor.",
-                        tab_id,
-                        rss_mib
+                MonitorEvent::HardLimit { tab_id, pid, rss_mb } => {
+                    eprintln!(
+                        "[memory-monitor-ui] Tab {} (PID {}): {} MiB hard limit. Web process killed.",
+                        tab_id, pid, rss_mb
                     );
-                    glib::idle_add_local(move || {
-                        crate::features::asx_session_stats::handle_hard_limit_exceeded(tab_id, rss_mib);
-                        glib::ControlFlow::Break
-                    });
+                    crate::features::asx_session_stats::handle_hard_limit_exceeded(tab_id, rss_mb);
                 }
-                MemoryEvent::ProcessDied { tab_id } => {
-                    tracing::debug!("Web process died unexpectedly for tab_id={}", tab_id);
-                    glib::idle_add_local(move || {
-                        crate::features::asx_session_stats::handle_process_died(tab_id);
-                        glib::ControlFlow::Break
-                    });
+                MonitorEvent::ProcessDied { tab_id, pid } => {
+                    eprintln!("[memory-monitor-ui] Tab {} (PID {}): process died.", tab_id, pid);
+                    crate::features::asx_session_stats::handle_process_died(tab_id);
                 }
             }
         }
+        glib::ControlFlow::Continue
     });
 }
 

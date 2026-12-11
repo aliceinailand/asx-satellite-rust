@@ -299,7 +299,9 @@ impl Column {
                 "win.search-all-tabs",
             ));
         }
+        foot.append(&crate::features::asx_tts::tts_rewind_button(shell));
         foot.append(&crate::features::asx_tts::tts_button(shell));
+        foot.append(&crate::features::asx_tts::tts_stop_button(shell));
         foot.append(&crate::features::door(shell));
         let reopen = gtk::Button::from_icon_name("edit-undo-symbolic");
         reopen.add_css_class("foot-button");

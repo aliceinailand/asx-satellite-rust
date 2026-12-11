@@ -126,7 +126,7 @@ impl TopBar {
             "win.zoom-in",
         ));
         // Aa lives once on the front face: left of New Container + in the column foot.
-        bar.append(&crate::features::asx_tts::tts_button(shell));
+        // TTS button moved to footer only
         if crate::features::asx_safety::feature_on(
             shell,
             copper_core::settings::keys::FEATURE_INCOGNITO,

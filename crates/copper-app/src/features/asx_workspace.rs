@@ -409,7 +409,7 @@ pub fn workspace_strip(shell: &Shell) -> gtk::Box {
         "Zoom In",
         "win.zoom-in",
     ));
-    row.append(&crate::features::asx_tts::tts_button(shell));
+    // TTS button moved to footer only
     if asx_safety::feature_on(shell, keys::FEATURE_INCOGNITO) {
         row.append(&crate::features::asx_safety::incognito_foot_button(shell));
     }

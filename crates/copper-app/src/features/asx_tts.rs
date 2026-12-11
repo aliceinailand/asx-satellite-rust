@@ -17,7 +17,7 @@
 //! handlers cannot resurrect Idle→Playing races.
 
 use crate::actions::{Command, register_action, register_command};
-use crate::shell::{GtkShell, Shell};
+use crate::shell::{GtkShell, Shell, WeakShell};
 use copper_core::settings::keys;
 use copper_engine::{PageView, World};
 use gtk4 as gtk;
@@ -255,6 +255,8 @@ thread_local! {
     static STATE: Cell<TtsState> = const { Cell::new(TtsState::Idle) };
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     static BUTTONS: RefCell<Vec<glib::WeakRef<gtk::Button>>> = const { RefCell::new(Vec::new()) };
+    static SHELL: RefCell<Option<WeakShell>> = const { RefCell::new(None) };
+    static PLAY_BUTTON: RefCell<Option<glib::WeakRef<gtk::Button>>> = const { RefCell::new(None) };
 }
 
 static GEN: AtomicU64 = AtomicU64::new(1);
@@ -1201,6 +1203,15 @@ fn stop_hard() {
     set_state(TtsState::Idle);
 }
 
+pub fn rewind_reading(shell: &Shell) {
+    if current_state() == TtsState::Idle {
+        return;
+    }
+    // Stop current playback and restart from the beginning
+    stop_hard();
+    begin_read(shell);
+}
+
 pub fn stop_reading(shell: &Shell) {
     if current_state() == TtsState::Idle {
         return;
@@ -1266,20 +1277,36 @@ fn begin_read(shell: &Shell) {
     });
 }
 
-/// Toolbar speaker button: opens Read to Me modal with all controls.
+/// Toolbar speaker button: Starts audio playback immediately.
+/// Shows Rewind and Stop buttons only when audio is playing.
 pub fn tts_button(shell: &Shell) -> gtk::Button {
     install_tts_css();
     let btn = gtk::Button::from_icon_name("audio-volume-high-symbolic");
     btn.add_css_class("foot-button");
     btn.add_css_class("flat");
     btn.set_valign(gtk::Align::Center);
-    btn.set_tooltip_text(Some("Read to Me — click to open audio controls"));
+    btn.set_tooltip_text(Some("Read to Me — click to play"));
     btn.update_property(&[gtk::accessible::Property::Label("Read to Me")]);
 
-    let weak = shell.downgrade();
+    // Store the shell reference for later use in callbacks
+    SHELL.with(|s| {
+        *s.borrow_mut() = Some(shell.downgrade());
+    });
+
+    // Store the play button reference for external updates
+    PLAY_BUTTON.with(|pb| {
+        *pb.borrow_mut() = Some(btn.downgrade());
+    });
+
+    let weak_btn = btn.downgrade();
     btn.connect_clicked(move |_| {
-        if let Some(s) = weak.upgrade() {
-            show_tts_modal(&s);
+        if let Some(shell) = get_shell() {
+            primary_click(&shell);
+        }
+        // Update button icon and tooltip based on new state
+        if let Some(button) = weak_btn.upgrade() {
+            update_tts_button_state(&button);
+            update_tts_control_visibility();
         }
     });
 
@@ -1290,51 +1317,115 @@ pub fn tts_button(shell: &Shell) -> gtk::Button {
     btn
 }
 
-/// Open the Read to Me modal with all audio controls.
-fn show_tts_modal(shell: &Shell) {
-    // Build state text
-    let state_text = match current_state() {
-        TtsState::Playing => "Currently playing",
-        TtsState::Paused => "Currently paused",
-        TtsState::Idle => "Ready to play",
-    };
-    
-    let dialog = adw::AlertDialog::new(Some("Read to Me"), Some(state_text));
+/// Create Rewind button (only shown when playing).
+pub fn tts_rewind_button(_shell: &Shell) -> gtk::Button {
+    let btn = gtk::Button::from_icon_name("media-seek-backward-symbolic");
+    btn.add_css_class("foot-button");
+    btn.add_css_class("flat");
+    btn.set_valign(gtk::Align::Center);
+    btn.set_tooltip_text(Some("Rewind"));
+    btn.update_property(&[gtk::accessible::Property::Label("Rewind")]);
+    btn.set_visible(false);
 
-    // Play/Resume button
-    let play_label = match current_state() {
-        TtsState::Playing => "Pause",
-        TtsState::Paused => "Resume",
-        TtsState::Idle => "Play",
-    };
-    dialog.add_response("play", play_label);
-    dialog.set_response_appearance("play", adw::ResponseAppearance::Suggested);
-
-    // Stop button
-    dialog.add_response("stop", "Stop");
-    if current_state() == TtsState::Idle {
-        dialog.set_response_enabled("stop", false);
-    } else {
-        dialog.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
-    }
-
-    // Cancel button
-    dialog.add_response("close", "Close");
-
-    let weak_shell = shell.downgrade();
-    dialog.connect_response(None, move |_, response| {
-        if response == "play" {
-            if let Some(s) = weak_shell.upgrade() {
-                primary_click(&s);
-            }
-        } else if response == "stop" {
-            if let Some(s) = weak_shell.upgrade() {
-                stop_reading(&s);
-            }
+    btn.connect_clicked(move |_| {
+        if let Some(shell) = get_shell() {
+            rewind_reading(&shell);
+            update_tts_button_state(&get_tts_main_button());
+            update_tts_control_visibility();
         }
     });
 
-    dialog.present(Some(shell.window()));
+    BUTTONS.with(|list| {
+        list.borrow_mut().push(btn.downgrade());
+    });
+    btn
+}
+
+/// Create Stop button (only shown when playing).
+pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
+    let btn = gtk::Button::from_icon_name("media-playback-stop-symbolic");
+    btn.add_css_class("foot-button");
+    btn.add_css_class("flat");
+    btn.set_valign(gtk::Align::Center);
+    btn.set_tooltip_text(Some("Stop"));
+    btn.update_property(&[gtk::accessible::Property::Label("Stop")]);
+    btn.set_visible(false);
+
+    btn.connect_clicked(move |_| {
+        if let Some(shell) = get_shell() {
+            stop_reading(&shell);
+            update_tts_button_state(&get_tts_main_button());
+            update_tts_control_visibility();
+        }
+    });
+
+    BUTTONS.with(|list| {
+        list.borrow_mut().push(btn.downgrade());
+    });
+    btn
+}
+
+/// Update the main button icon and tooltip based on playback state.
+fn update_tts_button_state(btn: &gtk::Button) {
+    match current_state() {
+        TtsState::Playing => {
+            btn.set_icon_name("media-playback-pause-symbolic");
+            btn.set_tooltip_text(Some("Pause"));
+        }
+        TtsState::Paused => {
+            btn.set_icon_name("media-playback-start-symbolic");
+            btn.set_tooltip_text(Some("Resume"));
+        }
+        TtsState::Idle => {
+            btn.set_icon_name("audio-volume-high-symbolic");
+            btn.set_tooltip_text(Some("Read to Me"));
+        }
+    }
+}
+
+/// Get the main TTS button (play/pause button).
+fn get_tts_main_button() -> gtk::Button {
+    PLAY_BUTTON.with(|pb| {
+        pb.borrow()
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+            .unwrap_or_else(|| gtk::Button::new())
+    })
+}
+
+/// Show/hide Rewind and Stop buttons based on playback state.
+fn update_tts_control_visibility() {
+    let should_show = matches!(current_state(), TtsState::Playing | TtsState::Paused);
+    BUTTONS.with(|list| {
+        let buttons = list.borrow();
+        // Buttons are in order: Rewind (0), Play (1), Stop (2)
+        if buttons.len() >= 3 {
+            if let Some(rewind) = buttons[0].upgrade() {
+                rewind.set_visible(should_show);
+            }
+            if let Some(stop) = buttons[2].upgrade() {
+                stop.set_visible(should_show);
+            }
+        }
+    });
+}
+
+/// Get the shell from thread-local storage.
+fn get_shell() -> Option<Shell> {
+    SHELL.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+    })
+}
+
+fn update_state_label(label: &gtk::Label) {
+    let text = match current_state() {
+        TtsState::Playing => "▶ Playing",
+        TtsState::Paused => "⏸ Paused",
+        TtsState::Idle => "⏹ Ready",
+    };
+    label.set_text(text);
 }
 
 pub fn register(shell: &Shell) {

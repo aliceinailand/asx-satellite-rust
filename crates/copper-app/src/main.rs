@@ -10,6 +10,24 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     // Everything shared reads "this build" from here (copper_core::version).
     copper_core::version::set_app(env!("CARGO_PKG_VERSION"));
+    
+    // FIX 3: JSC JIT workaround for WebKitGTK 2.52.x GC crash
+    // This addresses the MarkedBlock::aboutToMarkSlow crash on WebAssembly-heavy
+    // pages (Proton Mail) and WebRTC pages (TextNow).
+    let webkit_version = std::process::Command::new("pkg-config")
+        .args(["--modversion", "webkitgtk-6.0"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+
+    if webkit_version.starts_with("2.52") {
+        unsafe { std::env::set_var("JSC_useDFGJIT", "0"); }
+        eprintln!("[startup] WebKitGTK {}: DFG JIT disabled (GC crash workaround).", webkit_version);
+        eprintln!("[startup] JavaScript execution ~50% slower. Remove when upstream fix ships.");
+    }
+    
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exit = |code: i32| ExitCode::from(code.clamp(0, 255) as u8);
     if copper_botpass::cli::is_botpass(&args) {

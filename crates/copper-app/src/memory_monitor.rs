@@ -1,8 +1,13 @@
 // crates/copper-app/src/memory_monitor.rs
 // Per-tab memory monitor: tracks WebKitWebProcess RSS, reloads on soft limit, kills on hard limit
+//
+// THREAD SAFETY (GTK4 !Send constraint):
+// - Background thread: reads /proc only, sends integers (tab_id, pid, rss_mb) via channel
+// - Main thread: receives events, calls GTK functions (view.reload(), kill(pid))
+// - RULE: No GTK/WebKit objects cross the thread boundary. Only Send + Copy integers.
 
-use std::collections::HashMap;
-use std::sync::mpsc::{channel, Sender};
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,133 +36,139 @@ impl Default for MemoryMonitorConfig {
 }
 
 /// Event from the memory monitor to be handled by the UI.
+/// Plain data only: Send + 'static. No GTK objects.
 #[derive(Debug, Clone)]
-pub enum MemoryEvent {
+pub enum MonitorEvent {
     /// Soft limit exceeded: tab should be reloaded (forces GC)
-    SoftLimitExceeded { tab_id: u32, rss_mib: u64 },
+    SoftLimit { tab_id: u32, pid: i32, rss_mb: u64 },
     /// Hard limit exceeded: process killed (WebKit auto-restarts)
-    HardLimitExceeded { tab_id: u32, rss_mib: u64 },
+    HardLimit { tab_id: u32, pid: i32, rss_mb: u64 },
     /// Process died unexpectedly
-    ProcessDied { tab_id: u32 },
+    ProcessDied { tab_id: u32, pid: i32 },
 }
 
-/// Tracks the WebKitWebProcess PID for each tab.
-/// Note: We store only PIDs, not WebView references. WebView is not Send/Sync
-/// because it's a GTK object. For soft limit reload, we send an event via mpsc channel.
+/// Memory event (old name for compat; external code may use this)
+pub type MemoryEvent = MonitorEvent;
+
+/// Tracks the WebKitWebProcess PID for each tab (integers only).
+/// The background thread holds this, reads /proc, and sends events.
+/// NO GTK objects, NO WebView references, NO Rc/Weak/Arc of non-Send types.
 #[derive(Default)]
 pub struct MemoryMonitor {
     config: MemoryMonitorConfig,
-    /// tab_id → web_process_pid
-    tracked: HashMap<u32, i32>,
+    tx: Option<Sender<MonitorEvent>>,
+    /// tab_id → web_process_pid (integers only, completely Send + Copy)
+    pid_map: Arc<Mutex<HashMap<u32, i32>>>,
 }
 
 /// A handle to the running memory monitor, shared across threads.
 /// Use this to register and unregister tabs for memory tracking.
 pub struct MemoryMonitorHandle {
-    inner: Arc<Mutex<MemoryMonitor>>,
+    pid_map: Arc<Mutex<HashMap<u32, i32>>>,
 }
 
 impl Clone for MemoryMonitorHandle {
     fn clone(&self) -> Self {
-        Self { inner: Arc::clone(&self.inner) }
+        Self { pid_map: Arc::clone(&self.pid_map) }
     }
 }
 
 impl MemoryMonitorHandle {
     /// Register a tab's web process for monitoring.
     pub fn track(&self, tab_id: u32, web_process_pid: i32) {
-        if let Ok(mut monitor) = self.inner.lock() {
-            monitor.track(tab_id, web_process_pid);
+        if let Ok(mut map) = self.pid_map.lock() {
+            map.insert(tab_id, web_process_pid);
         }
     }
 
     /// Unregister a tab (called on tab close).
     pub fn untrack(&self, tab_id: u32) {
-        if let Ok(mut monitor) = self.inner.lock() {
-            monitor.untrack(tab_id);
+        if let Ok(mut map) = self.pid_map.lock() {
+            map.remove(&tab_id);
         }
     }
 }
 
 impl MemoryMonitor {
-    pub fn new(config: MemoryMonitorConfig) -> Self {
-        Self { config, tracked: HashMap::new() }
-    }
-
-    /// Register a tab's web process for monitoring.
-    pub fn track(&mut self, tab_id: u32, web_process_pid: i32) {
-        self.tracked.insert(tab_id, web_process_pid);
-    }
-
-    /// Unregister a tab (called on tab close).
-    pub fn untrack(&mut self, tab_id: u32) {
-        self.tracked.remove(&tab_id);
+    pub fn new(config: MemoryMonitorConfig, tx: Sender<MonitorEvent>, pid_map: Arc<Mutex<HashMap<u32, i32>>>) -> Self {
+        Self {
+            config,
+            tx: Some(tx),
+            pid_map,
+        }
     }
 
     /// Start the background monitoring thread.
-    /// Returns (monitor handle for the UI thread, receiver channel for events).
-    /// The receiver will emit `MemoryEvent`s that the UI should handle.
-    pub fn start(self) -> (MemoryMonitorHandle, std::sync::mpsc::Receiver<MemoryEvent>) {
-        let (tx, rx) = channel();
-        let monitor = Arc::new(Mutex::new(self));
-        let monitor_clone = Arc::clone(&monitor);
+    /// Returns a monitor handle for track/untrack calls.
+    /// The receiver channel is returned separately to be polled on the main thread.
+    pub fn start(mut self) -> MemoryMonitorHandle {
+        let config = self.config.clone();
+        let tx = self.tx.take().expect("tx consumed");
+        let pid_map = Arc::clone(&self.pid_map);
+        let pid_map_bg = Arc::clone(&pid_map);
 
-        let handle = std::thread::spawn(move || {
-            let config = monitor_clone.lock().unwrap().config.clone();
+        // Spawn background thread (background init moved to shell.rs)
+        std::thread::spawn(move || {
+            let mut poll_count = 0u32;
             loop {
                 std::thread::sleep(config.poll_interval);
-                let mut m = monitor_clone.lock().unwrap();
-                m.check_all(&tx);
+                poll_count = poll_count.wrapping_add(1);
+
+                // Snapshot the PID map (lock, copy, unlock immediately)
+                let snapshot: Vec<(u32, i32)> = {
+                    let map = pid_map_bg.lock().unwrap();
+                    map.iter().map(|(k, v)| (*k, *v)).collect()
+                };
+
+                for (tab_id, pid) in &snapshot {
+                    let (rss_kb, gtt_kb) = match read_vm_rss_and_gtt(*pid) {
+                        Some((r, g)) => (r, g),
+                        None => {
+                            // Process already dead
+                            let _ = tx.send(MonitorEvent::ProcessDied { tab_id: *tab_id, pid: *pid });
+                            continue;
+                        }
+                    };
+
+                    let total_kb = rss_kb + gtt_kb;
+                    let total_mb = total_kb / 1024;
+
+                    if total_kb > config.hard_limit_kb {
+                        // HARD LIMIT: kill the web process. WebKit auto-restarts it.
+                        eprintln!(
+                            "[memory-monitor] Tab {} (PID {}): {} MiB (RSS + GTT) > {} MiB hard limit. Killing.",
+                            tab_id, pid, total_mb, config.hard_limit_kb / 1024
+                        );
+                        let _ = signal::kill(Pid::from_raw(*pid), Signal::SIGKILL);
+                        let _ = tx.send(MonitorEvent::HardLimit { tab_id: *tab_id, pid: *pid, rss_mb: total_mb });
+
+                    } else if total_kb > config.soft_limit_kb {
+                        // SOFT LIMIT: send event to UI thread (which will reload the page)
+                        eprintln!(
+                            "[memory-monitor] Tab {} (PID {}): {} MiB (RSS + GTT) > {} MiB soft limit. Sending reload event.",
+                            tab_id, pid, total_mb, config.soft_limit_kb / 1024
+                        );
+                        let _ = tx.send(MonitorEvent::SoftLimit { tab_id: *tab_id, pid: *pid, rss_mb: total_mb });
+                    }
+                }
+
+                // Every 30 seconds (6 cycles × 5s), check for orphan WebKitWebProcesses
+                if poll_count % 6 == 0 {
+                    check_orphans(&snapshot, &tx);
+                }
             }
         });
 
-        // Detach the thread so it runs independently (we don't store the JoinHandle).
-        let _ = handle;
-
-        (MemoryMonitorHandle { inner: monitor }, rx)
+        MemoryMonitorHandle { pid_map }
     }
+}
 
-    /// Check all tracked tabs. Call from the monitoring thread.
-    fn check_all(&mut self, tx: &Sender<MemoryEvent>) {
-        let mut to_remove = Vec::new();
-
-        for (tab_id, pid) in self.tracked.iter() {
-            // Read VmRSS from /proc/PID/status
-            let rss_kb = match read_vm_rss(*pid) {
-                Some(rss) => rss,
-                None => {
-                    // Process already dead — remove from tracking
-                    let _ = tx.send(MemoryEvent::ProcessDied { tab_id: *tab_id });
-                    to_remove.push(*tab_id);
-                    continue;
-                }
-            };
-
-            let rss_mib = rss_kb / 1024;
-
-            if rss_kb > self.config.hard_limit_kb {
-                // HARD LIMIT: kill the web process. WebKit auto-restarts it.
-                eprintln!(
-                    "[memory-monitor] Tab {} (PID {}): {} MiB > {} MiB hard limit. Killing.",
-                    tab_id, pid, rss_mib, self.config.hard_limit_kb / 1024
-                );
-                let _ = signal::kill(Pid::from_raw(*pid), Signal::SIGKILL);
-                let _ = tx.send(MemoryEvent::HardLimitExceeded { tab_id: *tab_id, rss_mib });
-
-            } else if rss_kb > self.config.soft_limit_kb {
-                // SOFT LIMIT: send event to UI thread (which will reload the page)
-                eprintln!(
-                    "[memory-monitor] Tab {} (PID {}): {} MiB > {} MiB soft limit. Sending reload event.",
-                    tab_id, pid, rss_mib, self.config.soft_limit_kb / 1024
-                );
-                let _ = tx.send(MemoryEvent::SoftLimitExceeded { tab_id: *tab_id, rss_mib });
-            }
-        }
-
-        for tab_id in to_remove {
-            self.tracked.remove(&tab_id);
-        }
-    }
+/// Read VmRSS (in kB) + GTT memory (in kB) from /proc/PID/status and /proc/PID/fdinfo.
+/// Returns None if the process no longer exists.
+fn read_vm_rss_and_gtt(pid: i32) -> Option<(u64, u64)> {
+    let rss_kb = read_vm_rss(pid)?;
+    let gtt_kb = read_gtt_memory(pid);
+    Some((rss_kb, gtt_kb))
 }
 
 /// Read VmRSS (in kB) from /proc/PID/status.
@@ -176,6 +187,95 @@ fn read_vm_rss(pid: i32) -> Option<u64> {
         }
     }
     None
+}
+
+/// Read GTT (GPU graphics memory) from /proc/PID/fdinfo for DRI devices.
+/// Returns memory in kB (summed across all DRI file descriptors).
+/// Returns 0 if no GTT memory is detected (not an error).
+fn read_gtt_memory(pid: i32) -> u64 {
+    let fd_dir = format!("/proc/{}/fd", pid);
+    let entries = match std::fs::read_dir(&fd_dir) {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        let link = match std::fs::read_link(entry.path()) {
+            Ok(l) => l,
+            Err(_) => continue,
+        };
+        
+        if !link.to_string_lossy().contains("/dev/dri/") {
+            continue;
+        }
+
+        let fd_num = match entry.file_name().into_string() {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+
+        let fdinfo_path = format!("/proc/{}/fdinfo/{}", pid, fd_num);
+        let content = match std::fs::read_to_string(&fdinfo_path) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+
+        for line in content.lines() {
+            // Try new names first (kernel 6.6+, Intel Xe), then old:
+            let val = if line.starts_with("drm-resident-gtt:") {
+                line.split_once(':').map(|(_, v)| v.trim())
+            } else if line.starts_with("drm-total-gtt:") {
+                line.split_once(':').map(|(_, v)| v.trim())
+            } else if line.starts_with("drm-memory-gtt:") {
+                line.split_once(':').map(|(_, v)| v.trim())
+            } else {
+                continue
+            };
+
+            if let Some(v) = val {
+                let parts: Vec<&str> = v.split_whitespace().collect();
+                if parts.len() >= 2 {
+                    let num: u64 = parts[0].parse().unwrap_or(0);
+                    let kb_val = match parts[1] {
+                        "KiB" | "kB" => num,
+                        "MiB" => num.saturating_mul(1024),
+                        "GiB" => num.saturating_mul(1024 * 1024),
+                        _ => num,
+                    };
+                    total = total.saturating_add(kb_val);
+                }
+            }
+        }
+    }
+
+    total
+}
+
+/// Every 30 seconds: detect orphan WebKitWebProcess instances not in our tracking map.
+fn check_orphans(tracked_snapshot: &[(u32, i32)], _tx: &Sender<MonitorEvent>) {
+    let tracked_pids: HashSet<i32> = tracked_snapshot.iter().map(|(_, p)| *p).collect();
+    
+    let output = match std::process::Command::new("ps")
+        .args(["-eo", "pid,comm"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return,
+    };
+
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 && parts[1] == "WebKitWebProcess" {
+            if let Ok(pid) = parts[0].parse::<i32>() {
+                if !tracked_pids.contains(&pid) {
+                    eprintln!("[memory-monitor] ORPHAN WebKitWebProcess: PID {}", pid);
+                    // Kill the orphan
+                    let _ = signal::kill(Pid::from_raw(pid), Signal::SIGKILL);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -200,30 +300,37 @@ mod tests {
     }
 
     #[test]
-    fn test_track_untrack() {
-        let mut monitor = MemoryMonitor::new(MemoryMonitorConfig::default());
-        let pid = std::process::id() as i32;
-        
-        monitor.track(1, pid);
-        assert!(monitor.tracked.contains_key(&1));
-        
-        monitor.untrack(1);
-        assert!(!monitor.tracked.contains_key(&1));
-    }
-
-    #[test]
-    fn test_memory_event_send() {
-        // Verify that MemoryEvent can be sent through a channel
+    fn test_monitor_event_send() {
+        // Verify that MonitorEvent can be sent through a channel (Send + 'static)
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(MemoryEvent::SoftLimitExceeded { tab_id: 1, rss_mib: 700 }).unwrap();
+        tx.send(MonitorEvent::SoftLimit { tab_id: 1, pid: 1234, rss_mb: 700 }).unwrap();
         
         let event = rx.recv().unwrap();
         match event {
-            MemoryEvent::SoftLimitExceeded { tab_id, rss_mib } => {
+            MonitorEvent::SoftLimit { tab_id, pid, rss_mb } => {
                 assert_eq!(tab_id, 1);
-                assert_eq!(rss_mib, 700);
+                assert_eq!(pid, 1234);
+                assert_eq!(rss_mb, 700);
             }
             _ => panic!("Wrong event type"),
+        }
+    }
+
+    #[test]
+    fn test_handle_track_untrack() {
+        let pid_map = Arc::new(Mutex::new(HashMap::new()));
+        let handle = MemoryMonitorHandle { pid_map: Arc::clone(&pid_map) };
+        
+        handle.track(1, 1234);
+        {
+            let map = pid_map.lock().unwrap();
+            assert_eq!(map.get(&1), Some(&1234));
+        }
+        
+        handle.untrack(1);
+        {
+            let map = pid_map.lock().unwrap();
+            assert!(!map.contains_key(&1));
         }
     }
 }
