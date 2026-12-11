@@ -208,6 +208,20 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     model_field.update_property(&[gtk::accessible::Property::Label("Model name")]);
     model.add_suffix(&model_field);
     access.add(&model);
+    
+    // Open Cloud button
+    let cloud_row = line("ASX Cloud", "Link your cloud account to manage model settings");
+    let cloud_button = button("Open Cloud", false);
+    let weak = shell.downgrade();
+    cloud_button.connect_clicked(move |_| {
+        if let Some(s) = weak.upgrade() {
+            let dialog = crate::window::settings::dialog(&s);
+            dialog.set_visible_page_name("cloud");
+        }
+    });
+    cloud_row.add_suffix(&cloud_button);
+    access.add(&cloud_row);
+    
     let check_row = line("Check", "");
     let test = button("Test", false);
     check_row.add_suffix(&test);

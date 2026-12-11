@@ -54,13 +54,6 @@ pub fn register(shell: &Shell) {
     );
     page(
         shell,
-        "extensions",
-        "Extensions", // Mac: Extensions, with Addons on it (Copper#115); the page is Addons here
-        "application-x-addon-symbolic",
-        extensions,
-    );
-    page(
-        shell,
         "about",
         "About", // Mac: About, with Updates on it (Copper#115)
         "help-about-symbolic",
@@ -312,8 +305,4 @@ fn tabs(shell: &Shell) -> adw::PreferencesPage {
     page.add(&leave);
     page.add(&calendar::group(shell));
     page
-}
-
-fn extensions(shell: &Shell) -> adw::PreferencesPage {
-    crate::addons::settings::page(shell) // Addons: Settings › Extensions (the web-extensions note is its foot)
 }
