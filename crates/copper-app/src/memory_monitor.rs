@@ -21,7 +21,7 @@ pub struct MemoryMonitorConfig {
     pub poll_interval: Duration,
     /// Soft limit: trigger reload (default: 676 MiB)
     pub soft_limit_kb: u64,
-    /// Hard limit: SIGKILL the process (default: 2048 MiB)
+    /// Hard limit: SIGKILL the process (default: 4096 MiB)
     pub hard_limit_kb: u64,
 }
 
@@ -29,8 +29,10 @@ impl Default for MemoryMonitorConfig {
     fn default() -> Self {
         Self {
             poll_interval: Duration::from_secs(5),
-            soft_limit_kb: 676 * 1024,   // 676 MiB
-            hard_limit_kb: 2048 * 1024,  // 2 GiB
+            soft_limit_kb: 676 * 1024,   // 676 MiB (soft: reload page)
+            hard_limit_kb: 4096 * 1024,  // 4 GiB (hard: kill process)
+                                         // Video playback with GPU decode can legitimately use 2-4 GiB.
+                                         // Soft limit at 676 MiB will still trigger reloads before it gets this high.
         }
     }
 }
@@ -295,7 +297,7 @@ mod tests {
     fn test_config_defaults() {
         let config = MemoryMonitorConfig::default();
         assert_eq!(config.soft_limit_kb, 676 * 1024);
-        assert_eq!(config.hard_limit_kb, 2048 * 1024);
+        assert_eq!(config.hard_limit_kb, 4096 * 1024);  // 4 GiB to allow video playback
         assert_eq!(config.poll_interval, Duration::from_secs(5));
     }
 
