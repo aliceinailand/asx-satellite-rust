@@ -258,7 +258,8 @@ mod tests {
         assert_eq!(rgba.red(), 1.0);
         assert_eq!(rgba.green(), 1.0);
         assert_eq!(rgba.blue(), 1.0);
-        assert_eq!(rgba.alpha(), 0.5);
+        // 0x80 = 128, and 128/255 ≈ 0.5019608
+        assert!((rgba.alpha() - 0.5019608).abs() < 0.0001);
     }
 
     #[test]

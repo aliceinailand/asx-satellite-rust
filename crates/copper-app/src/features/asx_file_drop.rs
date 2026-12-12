@@ -420,14 +420,15 @@ mod tests {
 
     #[test]
     fn test_validate_drop_accepts_regular_file() {
-        let mut file = NamedTempFile::new().expect("create temp file");
-        file.write_all(b"test content").expect("write to temp file");
-        let path = file.path();
+        // Create temp file with .txt extension so MIME type is correct
+        let dir = tempfile::TempDir::new().expect("create temp dir");
+        let path = dir.path().join("test_file.txt");
+        std::fs::write(&path, b"test content").expect("write test file");
 
-        let result = validate_drop(path);
+        let result = validate_drop(&path);
         assert!(result.is_ok());
         let validation = result.unwrap();
-        assert_eq!(validation.filename, path.file_name().unwrap().to_string_lossy().to_string());
+        assert_eq!(validation.filename, "test_file.txt");
         assert_eq!(validation.mime, "text/plain");
     }
 
