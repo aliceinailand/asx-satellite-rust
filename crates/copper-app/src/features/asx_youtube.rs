@@ -161,26 +161,62 @@ fn media_btn(icon: &str, tip: &str, action: &str) -> gtk::Button {
     b
 }
 
+/// Check if a URL is YouTube-related.
+fn is_youtube_url(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    u.contains("youtube.com")
+        || u.contains("youtu.be")
+        || u.contains("youtube-nocookie.com")
+}
+
 /// Top / workspace strip: Back 5s · Skip to end · Next Short.
-pub fn media_strip(_shell: &Shell) -> gtk::Box {
+/// Buttons are only enabled when on YouTube.
+pub fn media_strip(shell: &Shell) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     row.add_css_class("asx-media-strip");
     row.set_valign(gtk::Align::Center);
-    row.append(&media_btn(
+
+    let back_btn = media_btn(
         "media-seek-backward-symbolic",
         "Back 5s",
         "win.media-seek-back",
-    ));
-    row.append(&media_btn(
+    );
+    let skip_btn = media_btn(
         "media-skip-forward-symbolic",
         "Skip to end",
         "win.media-skip-end",
-    ));
-    row.append(&media_btn(
+    );
+    let next_btn = media_btn(
         "go-down-symbolic",
         "Next Short / next video",
         "win.media-next-short",
-    ));
+    );
+
+    // Update button enable/disable state based on active page URL
+    let shell_weak = shell.downgrade();
+    let back_weak = back_btn.downgrade();
+    let skip_weak = skip_btn.downgrade();
+    let next_weak = next_btn.downgrade();
+    
+    glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        if let Some(shell) = shell_weak.upgrade() {
+            let is_yt = shell
+                .active_page()
+                .and_then(|p| p.url())
+                .as_deref()
+                .map(is_youtube_url)
+                .unwrap_or(false);
+            
+            if let Some(btn) = back_weak.upgrade() { btn.set_sensitive(is_yt); }
+            if let Some(btn) = skip_weak.upgrade() { btn.set_sensitive(is_yt); }
+            if let Some(btn) = next_weak.upgrade() { btn.set_sensitive(is_yt); }
+        }
+        glib::ControlFlow::Continue
+    });
+
+    row.append(&back_btn);
+    row.append(&skip_btn);
+    row.append(&next_btn);
     row
 }
 
