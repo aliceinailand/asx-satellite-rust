@@ -357,28 +357,53 @@ pub async fn submit_to_github(report_path: &Path) -> Result<SubmitOutcome, Strin
     Ok(SubmitOutcome::OpenBrowser { url })
 }
 
-/// Retry outbox on the GTK main context (async). Skips browser-only path.
+/// Retry outbox via `gh` CLI only (synchronous, no Tokio/async required).
+/// This runs on the GTK main context but does NOT use reqwest/Tokio.
+/// Avoids "no reactor running" panic in startup context.
 pub fn retry_outbox() {
-    if !can_api_submit() {
+    if !gh_available() {
+        // Only retry if gh is available. Token/browser paths are handled on-demand.
         return;
     }
     let paths = list_outbox();
     if paths.is_empty() {
         return;
     }
-    glib::spawn_future_local(async move {
+    // Defer to avoid blocking GTK startup.
+    glib::idle_add_local_once(move || {
         for path in paths {
-            match submit_to_github(&path).await {
-                Ok(SubmitOutcome::Posted { number: n }) => {
-                    eprintln!("Crash report (outbox) submitted: issue #{n}")
+            if let Ok(report) = read_report(&path) {
+                let hash = backtrace_hash(&report.backtrace);
+                let log_path = submitted_path();
+                if already_submitted_at(&log_path, &hash).is_ok_and(|v| v) {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
                 }
-                Ok(SubmitOutcome::OpenBrowser { .. }) => break,
-                Err(e) => {
-                    eprintln!("Crash report (outbox) failed: {e}");
-                    if e.starts_with("Duplicate") {
-                        let _ = std::fs::remove_file(&path);
-                    }
+                if rate_limited(&log_path) {
+                    eprintln!("Crash report (outbox) rate limited");
                     break;
+                }
+                let title = crash_title(&report.panic_message);
+                let body = match issue_body(&report) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        eprintln!("Crash report (outbox) format failed: {e}");
+                        break;
+                    }
+                };
+                match submit_via_gh(&title, &body) {
+                    Ok(num) => {
+                        let _ = record_submission_at(&log_path, &hash, true);
+                        let _ = std::fs::remove_file(&path);
+                        eprintln!("Crash report (outbox) submitted: issue #{num}");
+                    }
+                    Err(e) => {
+                        eprintln!("Crash report (outbox) failed: {e}");
+                        if e.starts_with("Duplicate") {
+                            let _ = std::fs::remove_file(&path);
+                        }
+                        break;
+                    }
                 }
             }
         }
