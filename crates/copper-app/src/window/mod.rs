@@ -18,6 +18,7 @@ pub mod tab_rendezvous;
 pub mod tab_transfer;
 pub mod tabs;
 pub mod topbar;
+pub mod viewport_splitter;
 
 use crate::palette::{Card, Mode};
 use crate::shell::GtkShell;
@@ -56,6 +57,12 @@ pub struct Ui {
     right_outer: gtk::Paned,
     /// Inner paned for Right: main | tabs.
     right_inner: gtk::Paned,
+    /// ViewportSplitter for outer pane (tracks position, orientation, visibility).
+    outer_splitter: Rc<viewport_splitter::ViewportSplitter>,
+    /// ViewportSplitter for inner pane (tracks position, orientation, visibility).
+    inner_splitter: Rc<viewport_splitter::ViewportSplitter>,
+    /// Manager for all ViewportSplitters.
+    splitter_manager: Rc<viewport_splitter::ViewportSplitterManager>,
     shortcuts: gtk::ShortcutController,
     tint: gtk::CssProvider,
     tint_key: RefCell<String>,
@@ -170,6 +177,50 @@ impl Ui {
             }
         });
 
+        // Initialize ViewportSplitter instances for tracking pane positions.
+        let splitter_manager = viewport_splitter::ViewportSplitterManager::new();
+        
+        let outer_config = viewport_splitter::SplitConfig {
+            id: "outer".to_string(),
+            track_position: true,
+            persist: true,
+            default_state: viewport_splitter::SplitState::default(),
+        };
+        let outer_splitter = viewport_splitter::ViewportSplitter::new(outer_config);
+        splitter_manager.register(outer_splitter.clone());
+        
+        let inner_config = viewport_splitter::SplitConfig {
+            id: "inner".to_string(),
+            track_position: true,
+            persist: true,
+            default_state: viewport_splitter::SplitState::default(),
+        };
+        let inner_splitter = viewport_splitter::ViewportSplitter::new(inner_config);
+        splitter_manager.register(inner_splitter.clone());
+        
+        // Load saved positions from shell settings if available.
+        let outer_saved = shell
+            .settings()
+            .get(viewport_splitter::settings_keys::SPLIT_OUTER_POSITION)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let inner_saved = shell
+            .settings()
+            .get(viewport_splitter::settings_keys::SPLIT_INNER_POSITION)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        
+        // Wire up the paned widgets (positions are applied, but we need to wait
+        // for the first allocation before they take full effect).
+        let _ = outer_splitter.wire_paned(
+            &right_outer,
+            outer_saved.as_deref(),
+        );
+        let _ = inner_splitter.wire_paned(
+            &right_inner,
+            inner_saved.as_deref(),
+        );
+
         Ui {
             toasts,
             column,
@@ -183,6 +234,9 @@ impl Ui {
             right_tabs_host,
             right_outer,
             right_inner,
+            outer_splitter,
+            inner_splitter,
+            splitter_manager,
             shortcuts,
             tint,
             tint_key: RefCell::default(),
@@ -480,6 +534,42 @@ impl Ui {
     /// The find bar's text.
     pub fn find_text(&self) -> gtk::Text {
         self.stage.find.text()
+    }
+
+    /// Get the outer pane's ViewportSplitter.
+    pub fn outer_splitter(&self) -> Rc<viewport_splitter::ViewportSplitter> {
+        self.outer_splitter.clone()
+    }
+
+    /// Get the inner pane's ViewportSplitter.
+    pub fn inner_splitter(&self) -> Rc<viewport_splitter::ViewportSplitter> {
+        self.inner_splitter.clone()
+    }
+
+    /// Get the splitter manager.
+    pub fn splitter_manager(&self) -> Rc<viewport_splitter::ViewportSplitterManager> {
+        self.splitter_manager.clone()
+    }
+
+    /// Save all split state to settings for persistence across sessions.
+    /// Call this during shell shutdown or on demand.
+    pub fn save_split_state(&self, shell: &Shell) -> Result<(), Box<dyn std::error::Error>> {
+        // Save outer and inner pane states using update_settings.
+        let outer_state = self.outer_splitter.save_state()?;
+        let inner_state = self.inner_splitter.save_state()?;
+        
+        shell.update_settings(|settings| {
+            settings.set(
+                viewport_splitter::settings_keys::SPLIT_OUTER_POSITION,
+                serde_json::json!(outer_state),
+            );
+            settings.set(
+                viewport_splitter::settings_keys::SPLIT_INNER_POSITION,
+                serde_json::json!(inner_state),
+            );
+        });
+        
+        Ok(())
     }
 
     /// Quiet status line → Notifications side panel (no AdwToast popup).

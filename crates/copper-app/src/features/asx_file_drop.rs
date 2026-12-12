@@ -77,31 +77,50 @@ pub fn dress(shell: &Shell, page: &WebKitPage) {
     let weak_page = page.downgrade();
     drop.connect_drop(move |_target, value, _x, _y| {
         let Ok(list) = value.get::<gdk::FileList>() else {
+            eprintln!("FileDrop: cannot extract FileList from drop value (bad MIME/origin)");
             return false;
         };
         let files = list.files();
         if files.is_empty() {
+            eprintln!("FileDrop: empty file list (rejected early)");
             return false;
         }
 
         let Some(shell) = weak_shell.upgrade() else {
+            eprintln!("FileDrop: shell already dropped (rejected early)");
             return false;
         };
         let Some(page) = weak_page.upgrade() else {
+            eprintln!("FileDrop: page already dropped (rejected early)");
             return false;
         };
 
         let mut handled = false;
         for file in files {
             let Some(path) = file.path() else {
+                eprintln!("FileDrop: cannot get path from GFile (rejected early, corrupted data?)");
                 continue;
             };
-            match prepare_drop(&path) {
-                Ok(payload) => {
-                    inject(&shell, &page, &payload);
+
+            // LAZY-LOAD PATTERN:
+            // 1. Quick validation (is_dir, file exists, metadata) before returning to GLib.
+            // 2. Reject immediately if bad MIME or corrupted data detected.
+            // 3. Defer expensive I/O (file read + base64 encode) to async after drop completes.
+            match validate_drop(&path) {
+                Ok(validation) => {
+                    // Early accept: return true to GLib now.
                     handled = true;
+                    // Defer the expensive I/O to async, so GLib regains control quickly.
+                    inject_async(&shell, &page, &path, &validation);
                 }
-                Err(msg) => shell.toast(&msg),
+                Err(rejection) => {
+                    // Log rejection reason before we lose the drop context.
+                    eprintln!("FileDrop: rejected — {}", rejection.reason);
+                    // Show user-facing error only if not a spurious entry.
+                    if !rejection.silent {
+                        shell.toast(&rejection.reason);
+                    }
+                }
             }
         }
         handled
@@ -116,27 +135,109 @@ struct DropPayload {
     b64: String,
 }
 
-fn prepare_drop(path: &Path) -> Result<DropPayload, String> {
+#[derive(Debug)]
+struct DropValidation {
+    path: std::path::PathBuf,
+    filename: String,
+    mime: String,
+}
+
+#[derive(Debug)]
+struct DropRejection {
+    reason: String,
+    silent: bool,
+}
+
+/// Quick validation at drop time (before expensive I/O).
+/// Returns Ok with metadata if the drop is valid, Err with reason + silent flag if rejected.
+/// Errors with silent=true are spurious/transient and don't warrant a user toast.
+fn validate_drop(path: &Path) -> Result<DropValidation, DropRejection> {
+    // Check 1: not a directory.
     if path.is_dir() {
-        return Err("Folders not supported — drop a file".into());
+        return Err(DropRejection {
+            reason: "Folders not supported — drop a file".into(),
+            silent: false,
+        });
     }
-    let meta = std::fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+
+    // Check 2: file exists and is readable metadata.
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("FileDrop: cannot read metadata for {}: {e}", path.display());
+            return Err(DropRejection {
+                reason: format!("Cannot read {}: {}", path.display(), e),
+                silent: false,
+            });
+        }
+    };
+
+    // Check 3: file size within limits.
     if meta.len() > MAX_BYTES {
-        return Err(format!(
-            "File too large for drag-drop (max {} MB). Use the attach button.",
-            MAX_BYTES / (1024 * 1024)
-        ));
+        return Err(DropRejection {
+            reason: format!(
+                "File too large for drag-drop (max {} MB). Use the attach button.",
+                MAX_BYTES / (1024 * 1024)
+            ),
+            silent: false,
+        });
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+
+    // Check 4: reject non-regular files (sockets, pipes, devices, symlinks to unreachable, etc.)
+    if !meta.is_file() {
+        return Err(DropRejection {
+            reason: "File is not a regular file (device, pipe, or symlink?)".into(),
+            silent: true,
+        });
+    }
+
+    // Validation passed: prepare for I/O.
     let filename = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("file")
         .to_string();
     let mime = guess_mime(path);
-    Ok(DropPayload {
+
+    Ok(DropValidation {
+        path: path.to_path_buf(),
         filename,
         mime,
+    })
+}
+
+/// Async I/O task: defer file read + base64 encoding.
+/// Called after the drop handler returns, so GTK regains control quickly.
+fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &DropValidation) {
+    let shell = shell.clone();
+    let page = page.clone();
+    let path = path.to_path_buf();
+    let validation = DropValidation {
+        path: validation.path.clone(),
+        filename: validation.filename.clone(),
+        mime: validation.mime.clone(),
+    };
+
+    glib::spawn_future_local(async move {
+        // Now do the expensive I/O in the async context.
+        match prepare_drop_async(&validation.path, &validation) {
+            Ok(payload) => inject(&shell, &page, &payload),
+            Err(msg) => {
+                eprintln!("FileDrop: I/O failed for {}: {msg}", path.display());
+                shell.toast(&msg);
+            }
+        }
+    });
+}
+
+/// Expensive I/O: read the file and encode to base64.
+/// This runs in async context after the drop handler completes.
+fn prepare_drop_async(path: &Path, validation: &DropValidation) -> Result<DropPayload, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    Ok(DropPayload {
+        filename: validation.filename.clone(),
+        mime: validation.mime.clone(),
         b64: base64_encode(&bytes),
     })
 }
@@ -291,3 +392,94 @@ const BRIDGE_JS: &str = r#"(function(){
     }
   };
 })();"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
+
+    #[test]
+    fn test_validate_drop_rejects_directory() {
+        let result = validate_drop(Path::new("."));
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert_eq!(err.reason, "Folders not supported — drop a file");
+        assert!(!err.silent);
+    }
+
+    #[test]
+    fn test_validate_drop_rejects_nonexistent() {
+        let result = validate_drop(Path::new("/nonexistent/path/to/file.txt"));
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.reason.contains("Cannot read"));
+        assert!(!err.silent);
+    }
+
+    #[test]
+    fn test_validate_drop_accepts_regular_file() {
+        let mut file = NamedTempFile::new().expect("create temp file");
+        file.write_all(b"test content").expect("write to temp file");
+        let path = file.path();
+
+        let result = validate_drop(path);
+        assert!(result.is_ok());
+        let validation = result.unwrap();
+        assert_eq!(validation.filename, path.file_name().unwrap().to_string_lossy().to_string());
+        assert_eq!(validation.mime, "text/plain");
+    }
+
+    #[test]
+    fn test_validate_drop_rejects_oversized_file() {
+        // Create a file larger than MAX_BYTES
+        let size = MAX_BYTES + 1;
+        let mut file = NamedTempFile::new().expect("create temp file");
+        // We write zeros efficiently
+        for _ in 0..size {
+            file.write_all(&[0]).expect("write to temp file");
+        }
+        let path = file.path();
+
+        let result = validate_drop(path);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.reason.contains("too large"));
+        assert!(!err.silent);
+    }
+
+    #[test]
+    fn test_base64_encode_empty() {
+        let encoded = base64_encode(&[]);
+        assert_eq!(encoded, "");
+    }
+
+    #[test]
+    fn test_base64_encode_single_byte() {
+        let encoded = base64_encode(&[0xAB]);
+        assert_eq!(encoded, "qw==");
+    }
+
+    #[test]
+    fn test_base64_encode_multiple_bytes() {
+        let encoded = base64_encode(&[0x48, 0x65, 0x6C, 0x6C, 0x6F]);
+        assert_eq!(encoded, "SGVsbG8=");
+    }
+
+    #[test]
+    fn test_guess_mime_common_types() {
+        assert_eq!(guess_mime(Path::new("file.png")), "image/png");
+        assert_eq!(guess_mime(Path::new("file.pdf")), "application/pdf");
+        assert_eq!(guess_mime(Path::new("file.txt")), "text/plain");
+        assert_eq!(guess_mime(Path::new("file.json")), "application/json");
+        assert_eq!(guess_mime(Path::new("file.unknown")), "application/octet-stream");
+    }
+
+    #[test]
+    fn test_guess_mime_case_insensitive() {
+        assert_eq!(guess_mime(Path::new("file.PNG")), "image/png");
+        assert_eq!(guess_mime(Path::new("file.PDF")), "application/pdf");
+    }
+}
+

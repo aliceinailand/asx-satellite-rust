@@ -50,11 +50,13 @@ pub mod asx_youtube;
 pub mod curtain;
 pub mod feedback;
 pub mod heartbeat;
+pub mod palette_theme;
 pub mod panels;
 pub mod reader;
 pub mod settings;
 pub mod shield;
 pub mod updates;
+pub mod zoom;
 
 pub(crate) use copper_shell_core::{format, util};
 mod selftest;
