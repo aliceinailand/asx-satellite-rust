@@ -144,6 +144,44 @@ pub async fn search_hits(query: &str, count: u8) -> Result<Vec<BraveHit>, String
     Ok(parse_hits(&v))
 }
 
+/// Blocking variant of search_hits; use from std::thread context (not async).
+/// Avoids "no reactor running" panic when called from glib::spawn_local.
+pub fn search_hits_blocking(query: &str, count: u8) -> Result<Vec<BraveHit>, String> {
+    let key = api_key().ok_or_else(|| "no Brave Search API key".to_string())?;
+    let count = (count as u64).clamp(1, MAX_COUNT);
+    
+    // Simple blocking throttle (no async).
+    if let Ok(guard) = LAST_CALL.lock() {
+        if let Some(last) = *guard {
+            let elapsed = last.elapsed();
+            if elapsed < MIN_INTERVAL {
+                std::thread::sleep(MIN_INTERVAL - elapsed);
+            }
+        }
+    }
+    if let Ok(mut guard) = LAST_CALL.lock() {
+        *guard = Some(Instant::now());
+    }
+    
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("AlisonScorpionSatellite/0.8 (Brave Search; +https://alisonscorpion.com)")
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(ENDPOINT)
+        .header("X-Subscription-Token", &key)
+        .header("Accept", "application/json")
+        .query(&[("q", query), ("count", &count.to_string())])
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Brave Search HTTP {}", resp.status()));
+    }
+    let v: Value = resp.json().map_err(|e| e.to_string())?;
+    Ok(parse_hits(&v))
+}
+
 #[derive(Debug, Clone)]
 pub struct BraveHit {
     pub title: String,

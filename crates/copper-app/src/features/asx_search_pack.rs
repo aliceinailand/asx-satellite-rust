@@ -435,14 +435,14 @@ pub fn run_query(shell: &Shell, query: &str) {
     
     let weak = shell.downgrade();
     
-    // Check if Brave Search API is configured; prefer async Brave if available.
-    if copper_mcp::brave_search::api_key().is_some() {
-        let q_clone = q.clone();
-        let engine_id_clone = engine_id.clone();
-        let engine_name_clone = engine_name.clone();
-        
-        glib::spawn_future_local(async move {
-            let result = match copper_mcp::brave_search::search_hits(&q_clone, MAX_HITS as u8).await {
+    // Always spawn on blocking thread to avoid "no reactor running" panic.
+    // Use std::sync::mpsc for clean thread-to-GLib communication.
+    let (tx, rx) = std::sync::mpsc::channel();
+    
+    std::thread::spawn(move || {
+        // Try Brave Search API first if configured.
+        let result = if copper_mcp::brave_search::api_key().is_some() {
+            match copper_mcp::brave_search::search_hits_blocking(&q, MAX_HITS as u8) {
                 Ok(brave_hits) if !brave_hits.is_empty() => {
                     let hits: Vec<SearchHit> = brave_hits
                         .into_iter()
@@ -455,9 +455,9 @@ pub fn run_query(shell: &Shell, query: &str) {
                         })
                         .collect();
                     Ok(SearchPack {
-                        query: q_clone.to_string(),
-                        engine: engine_id_clone.to_string(),
-                        engine_name: engine_name_clone.to_string(),
+                        query: q.to_string(),
+                        engine: engine_id.to_string(),
+                        engine_name: engine_name.to_string(),
                         provider: format!(
                             "brave_search_api — {}",
                             copper_mcp::brave_search::attribution()
@@ -468,72 +468,56 @@ pub fn run_query(shell: &Shell, query: &str) {
                 }
                 Ok(_) => {
                     tracing::warn!("Brave Search returned no hits; falling back to DDG HTML");
-                    // Fall back to DuckDuckGo in blocking context
-                    fetch_pack_blocking_ddg(&q_clone, &engine_id_clone, &engine_name_clone)
+                    fetch_pack_blocking_ddg(&q, &engine_id, &engine_name)
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, "Brave Search failed; falling back to DDG HTML");
-                    // Fall back to DuckDuckGo in blocking context
-                    fetch_pack_blocking_ddg(&q_clone, &engine_id_clone, &engine_name_clone)
-                }
-            };
-            
-            let Some(s) = weak.upgrade() else { return };
-            match result {
-                Ok(pack) => {
-                    LATEST.with(|c| *c.borrow_mut() = Some(pack.clone()));
-                    match persist(&pack) {
-                        Ok(_) => {}
-                        Err(e) => tracing::warn!(error = %e, "search pack persist failed"),
-                    }
-                    show_pack_panel(&s, &pack);
-                    s.toast(&format!(
-                        "Search pack · {} hit{}",
-                        pack.hits.len(),
-                        if pack.hits.len() == 1 { "" } else { "s" }
-                    ));
-                }
-                Err(e) => {
-                    s.toast(&format!("Search pack skipped: {e}"));
+                    fetch_pack_blocking_ddg(&q, &engine_id, &engine_name)
                 }
             }
-        });
-        return;
-    }
-    
-    // No Brave API configured; use blocking DuckDuckGo fetch on background thread.
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let result = fetch_pack_blocking_ddg(&q, &engine_id, &engine_name);
+        } else {
+            // No Brave API; use DuckDuckGo.
+            fetch_pack_blocking_ddg(&q, &engine_id, &engine_name)
+        };
+        
         let _ = tx.send(result);
     });
     
-    // Set up a callback to receive the result when it's ready (nonblocking).
-    glib::spawn_future_local(async move {
-        // Await the oneshot receiver without blocking the GLib main thread.
-        match rx.await {
-            Ok(Ok(pack)) => {
-                let Some(s) = weak.upgrade() else { return };
-                LATEST.with(|c| *c.borrow_mut() = Some(pack.clone()));
-                match persist(&pack) {
-                    Ok(_) => {}
-                    Err(e) => tracing::warn!(error = %e, "search pack persist failed"),
+    // Set up a callback to receive the result when ready (non-blocking).
+    // Use glib::timeout_add to poll for result without blocking.
+    glib::timeout_add_local(std::time::Duration::from_millis(10), move || {
+        match rx.try_recv() {
+            Ok(result) => {
+                let Some(s) = weak.upgrade() else { return glib::ControlFlow::Break };
+                
+                match result {
+                    Ok(pack) => {
+                        LATEST.with(|c| *c.borrow_mut() = Some(pack.clone()));
+                        match persist(&pack) {
+                            Ok(_) => {}
+                            Err(e) => tracing::warn!(error = %e, "search pack persist failed"),
+                        }
+                        show_pack_panel(&s, &pack);
+                        s.toast(&format!(
+                            "Search pack · {} hit{}",
+                            pack.hits.len(),
+                            if pack.hits.len() == 1 { "" } else { "s" }
+                        ));
+                    }
+                    Err(e) => {
+                        s.toast(&format!("Search pack skipped: {e}"));
+                    }
                 }
-                show_pack_panel(&s, &pack);
-                s.toast(&format!(
-                    "Search pack · {} hit{}",
-                    pack.hits.len(),
-                    if pack.hits.len() == 1 { "" } else { "s" }
-                ));
+                glib::ControlFlow::Break
             }
-            Ok(Err(e)) => {
-                let Some(s) = weak.upgrade() else { return };
-                s.toast(&format!("Search pack skipped: {e}"));
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                // Not ready yet; keep polling.
+                glib::ControlFlow::Continue
             }
-            Err(_) => {
-                // Channel closed (sender dropped before sending); treat as error.
-                let Some(s) = weak.upgrade() else { return };
-                s.toast("Search pack fetch was cancelled");
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                // Channel closed unexpectedly.
+                tracing::warn!("search pack channel disconnected");
+                glib::ControlFlow::Break
             }
         }
     });
