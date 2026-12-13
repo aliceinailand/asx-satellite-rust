@@ -357,9 +357,8 @@ pub async fn submit_to_github(report_path: &Path) -> Result<SubmitOutcome, Strin
     Ok(SubmitOutcome::OpenBrowser { url })
 }
 
-/// Retry outbox via `gh` CLI only (synchronous, no Tokio/async required).
-/// This runs on the GTK main context but does NOT use reqwest/Tokio.
-/// Avoids "no reactor running" panic in startup context.
+/// Retry outbox via `gh` CLI only (synchronous, background thread).
+/// Runs off the GTK main context to avoid blocking startup.
 pub fn retry_outbox() {
     if !gh_available() {
         // Only retry if gh is available. Token/browser paths are handled on-demand.
@@ -369,8 +368,8 @@ pub fn retry_outbox() {
     if paths.is_empty() {
         return;
     }
-    // Defer to avoid blocking GTK startup.
-    glib::idle_add_local_once(move || {
+    // Spawn background thread to avoid blocking GTK startup.
+    std::thread::spawn(move || {
         for path in paths {
             if let Ok(report) = read_report(&path) {
                 let hash = backtrace_hash(&report.backtrace);

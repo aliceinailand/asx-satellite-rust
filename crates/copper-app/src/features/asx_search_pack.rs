@@ -285,10 +285,10 @@ fn urlencoding_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Fetch a search pack. This runs synchronously to avoid Tokio reactor context issues.
+/// Fetch a search pack from DuckDuckGo HTML. This runs synchronously to avoid Tokio reactor context issues.
 /// The caller (run_query) will wrap it in glib::spawn_blocking() to keep the
 /// GLib main thread unblocked.
-fn fetch_pack_blocking(query: &str, engine_id: &str, engine_name: &str) -> Result<SearchPack, String> {
+fn fetch_pack_blocking_ddg(query: &str, engine_id: &str, engine_name: &str) -> Result<SearchPack, String> {
     let q = query.trim();
     if q.is_empty() {
         return Err("Empty query".into());
@@ -433,23 +433,51 @@ pub fn run_query(shell: &Shell, query: &str) {
         engine_name
     ));
     
-    // Spawn the blocking network fetch on a background thread.
-    // This prevents the GLib main thread from being blocked.
-    // We pass back the result via a channel (SearchPack is Send).
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let result = fetch_pack_blocking(&q, &engine_id, &engine_name);
-        let _ = tx.send(result);
-    });
-    
     let weak = shell.downgrade();
     
-    // Set up a callback to receive the result when it's ready.
-    glib::spawn_future_local(async move {
-        // Wait for the result from the background thread.
-        // In a real implementation, this should use proper async channels (tokio::sync::mpsc).
-        // For now, we'll use a simple blocking receive.
-        if let Ok(result) = rx.recv() {
+    // Check if Brave Search API is configured; prefer async Brave if available.
+    if copper_mcp::brave_search::api_key().is_some() {
+        let q_clone = q.clone();
+        let engine_id_clone = engine_id.clone();
+        let engine_name_clone = engine_name.clone();
+        
+        glib::spawn_future_local(async move {
+            let result = match copper_mcp::brave_search::search_hits(&q_clone, MAX_HITS as u8).await {
+                Ok(brave_hits) if !brave_hits.is_empty() => {
+                    let hits: Vec<SearchHit> = brave_hits
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, h)| SearchHit {
+                            position: (i as u32) + 1,
+                            title: h.title,
+                            url: h.url,
+                            snippet: h.description,
+                        })
+                        .collect();
+                    Ok(SearchPack {
+                        query: q_clone.to_string(),
+                        engine: engine_id_clone.to_string(),
+                        engine_name: engine_name_clone.to_string(),
+                        provider: format!(
+                            "brave_search_api — {}",
+                            copper_mcp::brave_search::attribution()
+                        ),
+                        created: now_stamp(),
+                        hits,
+                    })
+                }
+                Ok(_) => {
+                    tracing::warn!("Brave Search returned no hits; falling back to DDG HTML");
+                    // Fall back to DuckDuckGo in blocking context
+                    fetch_pack_blocking_ddg(&q_clone, &engine_id_clone, &engine_name_clone)
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Brave Search failed; falling back to DDG HTML");
+                    // Fall back to DuckDuckGo in blocking context
+                    fetch_pack_blocking_ddg(&q_clone, &engine_id_clone, &engine_name_clone)
+                }
+            };
+            
             let Some(s) = weak.upgrade() else { return };
             match result {
                 Ok(pack) => {
@@ -466,9 +494,46 @@ pub fn run_query(shell: &Shell, query: &str) {
                     ));
                 }
                 Err(e) => {
-                    // Tab already open; pack is additive — toast the fetch miss only.
                     s.toast(&format!("Search pack skipped: {e}"));
                 }
+            }
+        });
+        return;
+    }
+    
+    // No Brave API configured; use blocking DuckDuckGo fetch on background thread.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = fetch_pack_blocking_ddg(&q, &engine_id, &engine_name);
+        let _ = tx.send(result);
+    });
+    
+    // Set up a callback to receive the result when it's ready (nonblocking).
+    glib::spawn_future_local(async move {
+        // Await the oneshot receiver without blocking the GLib main thread.
+        match rx.await {
+            Ok(Ok(pack)) => {
+                let Some(s) = weak.upgrade() else { return };
+                LATEST.with(|c| *c.borrow_mut() = Some(pack.clone()));
+                match persist(&pack) {
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "search pack persist failed"),
+                }
+                show_pack_panel(&s, &pack);
+                s.toast(&format!(
+                    "Search pack · {} hit{}",
+                    pack.hits.len(),
+                    if pack.hits.len() == 1 { "" } else { "s" }
+                ));
+            }
+            Ok(Err(e)) => {
+                let Some(s) = weak.upgrade() else { return };
+                s.toast(&format!("Search pack skipped: {e}"));
+            }
+            Err(_) => {
+                // Channel closed (sender dropped before sending); treat as error.
+                let Some(s) = weak.upgrade() else { return };
+                s.toast("Search pack fetch was cancelled");
             }
         }
     });

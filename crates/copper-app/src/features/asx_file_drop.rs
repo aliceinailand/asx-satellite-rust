@@ -206,11 +206,9 @@ fn validate_drop(path: &Path) -> Result<DropValidation, DropRejection> {
     })
 }
 
-/// Async I/O task: defer file read + base64 encoding.
+/// Async I/O task: defer file read + base64 encoding to background thread.
 /// Called after the drop handler returns, so GTK regains control quickly.
 fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &DropValidation) {
-    let shell = shell.clone();
-    let page = page.clone();
     let path = path.to_path_buf();
     let validation = DropValidation {
         path: validation.path.clone(),
@@ -218,13 +216,41 @@ fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &Drop
         mime: validation.mime.clone(),
     };
 
-    glib::spawn_future_local(async move {
-        // Now do the expensive I/O in the async context.
+    let weak_shell = shell.downgrade();
+    let page = page.clone();
+
+    // Move expensive I/O to background thread to avoid blocking GLib main thread.
+    // Use a channel to send the result back (DropPayload is Send).
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         match prepare_drop_async(&validation.path, &validation) {
-            Ok(payload) => inject(&shell, &page, &payload),
+            Ok(payload) => {
+                let _ = tx.send(Ok(payload));
+            }
             Err(msg) => {
-                eprintln!("FileDrop: I/O failed for {}: {msg}", path.display());
-                shell.toast(&msg);
+                let _ = tx.send(Err(msg));
+            }
+        }
+    });
+
+    // Use glib::idle_add_local_once() to call back on the main thread when result is ready.
+    // This avoids blocking inside an async context.
+    glib::idle_add_local_once(move || {
+        // This runs on the GLib main thread and receives the result from the worker thread.
+        match rx.recv() {
+            Ok(Ok(payload)) => {
+                if let Some(shell) = weak_shell.upgrade() {
+                    inject(&shell, &page, &payload);
+                }
+            }
+            Ok(Err(msg)) => {
+                eprintln!("FileDrop: I/O failed: {msg}");
+                if let Some(shell) = weak_shell.upgrade() {
+                    shell.toast(&msg);
+                }
+            }
+            Err(_) => {
+                eprintln!("FileDrop: worker thread channel closed unexpectedly");
             }
         }
     });
