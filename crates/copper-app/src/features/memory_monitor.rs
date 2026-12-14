@@ -12,9 +12,11 @@ use std::process::Command;
 
 /// Read total RSS (in bytes) for the main process + all WebKitWebProcess children.
 ///
-/// Cost: ~50-100 µs (one pgrep + N statm reads). Called on events only, never on a timer.
+/// Cost: ~50-100 µs (one pgrep + N status reads). Called on events only, never on a timer.
 /// 
-/// Uses `procfs` crate for typed access to /proc/<pid>/statm.
+/// Uses procfs 0.16 `status().vmrss` (kB) × 1024, same unit as the live
+/// kill/reload path in `crate::memory_monitor`. `/proc/pid/statm` is page
+/// counts (`resident * procfs::page_size()`), not kibibytes.
 ///
 /// # Errors
 /// Returns `None` if unable to read `/proc`, call `pgrep`, or parse output.
@@ -22,11 +24,8 @@ pub fn total_rss_bytes() -> Option<u64> {
     let my_pid = std::process::id() as i32;
     let mut total: u64 = 0;
 
-    // Read main process using procfs
-    if let Ok(proc) = Process::new(my_pid) {
-        if let Ok(stat_m) = proc.statm() {
-            total += stat_m.resident * 4096;
-        }
+    if let Some(kb) = rss_kb(my_pid) {
+        total += kb.saturating_mul(1024);
     }
 
     // Find all WebKitWebProcess children
@@ -42,16 +41,17 @@ pub fn total_rss_bytes() -> Option<u64> {
         .filter_map(|l| l.trim().parse().ok())
         .collect();
 
-    // Read statm for each child process
     for pid in pids {
-        if let Ok(proc) = Process::new(pid) {
-            if let Ok(stat_m) = proc.statm() {
-                total += stat_m.resident * 4096;
-            }
+        if let Some(kb) = rss_kb(pid) {
+            total += kb.saturating_mul(1024);
         }
     }
 
     Some(total)
+}
+
+fn rss_kb(pid: i32) -> Option<u64> {
+    Process::new(pid).ok()?.status().ok()?.vmrss
 }
 
 /// Format bytes as human-readable string (e.g., "412 MB").
@@ -176,5 +176,16 @@ mod tests {
         let drift = detector.check_for_drift(105 * 1024 * 1024);
         
         assert_eq!(drift, 0);  // No anomaly (below threshold)
+    }
+
+    #[test]
+    fn page_size_is_at_least_4k() {
+        assert!(procfs::page_size() >= 4096);
+    }
+
+    #[test]
+    fn rss_kb_self_is_nonzero() {
+        let kb = rss_kb(std::process::id() as i32).expect("self rss");
+        assert!(kb > 0);
     }
 }

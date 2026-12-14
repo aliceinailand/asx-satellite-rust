@@ -7,9 +7,13 @@
 // - RULE: No GTK/WebKit objects cross the thread boundary. Only Send + Copy integers.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use procfs::process::Process;
 
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
@@ -155,6 +159,7 @@ impl MemoryMonitor {
         // Spawn background thread (background init moved to shell.rs)
         std::thread::spawn(move || {
             let mut poll_count = 0u32;
+            let mut last_self_rss_kb: Option<u64> = None;
             loop {
                 std::thread::sleep(config.poll_interval);
                 poll_count = poll_count.wrapping_add(1);
@@ -216,9 +221,24 @@ impl MemoryMonitor {
                     }
                 }
 
-                // Every 30 seconds (6 cycles × 5s), check for orphan WebKitWebProcesses
+                // Every 30 seconds (6 cycles × 5s): orphans + self-RSS drift CSV
                 if poll_count % 6 == 0 {
                     check_orphans(&snapshot, &tx);
+                    let self_pid = std::process::id() as i32;
+                    if let Some(rss) = read_vm_rss(self_pid) {
+                        if let Some(prev) = last_self_rss_kb {
+                            let delta = rss as i64 - prev as i64;
+                            if delta.abs() > 10 * 1024 {
+                                append_leak_row(
+                                    "drift",
+                                    self_pid,
+                                    Some(rss),
+                                    &format!("delta_kb={delta}"),
+                                );
+                            }
+                        }
+                        last_self_rss_kb = Some(rss);
+                    }
                 }
             }
         });
@@ -238,22 +258,50 @@ fn read_vm_rss_and_gtt(pid: i32) -> Option<(u64, u64)> {
     Some((rss_kb, gtt_kb))
 }
 
-/// Read VmRSS (in kB) from /proc/PID/status.
+/// Read VmRSS in kB from `/proc/PID/status` via procfs 0.16.
+///
+/// `Status.vmrss` is already kibibytes (RssAnon+RssFile+RssShmem). Do not
+/// multiply by page size — that is `/proc/PID/statm` (page counts).
 /// Returns None if the process no longer exists.
 fn read_vm_rss(pid: i32) -> Option<u64> {
-    let status_path = format!("/proc/{}/status", pid);
-    let content = std::fs::read_to_string(&status_path).ok()?;
-    
-    for line in content.lines() {
-        if line.starts_with("VmRSS:") {
-            // Format: "VmRSS:            1234 kB"
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 2 {
-                return parts[1].parse::<u64>().ok();
-            }
-        }
+    Process::new(pid).ok()?.status().ok()?.vmrss
+}
+
+fn leak_csv_path() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("asx-satellite").join("memory-leaks.csv")
+}
+
+/// Non-UI leak side channel. Never touches GTK.
+fn append_leak_row(kind: &str, pid: i32, rss_kb: Option<u64>, note: &str) {
+    append_leak_row_to(&leak_csv_path(), kind, pid, rss_kb, note);
+}
+
+fn append_leak_row_to(path: &Path, kind: &str, pid: i32, rss_kb: Option<u64>, note: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
-    None
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let rss = rss_kb.map(|n| n.to_string()).unwrap_or_default();
+    let need_header = std::fs::metadata(path)
+        .map(|m| m.len() == 0)
+        .unwrap_or(true);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        if need_header {
+            let _ = writeln!(f, "unix_ts,kind,pid,rss_kb,note");
+        }
+        let _ = writeln!(f, "{ts},{kind},{pid},{rss},{note}");
+    }
 }
 
 /// Read GTT (GPU graphics memory) from /proc/PID/fdinfo for DRI devices.
@@ -339,6 +387,12 @@ fn check_orphans(tracked_snapshot: &[(u32, i32)], _tx: &Sender<MonitorEvent>) {
                     // Log untracked WebKitWebProcess but do not kill it.
                     // GPU and process pool management may create valid orphans.
                     eprintln!("[memory-monitor] Untracked WebKitWebProcess: PID {} (expected during pool management)", pid);
+                    append_leak_row(
+                        "orphan",
+                        pid,
+                        read_vm_rss(pid),
+                        "untracked WebKitWebProcess",
+                    );
                 }
             }
         }
@@ -356,6 +410,40 @@ mod tests {
         let rss = read_vm_rss(pid);
         assert!(rss.is_some());
         assert!(rss.unwrap() > 0); // Some memory in use
+    }
+
+    #[test]
+    fn test_read_vm_rss_missing_pid() {
+        assert!(read_vm_rss(i32::MAX).is_none());
+    }
+
+    #[test]
+    fn statm_is_pages_status_vmrss_is_kb() {
+        // `/proc/self/statm` field 2 = resident pages.
+        // `/proc/self/status` VmRSS = kibibytes (same RSS, different unit).
+        let me = Process::new(std::process::id() as i32).expect("self");
+        let pages = me.statm().expect("statm").resident;
+        let page = procfs::page_size();
+        assert!(page >= 4096);
+        let from_statm_kb = pages.saturating_mul(page) / 1024;
+        let from_status_kb = me.status().expect("status").vmrss.expect("vmrss");
+        assert!(from_statm_kb > 0);
+        assert!(from_status_kb > 0);
+        let diff = from_statm_kb.abs_diff(from_status_kb);
+        assert!(
+            diff <= page / 1024 + 64,
+            "statm={from_statm_kb} kB status={from_status_kb} kB diff={diff}"
+        );
+    }
+
+    #[test]
+    fn leak_csv_writes_header_and_row() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("memory-leaks.csv");
+        append_leak_row_to(&path, "orphan", 4242, Some(1234), "test");
+        let text = std::fs::read_to_string(&path).expect("csv");
+        assert!(text.starts_with("unix_ts,kind,pid,rss_kb,note\n"));
+        assert!(text.contains(",orphan,4242,1234,test\n"));
     }
 
     #[test]

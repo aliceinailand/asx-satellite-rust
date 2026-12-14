@@ -445,29 +445,21 @@ fn ensure_tab<'a>(stats: &'a mut ContainerStats, tab_id: &str, url: &str, title:
 
 // ── /proc memory (best-effort) ──────────────────────────────────────────────
 
+fn process_status(pid: u32) -> Option<procfs::process::Status> {
+    procfs::process::Process::new(pid as i32)
+        .ok()?
+        .status()
+        .ok()
+}
+
+/// VmRSS in kB (`Status.vmrss`). Not `/proc/pid/statm` (that is pages).
 fn read_vm_rss_kb(pid: u32) -> Option<u64> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let n: u64 = rest
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            return Some(n);
-        }
-    }
-    None
+    process_status(pid)?.vmrss
 }
 
 fn read_ppid(pid: u32) -> Option<u32> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("PPid:") {
-            return rest.split_whitespace().next()?.parse().ok();
-        }
-    }
-    None
+    let ppid = process_status(pid)?.ppid;
+    u32::try_from(ppid).ok().filter(|p| *p > 0)
 }
 
 fn is_descendant_of(pid: u32, ancestor: u32) -> bool {
@@ -2006,5 +1998,18 @@ mod tests {
     fn format_mem_shows_ellipsis_when_missing() {
         assert_eq!(format_mem_kb(None), "…");
         assert_eq!(format_mem_kb(Some(0)), "—");
+    }
+
+    #[test]
+    fn read_vm_rss_kb_self_via_procfs() {
+        let rss = read_vm_rss_kb(std::process::id()).expect("self rss");
+        assert!(rss > 0);
+    }
+
+    #[test]
+    fn read_ppid_self_is_nonzero() {
+        let ppid = read_ppid(std::process::id()).expect("ppid");
+        assert!(ppid > 0);
+        assert_ne!(ppid, std::process::id());
     }
 }
