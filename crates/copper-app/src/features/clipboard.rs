@@ -3,7 +3,7 @@
 //! Copy URLs, file paths, and other data to the system clipboard.
 //! Uses `arboard` for cross-platform clipboard access (Wayland, X11, macOS, Windows).
 
-use tracing::{debug, warn};
+use tracing::debug;
 
 /// Copy text to the system clipboard.
 ///
