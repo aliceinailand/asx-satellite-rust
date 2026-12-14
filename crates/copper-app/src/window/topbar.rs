@@ -109,6 +109,8 @@ impl TopBar {
                 "win.toggle-star",
             ));
         }
+        // YouTube: Back 5s / Skip / Next Short (hidden off YouTube).
+        bar.append(&crate::features::asx_youtube::media_strip(shell));
         bar.append(&crate::features::asx_workspace::action_icon(
             "zoom-out-symbolic",
             "Zoom Out",
