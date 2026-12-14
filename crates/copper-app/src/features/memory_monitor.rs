@@ -7,22 +7,27 @@
 //! Uses event-driven updates (instant feedback to user) + background leak
 //! detection (30s timer, logs only, doesn't update display).
 
+use procfs::process::Process;
 use std::process::Command;
 
 /// Read total RSS (in bytes) for the main process + all WebKitWebProcess children.
 ///
 /// Cost: ~50-100 µs (one pgrep + N statm reads). Called on events only, never on a timer.
 /// 
-/// Reads `/proc/<pid>/statm` field 2 (resident pages). Each page = 4096 bytes.
+/// Uses `procfs` crate for typed access to /proc/<pid>/statm.
 ///
 /// # Errors
 /// Returns `None` if unable to read `/proc`, call `pgrep`, or parse output.
 pub fn total_rss_bytes() -> Option<u64> {
-    let my_pid = std::process::id();
+    let my_pid = std::process::id() as i32;
     let mut total: u64 = 0;
 
-    // Read main process
-    total += read_statm_rss(my_pid)?;
+    // Read main process using procfs
+    if let Ok(proc) = Process::new(my_pid) {
+        if let Ok(stat_m) = proc.statm() {
+            total += stat_m.resident * 4096;
+        }
+    }
 
     // Find all WebKitWebProcess children
     let output = Command::new("pgrep")
@@ -31,7 +36,7 @@ pub fn total_rss_bytes() -> Option<u64> {
         .output()
         .ok()?;
 
-    let pids: Vec<u32> = String::from_utf8(output.stdout)
+    let pids: Vec<i32> = String::from_utf8(output.stdout)
         .ok()?
         .lines()
         .filter_map(|l| l.trim().parse().ok())
@@ -39,29 +44,14 @@ pub fn total_rss_bytes() -> Option<u64> {
 
     // Read statm for each child process
     for pid in pids {
-        total += read_statm_rss(pid)?;
+        if let Ok(proc) = Process::new(pid) {
+            if let Ok(stat_m) = proc.statm() {
+                total += stat_m.resident * 4096;
+            }
+        }
     }
 
     Some(total)
-}
-
-/// Read resident memory for a single PID from `/proc/<pid>/statm`.
-///
-/// Returns RSS in bytes (resident pages × 4096).
-/// Returns 0 if unable to read (process may have died).
-fn read_statm_rss(pid: u32) -> Option<u64> {
-    let path = format!("/proc/{}/statm", pid);
-    let data = std::fs::read_to_string(path).ok()?;
-    
-    // /proc/<pid>/statm format: size resident shared text lib data dt
-    // We want field 1 (1-indexed) = resident
-    let resident_pages: u64 = data
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())?;
-    
-    // Convert pages to bytes (4096 bytes per page on x86_64)
-    Some(resident_pages * 4096)
 }
 
 /// Format bytes as human-readable string (e.g., "412 MB").
