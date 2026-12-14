@@ -45,6 +45,7 @@ pub mod dnd;                 // Drag-and-drop file handling (Wave 2)
 pub mod memory_monitor;      // Real-time memory display + leak detection
 pub mod auto_optimize;       // RAM-based auto-configuration heuristic
 pub mod telemetry_compress;  // Telemetry compression (zstd) + encoding (base64)
+pub mod clipboard;           // System clipboard integration (arboard)
 pub mod alison_panel;
 pub mod asx_summarize;
 pub mod asx_speculative;
