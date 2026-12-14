@@ -22,7 +22,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct VisibilityPlan {
         pub play_button_visible: bool,     // main icon (always visible)
-        pub rewind_button_visible: bool,   // only during play/pause
+        pub rewind_button_visible: bool,   // never on the foot (audio modal only)
         pub stop_button_visible: bool,     // only during play/pause
     }
 
@@ -37,7 +37,7 @@ mod tests {
     }
 
     /// Pure function: given a TTS state, return what SHOULD be visible.
-    /// No GTK types. No display needed. Deterministic. Testable.
+    /// Rewind is modal-only (never on the foot). Stop appears while speaking.
     pub fn visibility_plan(state: TtsState) -> VisibilityPlan {
         match state {
             TtsState::Idle => VisibilityPlan {
@@ -47,12 +47,12 @@ mod tests {
             },
             TtsState::Playing => VisibilityPlan {
                 play_button_visible: true,
-                rewind_button_visible: true,
+                rewind_button_visible: false,
                 stop_button_visible: true,
             },
             TtsState::Paused => VisibilityPlan {
                 play_button_visible: true,
-                rewind_button_visible: true,
+                rewind_button_visible: false,
                 stop_button_visible: true,
             },
         }
@@ -81,30 +81,30 @@ mod tests {
         assert!(!plan.stop_button_visible, "stop must be hidden when Idle");
     }
 
-    /// Invariant: rewind and stop buttons are visible when Playing.
+    /// Invariant: stop is on the foot while Playing; rewind stays in the modal.
     #[test]
     fn control_buttons_visible_when_playing() {
         let plan = visibility_plan(TtsState::Playing);
-        assert!(plan.rewind_button_visible, "rewind must be visible when Playing");
+        assert!(!plan.rewind_button_visible, "rewind lives in the audio modal");
         assert!(plan.stop_button_visible, "stop must be visible when Playing");
     }
 
-    /// Invariant: rewind and stop buttons are visible when Paused.
+    /// Invariant: stop is on the foot while Paused; rewind stays in the modal.
     #[test]
     fn control_buttons_visible_when_paused() {
         let plan = visibility_plan(TtsState::Paused);
-        assert!(plan.rewind_button_visible, "rewind must be visible when Paused");
+        assert!(!plan.rewind_button_visible, "rewind lives in the audio modal");
         assert!(plan.stop_button_visible, "stop must be visible when Paused");
     }
 
-    /// Invariant: no "half-visible" state (either all hidden or all shown for control buttons).
+    /// Invariant: rewind is never on the foot.
     #[test]
-    fn control_buttons_state_is_consistent() {
+    fn rewind_never_on_foot() {
         for state in &[TtsState::Idle, TtsState::Playing, TtsState::Paused] {
             let plan = visibility_plan(*state);
-            assert_eq!(
-                plan.rewind_button_visible, plan.stop_button_visible,
-                "rewind and stop visibility must match (state={:?}). Got plan: {}",
+            assert!(
+                !plan.rewind_button_visible,
+                "rewind must stay in the audio modal (state={:?}). Got plan: {}",
                 state, plan
             );
         }
@@ -145,15 +145,17 @@ mod tests {
         assert_eq!(idle.play_button_visible, true);
         assert_eq!(idle.rewind_button_visible, false);
 
-        // Transition: Idle → Playing (controls appear)
+        // Transition: Idle → Playing (stop on foot; rewind stays in the modal)
         let playing = visibility_plan(TtsState::Playing);
         assert_eq!(playing.play_button_visible, true);
-        assert_eq!(playing.rewind_button_visible, true, "rewind must appear when Playing");
+        assert_eq!(playing.rewind_button_visible, false, "rewind lives in the audio modal");
+        assert_eq!(playing.stop_button_visible, true, "stop appears when Playing");
 
-        // Transition: Playing → Paused (controls still visible)
+        // Transition: Playing → Paused (same foot chrome)
         let paused = visibility_plan(TtsState::Paused);
         assert_eq!(paused.play_button_visible, true);
-        assert_eq!(paused.rewind_button_visible, true, "rewind must stay visible when Paused");
+        assert_eq!(paused.rewind_button_visible, false, "rewind lives in the audio modal");
+        assert_eq!(paused.stop_button_visible, true, "stop stays when Paused");
 
         // Transition: Paused → Idle (controls disappear)
         let back_to_idle = visibility_plan(TtsState::Idle);
@@ -173,9 +175,9 @@ mod tests {
                 assert!(from_plan.play_button_visible);
                 assert!(to_plan.play_button_visible);
 
-                // Invariant: control buttons are consistent
-                assert_eq!(from_plan.rewind_button_visible, from_plan.stop_button_visible);
-                assert_eq!(to_plan.rewind_button_visible, to_plan.stop_button_visible);
+                // Invariant: rewind never on the foot
+                assert!(!from_plan.rewind_button_visible);
+                assert!(!to_plan.rewind_button_visible);
             }
         }
     }
@@ -215,11 +217,12 @@ mod tests {
         let idle = visibility_plan(TtsState::Idle);
         let playing = visibility_plan(TtsState::Playing);
 
-        // Idle state should hide controls
+        // Idle: speaker only
         assert!(!idle.rewind_button_visible);
-        // Playing state should show controls
-        assert!(playing.rewind_button_visible);
-        // The transition is atomic (not partial)
-        assert_ne!(idle.rewind_button_visible, playing.rewind_button_visible);
+        assert!(!idle.stop_button_visible);
+        // Playing: speaker (pause) + stop; rewind stays in the modal
+        assert!(!playing.rewind_button_visible);
+        assert!(playing.stop_button_visible);
+        assert_ne!(idle.stop_button_visible, playing.stop_button_visible);
     }
 }

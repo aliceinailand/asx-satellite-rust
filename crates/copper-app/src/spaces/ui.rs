@@ -39,7 +39,7 @@ pub fn menu(shell: &Shell, space: &str) -> gio::Menu {
     }
     let edit = gio::Menu::new();
     edit.append(
-        Some("Edit Container…"),
+        Some("Edit Container"),
         Some(&format!("win.space-edit::{space}")),
     );
     edit.append(Some("New Container"), Some("win.new-space"));
@@ -103,7 +103,7 @@ pub fn menu(shell: &Shell, space: &str) -> gio::Menu {
             );
         }
         order.append(
-            Some("Remove Container…"),
+            Some("Remove Container"),
             Some(&format!("win.space-delete::{space}")),
         );
         menu.append_section(None, &order);

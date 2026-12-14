@@ -1,7 +1,8 @@
 //! Palette manager: Alison Scorpion's locked color scheme.
 //!
-//! Light mode: #F7F4FC (canvas), #6D28D9 (brand accent)
-//! Dark mode:  #0A0809 (canvas), #A78BFA (brand accent)
+//! Neutrals match canvas CSS (`canvas.html` `:root` / `.dark`):
+//! Light: #F4F4F1 (canvas), #6D28D9 (brand accent)
+//! Dark:  #19191B (canvas), #A78BFA (brand accent)
 //! Plus: champagne gold weight, teal data, green/red pass/fail indicators
 
 use gtk4::gdk::RGBA;
@@ -37,33 +38,33 @@ impl AoxPalette {
         }
     }
 
-    /// Light mode palette (Lilac paper).
+    /// Light mode palette (canvas paper).
     pub fn light() -> Self {
         AoxPalette {
             mode: ColorMode::Light,
-            canvas: hex_to_rgba("#F7F4FC"),
-            text: hex_to_rgba("#0F0A1A"),
+            canvas: hex_to_rgba("#F4F4F1"),
+            text: hex_to_rgba("#1D1D1F"),
             brand_accent: hex_to_rgba("#6D28D9"),
             gold: hex_to_rgba("#A8863F"),
             teal_data: hex_to_rgba("#0E7490"),
             pass: hex_to_rgba("#059669"),
             fail: hex_to_rgba("#DC2626"),
-            border: hex_to_rgba("#D4C4EF"),
+            border: hex_to_rgba("#E9E9E5"),
         }
     }
 
-    /// Dark mode palette (Cosmic night instrument).
+    /// Dark mode palette (canvas night).
     pub fn dark() -> Self {
         AoxPalette {
             mode: ColorMode::Dark,
-            canvas: hex_to_rgba("#0A0809"),
-            text: hex_to_rgba("#FFFFFF"),
+            canvas: hex_to_rgba("#19191B"),
+            text: hex_to_rgba("#F2F2EF"),
             brand_accent: hex_to_rgba("#A78BFA"),
             gold: hex_to_rgba("#C8A35A"),
             teal_data: hex_to_rgba("#22D3EE"),
             pass: hex_to_rgba("#34D399"),
             fail: hex_to_rgba("#F87171"),
-            border: hex_to_rgba("#2D1B4E"),
+            border: hex_to_rgba("#39393C"),
         }
     }
 
@@ -126,14 +127,14 @@ button.asx-action {{
 }}
 
 button.asx-cancel {{
-    background-color: #0A0809;
-    color: #E8E6F0;
+    background-color: #19191B;
+    color: #F2F2EF;
 }}
 
 @media (prefers-color-scheme: light) {{
     button.asx-cancel {{
-        background-color: #1A1228;
-        color: #F7F4FC;
+        background-color: #1D1D1F;
+        color: #F4F4F1;
     }}
 }}
 
@@ -283,14 +284,16 @@ mod tests {
     #[test]
     fn light_palette_has_locked_colors() {
         let palette = AoxPalette::light();
-        assert_eq!(rgba_to_hex(palette.canvas), "#F7F4FC");
+        assert_eq!(rgba_to_hex(palette.canvas), "#F4F4F1");
+        assert_eq!(rgba_to_hex(palette.text), "#1D1D1F");
         assert_eq!(rgba_to_hex(palette.brand_accent), "#6D28D9");
     }
 
     #[test]
     fn dark_palette_has_locked_colors() {
         let palette = AoxPalette::dark();
-        assert_eq!(rgba_to_hex(palette.canvas), "#0A0809");
+        assert_eq!(rgba_to_hex(palette.canvas), "#19191B");
+        assert_eq!(rgba_to_hex(palette.text), "#F2F2EF");
         assert_eq!(rgba_to_hex(palette.brand_accent), "#A78BFA");
     }
 

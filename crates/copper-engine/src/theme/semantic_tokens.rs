@@ -86,10 +86,10 @@ impl SemanticTheme {
     pub fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
-            canvas: Color::from_hex("#F7F4FC").unwrap(),
+            canvas: Color::from_hex("#F4F4F1").unwrap(),
             panel: Color::from_hex("#FFFFFF").unwrap(),
-            border: Color::from_hex("#D4C4EF").unwrap(),
-            text_primary: Color::from_hex("#1A1228").unwrap(),
+            border: Color::from_hex("#E9E9E5").unwrap(),
+            text_primary: Color::from_hex("#1D1D1F").unwrap(),
             brand: Color::from_hex("#6D28D9").unwrap(),
             action: Color::from_hex("#6D28D9").unwrap(),
             action_text: Color::from_hex("#F5EDD8").unwrap(),
@@ -103,10 +103,10 @@ impl SemanticTheme {
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            canvas: Color::from_hex("#0A0809").unwrap(),
-            panel: Color::from_hex("#13111A").unwrap(),
-            border: Color::from_hex("#2D1B4E").unwrap(),
-            text_primary: Color::from_hex("#E8E6F0").unwrap(),
+            canvas: Color::from_hex("#19191B").unwrap(),
+            panel: Color::from_hex("#252527").unwrap(),
+            border: Color::from_hex("#39393C").unwrap(),
+            text_primary: Color::from_hex("#F2F2EF").unwrap(),
             brand: Color::from_hex("#A78BFA").unwrap(),
             action: Color::from_hex("#7C3AED").unwrap(),
             action_text: Color::from_hex("#F5EDD8").unwrap(),
@@ -184,7 +184,7 @@ mod tests {
     fn test_theme_mode_light() {
         let theme = SemanticTheme::light();
         assert_eq!(theme.mode, ThemeMode::Light);
-        assert_eq!(theme.canvas, Color::from_hex("#F7F4FC").unwrap());
+        assert_eq!(theme.canvas, Color::from_hex("#F4F4F1").unwrap());
         assert_eq!(theme.brand, Color::from_hex("#6D28D9").unwrap());
     }
 
@@ -192,7 +192,7 @@ mod tests {
     fn test_theme_mode_dark() {
         let theme = SemanticTheme::dark();
         assert_eq!(theme.mode, ThemeMode::Dark);
-        assert_eq!(theme.canvas, Color::from_hex("#0A0809").unwrap());
+        assert_eq!(theme.canvas, Color::from_hex("#19191B").unwrap());
         assert_eq!(theme.brand, Color::from_hex("#A78BFA").unwrap());
     }
 

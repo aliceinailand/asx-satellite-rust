@@ -176,7 +176,7 @@ pub fn migrate_snapshot_v4_to_v5(snapshot: &serde_json::Value) -> serde_json::Va
 
 /// Show GTK4 rename dialog for a tab.
 ///
-/// Called from the tab context menu → "Edit Title…"
+/// Called from the tab context menu → "Edit Title"
 pub fn show_rename_dialog(shell: &Shell, tab_id: &TabId) {
     let current = shell
         .browser()

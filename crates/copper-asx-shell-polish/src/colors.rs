@@ -19,7 +19,7 @@ pub struct ThemeColors {
 impl ThemeColors {
     pub fn light() -> Self {
         Self {
-            canvas: "#F7F4FC",
+            canvas: "#F4F4F1",
             brand: "#6D28D9",
             data: "#0EA5E9",
             success: "#10B981",
@@ -30,7 +30,7 @@ impl ThemeColors {
 
     pub fn dark() -> Self {
         Self {
-            canvas: "#0A0809",
+            canvas: "#19191B",
             brand: "#A78BFA",
             data: "#38BDF8",
             success: "#34D399",
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn test_light_theme() {
         let colors = ThemeColors::light();
-        assert_eq!(colors.canvas, "#F7F4FC");
+        assert_eq!(colors.canvas, "#F4F4F1");
         assert_eq!(colors.brand, "#6D28D9");
         assert!(colors.is_light());
         assert!(!colors.is_dark());
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn test_dark_theme() {
         let colors = ThemeColors::dark();
-        assert_eq!(colors.canvas, "#0A0809");
+        assert_eq!(colors.canvas, "#19191B");
         assert_eq!(colors.brand, "#A78BFA");
         assert!(colors.is_dark());
         assert!(!colors.is_light());
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn test_canvas_and_brand_getters() {
         let colors = ThemeColors::light();
-        assert_eq!(colors.get_canvas(), "#F7F4FC");
+        assert_eq!(colors.get_canvas(), "#F4F4F1");
         assert_eq!(colors.get_brand(), "#6D28D9");
     }
 
@@ -159,7 +159,7 @@ mod tests {
         let css = colors.as_css_variables();
         assert!(css.contains("--canvas"));
         assert!(css.contains("--brand"));
-        assert!(css.contains("#F7F4FC"));
+        assert!(css.contains("#F4F4F1"));
         assert!(css.contains("#6D28D9"));
     }
 

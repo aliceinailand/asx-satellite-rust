@@ -1,17 +1,13 @@
 //! Read to Me — offline TTS with play/pause/resume/stop.
 //!
 //! Backends (first found wins): `piper` (neural, natural) → `espeak-ng` →
-//! `spd-say`. **One speaker icon opens a modal** with play/pause/stop/speed/voice.
+//! `spd-say`. Foot: one speaker (click = play/pause; playing/paused also
+//! shows stop). Long-press opens the audio modal (rewind / skip / stop /
+//! next-short). Do not pack YouTube transport on the rail or topbar.
 //! New page selection while speaking cancels to Idle (Brave.ai pattern).
-//! No selection → speak visible page text; selection present → speak selection
-//! only (Edge / Chrome / macOS pattern). Long text is spoken in lazy
-//! sentence-aware chunks of about [`CHUNK_CHARS`] (one at a time). Hard
-//! cap [`HARD_CAP`]. Default Piper voice: British female `en_GB-cori-medium`.
-//!
-//! **ACCESSIBILITY FIX:** Modal consolidates all audio controls in one place.
-//! Top + bottom speaker icons both open the same modal. All buttons inside
-//! reflect the same state (play/pause/stop). Dedicated stop button (right-click
-//! removed; long-press on icon removed). Selection text displayed in modal.
+//! ≥1 token selection → speak selection; otherwise visible page text.
+//! Long text is spoken in lazy sentence-aware chunks of about [`CHUNK_CHARS`].
+//! Hard cap [`HARD_CAP`]. Default Piper voice: British female `en_GB-cori-medium`.
 //!
 //! `GEN` is the Brave `chainId`: bump on stop/new speak so stale child-exit
 //! handlers cannot resurrect Idle→Playing races.
@@ -1243,6 +1239,11 @@ pub fn primary_click(shell: &Shell) {
     }
 }
 
+/// True when the selection has at least one whitespace-separated token.
+fn selection_has_token(s: &str) -> bool {
+    s.split_whitespace().next().is_some()
+}
+
 /// Selection overrides; otherwise speak visible page text. No modal.
 fn begin_read(shell: &Shell) {
     let Some(page) = shell.active_page() else {
@@ -1265,8 +1266,9 @@ fn begin_read(shell: &Shell) {
             }
         };
         let trimmed_sel = selection.trim().to_string();
-        // ≥ 1 token (≥ 3 chars) → speak selection; otherwise the full page.
-        let mut text = if trimmed_sel.chars().count() >= 3 {
+        // ≥ 1 token → speak the selection; otherwise the visible page.
+        let from_sel = selection_has_token(&trimmed_sel);
+        let mut text = if from_sel {
             trimmed_sel
         } else {
             let page_text = match page.eval(PAGE_TEXT_JS, &World::Page).await {
@@ -1281,7 +1283,7 @@ fn begin_read(shell: &Shell) {
             page_text.trim().to_string()
         };
         let Some(s) = weak.upgrade() else { return };
-        if text.chars().count() < 8 {
+        if !from_sel && text.chars().count() < 8 {
             s.toast("No text on this page to read");
             return;
         }
@@ -1593,6 +1595,14 @@ mod chunk_tests {
     fn short_text_is_one_chunk() {
         let text = "Hello world.";
         assert_eq!(chunk_end_at(text, 0, CHUNK_CHARS), text.chars().count());
+    }
+
+    #[test]
+    fn selection_token_is_any_nonempty_word() {
+        assert!(super::selection_has_token("Hi"));
+        assert!(super::selection_has_token("  ok  "));
+        assert!(!super::selection_has_token(""));
+        assert!(!super::selection_has_token(" \t\n "));
     }
 }
 

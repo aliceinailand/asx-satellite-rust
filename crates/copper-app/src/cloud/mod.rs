@@ -63,7 +63,7 @@ pub fn register(shell: &Shell) {
         shell,
         Command::new(
             "copper-cloud",
-            "ASX Cloud…",
+            "ASX Cloud",
             "network-server-symbolic",
             |s| {
                 open_settings(s);
@@ -75,7 +75,7 @@ pub fn register(shell: &Shell) {
         shell,
         Command::new(
             "cloud-join",
-            "Join ASX Cloud — Link Code, Join Link or SSO Sign-In…",
+            "Join ASX Cloud — Link Code, Join Link or SSO Sign-In",
             "network-server-symbolic",
             |s| {
                 if let Some(p) = open_settings(s) {

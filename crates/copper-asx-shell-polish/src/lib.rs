@@ -23,7 +23,7 @@ mod tests {
     #[test]
     fn test_theme_colors_creation() {
         let colors = ThemeColors::light();
-        assert_eq!(colors.canvas, "#F7F4FC");
+        assert_eq!(colors.canvas, "#F4F4F1");
         assert_eq!(colors.brand, "#6D28D9");
     }
 

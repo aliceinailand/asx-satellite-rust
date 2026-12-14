@@ -168,8 +168,8 @@ impl Ui {
         ));
         shell.window().add_controller(esc);
 
-        // Keep WebView fill colour in sync with Cosmic / Lilac look so
-        // blank tabs never paint white in dark mode.
+        // Keep WebView fill colour in sync with canvas CSS (paper / night)
+        // so blank tabs never flash the other look.
         shell.on_dark_changed(|s| {
             let dark = s.is_dark();
             for slot in s.pages_map().borrow().values() {

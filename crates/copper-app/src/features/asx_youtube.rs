@@ -13,8 +13,9 @@
 //!
 //! Respects Accessibility → "Block autoplay" (`asx_a11y::autoplay_off`).
 //!
-//! Strip media controls (Brave): Back 5s / Skip to end / Next Short — operate
-//! on the active page `<video>` via `page.eval` (works on watch + Shorts).
+//! Media transport (Back 5s / Skip / Next Short) lives in the **audio modal**
+//! (long-press the foot speaker). Do not pack `media_strip` on the left rail
+//! or topbar — `set_sensitive(false)` left grey ghosts in the chrome.
 
 use crate::actions::register_action;
 use crate::features::asx_a11y;
@@ -212,74 +213,16 @@ pub fn is_youtube_watch_or_shorts(url: &str) -> bool {
         || u.contains("youtu.be/")
 }
 
-fn media_btn(icon: &str, tip: &str, action: &str) -> gtk::Button {
-    let b = gtk::Button::from_icon_name(icon);
-    b.add_css_class("foot-button");
-    b.add_css_class("flat");
-    b.set_valign(gtk::Align::Center);
-    b.set_tooltip_text(Some(tip));
-    b.update_property(&[gtk::accessible::Property::Label(tip)]);
-    b.set_action_name(Some(action));
-    b
-}
-
-/// Topbar strip: Back 5s · Skip to end · Next Short.
-/// Hidden entirely when the active page is not YouTube.
-pub fn media_strip(shell: &Shell) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+/// Hidden empty box. If anything still `append`s this, no grey transport
+/// icons appear. Real controls: foot speaker click = play/pause; long-press
+/// opens the audio modal (rewind / skip / stop / next-short).
+#[allow(dead_code)]
+pub fn media_strip(_shell: &Shell) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class("asx-media-strip");
-    row.set_valign(gtk::Align::Center);
     row.set_visible(false);
-
-    let back_btn = media_btn(
-        "media-seek-backward-symbolic",
-        "Back 5s",
-        "win.media-seek-back",
-    );
-    let skip_btn = media_btn(
-        "media-skip-forward-symbolic",
-        "Skip to end",
-        "win.media-skip-end",
-    );
-    let next_btn = media_btn(
-        "go-down-symbolic",
-        "Next Short / next video",
-        "win.media-next-short",
-    );
-
-    let shell_weak = shell.downgrade();
-    let row_weak = row.downgrade();
-    let back_weak = back_btn.downgrade();
-    let skip_weak = skip_btn.downgrade();
-    let next_weak = next_btn.downgrade();
-
-    glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-        if let Some(shell) = shell_weak.upgrade() {
-            let is_yt = shell
-                .active_page()
-                .and_then(|p| p.url())
-                .as_deref()
-                .map(is_youtube_url)
-                .unwrap_or(false);
-            if let Some(r) = row_weak.upgrade() {
-                r.set_visible(is_yt);
-            }
-            if let Some(btn) = back_weak.upgrade() {
-                btn.set_sensitive(is_yt);
-            }
-            if let Some(btn) = skip_weak.upgrade() {
-                btn.set_sensitive(is_yt);
-            }
-            if let Some(btn) = next_weak.upgrade() {
-                btn.set_sensitive(is_yt);
-            }
-        }
-        glib::ControlFlow::Continue
-    });
-
-    row.append(&back_btn);
-    row.append(&skip_btn);
-    row.append(&next_btn);
+    row.set_can_target(false);
+    row.set_hexpand(false);
     row
 }
 

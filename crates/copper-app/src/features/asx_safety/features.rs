@@ -181,7 +181,7 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         true, // deterministic extractive (fread --summary); no LLM
         "Research",
         // Current-tab extractive summary (TF-IDF + position). No network.
-        // "Summarize Site…" stays greyed (sitemap fetch parked).
+        // "Summarize Site" stays greyed (sitemap fetch parked).
         "Summarize this page — source-grounded extractive passages + top terms (local, no LLM)",
     ),
     (

@@ -256,7 +256,7 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
         Some("Copy Address"),
         Some(&format!("win.tab-copy-address::{id}")),
     );
-    page.append(Some("Edit Title…"), Some(&format!("win.tab-rename::{id}")));
+    page.append(Some("Edit Title"), Some(&format!("win.tab-rename::{id}")));
     // Inspect Tab / View Tab Source pinned at the absolute bottom (below Close).
     menu.append_section(None, &page);
 
@@ -295,7 +295,7 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
                     Some(&format!("win.tab-to-window::{id}|{bus}")),
                 );
             }
-            place.append_submenu(Some("Move to window…"), &windows);
+            place.append_submenu(Some("Move to window"), &windows);
         }
     }
     // Folders / 1-level groups on `Tab.group` (leader = first member in row).

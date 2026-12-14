@@ -366,19 +366,19 @@ impl WebKitPage {
                     .frames(Frames::All),
             );
         }
-        // Default Cosmic void so about:blank / loading never flash white
-        // before the shell applies the live look.
+        // Default canvas-night fill so about:blank / loading never flash
+        // paper-white before the shell applies the live look.
         page.set_chrome_background(true);
         page
     }
 
     /// Fill colour behind page content (about:blank, transparent pages,
-    /// loading). Cosmic `#0A0809` in dark; lilac paper `#F7F4FC` in light.
+    /// loading). Matches canvas CSS: `#19191B` in dark, `#F4F4F1` in light.
     pub fn set_chrome_background(&self, dark: bool) {
         let rgba = if dark {
-            gdk4::RGBA::new(0.0392, 0.0314, 0.0353, 1.0) // #0A0809
+            gdk4::RGBA::new(0.0980, 0.0980, 0.1059, 1.0) // #19191B
         } else {
-            gdk4::RGBA::new(0.9686, 0.9569, 0.9882, 1.0) // #F7F4FC
+            gdk4::RGBA::new(0.9569, 0.9569, 0.9451, 1.0) // #F4F4F1
         };
         self.inner.view.set_background_color(&rgba);
     }

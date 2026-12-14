@@ -13,14 +13,15 @@ pub const ASX_PALETTE: &str = include_str!("style/asx-palette.css");
 
 /// GTK4 Client-Side Decorations (CSD) titlebar styling. Pure GTK4 CSS, no variables.
 /// Loaded after ASX_PALETTE to override with valid GTK4 syntax.
+/// Neutrals match canvas CSS (light paper / dark night); controls stay brand purple.
 pub const GTK_CSD_TITLEBAR: &str = r#"
-/* GTK4 Client-Side Decorations titlebar — Alison Scorpion colors */
+/* GTK4 Client-Side Decorations titlebar — canvas CSS + ASX purple */
 headerbar,
 headerbar.titlebar,
 .titlebar {
-  background-color: #0A0809;
-  color: #A78BFA;
-  border-bottom: 1px solid #2D1B4E;
+  background-color: #19191B;
+  color: #F2F2EF;
+  border-bottom: 1px solid #39393C;
 }
 
 headerbar.titlebar button.titlebutton,
@@ -43,6 +44,33 @@ headerbar.titlebar button.titlebutton:active,
 .titlebar button.titlebutton:active {
   color: #22D3EE;
   background-color: rgba(167, 139, 250, 0.15);
+}
+
+@media (prefers-color-scheme: light) {
+  headerbar,
+  headerbar.titlebar,
+  .titlebar {
+    background-color: #F4F4F1;
+    color: #1D1D1F;
+    border-bottom: 1px solid #E9E9E5;
+  }
+
+  headerbar.titlebar button.titlebutton,
+  .titlebar button.titlebutton {
+    color: #6D28D9;
+  }
+
+  headerbar.titlebar button.titlebutton:hover,
+  .titlebar button.titlebutton:hover {
+    color: #5B21B6;
+    background-color: rgba(109, 40, 217, 0.1);
+  }
+
+  headerbar.titlebar button.titlebutton:active,
+  .titlebar button.titlebutton:active {
+    color: #0E7490;
+    background-color: rgba(109, 40, 217, 0.15);
+  }
 }
 "#;
 
@@ -78,12 +106,6 @@ pub fn load_gtk_csd_titlebar_css() {
 
 /// The stylesheet that does not change.
 pub const BASE: &str = r#"
-/* FORCE: Black on white until tint_css() runs */
-window, .copper-root, .copper-root * {
-  background-color: #FFFFFF !important;
-  color: #000000 !important;
-}
-
 window.copper { background: transparent; }
 .copper-root { background-color: @copper_ground; color: @copper_ink; }
 
@@ -325,9 +347,9 @@ pub fn tint_css(column: &Tint, private: &Tint, bar: &Tint, accent: Rgb, dark: bo
     css.push_str(&surface(".copper-topbar", bar));
     css.push_str(&surface(".copper-topbar.private", private));
 
-    // Header / stage / card: Style Guide panel (Cosmic #13111A / Light white).
+    // Header / stage / card: canvas CSS --surface (#fff / #252527).
     let card_bg = if dark {
-        Rgb::new(0.0745, 0.0667, 0.1020) // #13111A
+        Rgb::new(0.1451, 0.1451, 0.1529) // #252527
     } else {
         Rgb::WHITE
     };
@@ -512,5 +534,37 @@ mod tests {
             "{light:?}"
         );
         assert!(bar_tint(true).ground().luminance() < 0.05);
+    }
+
+    #[test]
+    fn chrome_css_matches_canvas_tokens() {
+        assert!(
+            !ASX_PALETTE.contains("background-color: #FFFFFF !important"),
+            "FORCE * paint must not override canvas/theme"
+        );
+        assert!(!BASE.contains("!important"));
+        assert!(ASX_PALETTE.contains("--asx-canvas: #F4F4F1"));
+        assert!(ASX_PALETTE.contains("--asx-canvas: #19191B"));
+        assert!(ASX_PALETTE.contains("--asx-panel: #FFFFFF"));
+        assert!(ASX_PALETTE.contains("--asx-panel: #252527"));
+        assert!(GTK_CSD_TITLEBAR.contains("background-color: #F4F4F1"));
+        assert!(GTK_CSD_TITLEBAR.contains("background-color: #19191B"));
+        let light = tint_css(
+            &Tint::of(&Space::new("Construct"), false),
+            &crate::private::tint(false),
+            &bar_tint(false),
+            brand_accent(false),
+            false,
+        );
+        let dark = tint_css(
+            &Tint::of(&Space::new("Construct"), true),
+            &crate::private::tint(true),
+            &bar_tint(true),
+            brand_accent(true),
+            true,
+        );
+        assert!(light.contains("#f4f4f1"), "light copper_ground: {light}");
+        assert!(dark.contains("#19191b"), "dark copper_ground: {dark}");
+        assert!(dark.contains("#252527"), "dark card surface: {dark}");
     }
 }

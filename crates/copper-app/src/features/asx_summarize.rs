@@ -653,7 +653,7 @@ pub fn append_tab_menu(shell: &Shell, menu: &gio::Menu, tab_id: &str) {
         Some("Summarize"),
         Some(&format!("win.tab-summarize::{tab_id}")),
     );
-    menu.append(Some("Summarize Site…"), Some("win.summarize-site"));
+    menu.append(Some("Summarize Site"), Some("win.summarize-site"));
 }
 
 #[cfg(test)]

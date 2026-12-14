@@ -205,7 +205,7 @@ pub fn submit_async(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::asx_crash_report::store::{Report, write_report_to};
+    use crate::features::asx_crash_report::store::{Report, local_jsonl_path, write_report_to};
 
     fn sample(msg: &str) -> Report {
         Report {

@@ -109,8 +109,8 @@ impl TopBar {
                 "win.toggle-star",
             ));
         }
-        // YouTube: Back 5s / Skip / Next Short (hidden off YouTube).
-        bar.append(&crate::features::asx_youtube::media_strip(shell));
+        // YouTube transport lives in the audio modal (long-press the foot speaker).
+        // Do not pack media_strip here — grey Back/Skip/Next ghosts on the rail.
         bar.append(&crate::features::asx_workspace::action_icon(
             "zoom-out-symbolic",
             "Zoom Out",

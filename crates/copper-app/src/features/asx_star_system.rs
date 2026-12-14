@@ -597,7 +597,7 @@ pub fn register(shell: &Shell) {
         shell,
         Command::new(
             "export-star-system",
-            "Export Star System…",
+            "Export Star System",
             "document-save-as-symbolic",
             |s| export_txt_dialog(s),
         ),

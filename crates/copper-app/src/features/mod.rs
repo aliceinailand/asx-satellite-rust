@@ -365,7 +365,7 @@ fn ensure_download_tab_and_save_as(
     if let Some(url) = image.filter(|u| !u.is_empty()) {
         let item = webkit6::ContextMenuItem::from_gaction(
             &ensure_save_as_action(shell, "save-image-as", url),
-            "Save Image As…",
+            "Save Image As",
             None,
         );
         menu.append(&item);

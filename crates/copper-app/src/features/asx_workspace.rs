@@ -5,10 +5,12 @@
 //! - Open container — popover: new window / open here / append
 //! - Save container — named save of current container into `sessions/`
 //! - Group modal — single icon with context-aware actions:
-//!   * If active tab ungrouped: "Establish Group" or "Add to Group"
-//!   * If active tab is group parent: "Ungroup All" or "Toggle Collapse"
-//!   * If active tab is group child: "Remove from Group" or "Move to Group"
-//!   * If groups exist: show "Ungroup All Groups" button
+//!   * Ungrouped, no groups: Establish Group
+//!   * Ungrouped, groups exist: Establish + Join Group [name]
+//!   * Grouped, 1 tab: Ungroup This Tab
+//!   * Grouped, 2+ tabs: Ungroup This Tab, Ungroup One, Ungroup All (this group)
+//!   Ungroup All is never its own strip icon and is never offered when there
+//!   are zero groups / a 1-tab group.
 //! - Notes — edit icon (active tab URL)
 //! - Search All Tabs
 //! - Container Note — whole-container metadata (right of Search)
@@ -163,6 +165,17 @@ fn new_session(shell: &Shell) {
     );
 }
 
+/// Modal rows when the active tab is already grouped.
+/// Ungroup One / Ungroup All only when the group has more than one tab.
+fn grouped_modal_labels(group_size: usize, has_other_members: bool) -> Vec<(String, String)> {
+    let mut labels = vec![("ungroup-this".into(), "Ungroup This Tab".into())];
+    if has_other_members && group_size > 1 {
+        labels.push(("ungroup-one".into(), "Ungroup One".into()));
+        labels.push(("ungroup-all".into(), "Ungroup All".into()));
+    }
+    labels
+}
+
 fn show_group_modal(shell: &Shell) {
     let Some(id) = shell.active_id() else {
         shell.toast("No active tab");
@@ -210,11 +223,7 @@ fn show_group_modal(shell: &Shell) {
     if let Some(_gid) = &active_group {
         heading = "Tab Groups";
         body = "This tab is in a group.";
-        labels.push(("ungroup-this".into(), "Ungroup This Tab".into()));
-        labels.push(("ungroup-one".into(), "Ungroup One".into()));
-        if group_size > 1 {
-            labels.push(("ungroup-all".into(), "Ungroup All".into()));
-        }
+        labels.extend(grouped_modal_labels(group_size, !other_members.is_empty()));
     } else if groups.is_empty() {
         heading = "Tab Groups";
         body = "No groups exist yet.";
@@ -617,7 +626,7 @@ pub fn workspace_strip(shell: &Shell) -> gtk::Box {
         "Zoom In",
         "win.zoom-in",
     ));
-    // TTS button moved to footer only
+    // TTS + YouTube transport: foot speaker only. Never pack media_strip.
     if asx_safety::feature_on(shell, keys::FEATURE_INCOGNITO) {
         row.append(&crate::features::asx_safety::incognito_foot_button(shell));
     }
@@ -625,4 +634,25 @@ pub fn workspace_strip(shell: &Shell) -> gtk::Box {
     spacer.set_hexpand(true);
     row.append(&spacer);
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grouped_modal_labels;
+
+    #[test]
+    fn one_tab_group_only_ungroups_this_tab() {
+        let labels = grouped_modal_labels(1, false);
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].0, "ungroup-this");
+        assert!(!labels.iter().any(|(id, _)| id == "ungroup-all"));
+        assert!(!labels.iter().any(|(id, _)| id == "ungroup-one"));
+    }
+
+    #[test]
+    fn multi_tab_group_offers_ungroup_one_and_all() {
+        let labels = grouped_modal_labels(3, true);
+        let ids: Vec<&str> = labels.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["ungroup-this", "ungroup-one", "ungroup-all"]);
+    }
 }

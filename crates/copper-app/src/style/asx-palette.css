@@ -5,22 +5,19 @@
    Copper remains only in CREDITS.md (MIT).
 */
 
-/* FORCE: Black text on white background during startup (before tint_css runs) */
-* {
-    background-color: #FFFFFF !important;
-    color: #000000 !important;
-}
-
-/* —— Cosmic (dark) + Light (lilac paper) via prefers-color-scheme / libadwaita —— */
+/* —— Canvas CSS neutrals via prefers-color-scheme / libadwaita.
+   Light = paper white (--bg #f4f4f1 / --surface #fff);
+   dark = canvas night (--bg #19191b / --surface #252527).
+   Do not paint `*` with !important — that fights tint_css and Adwaita. —— */
 window,
 .copper-root,
 window.copper {
-    /* Light · Lilac paper (default before dark media) */
-    --asx-canvas: #FFFFFF;
+    /* Light · canvas paper (default before dark media) */
+    --asx-canvas: #F4F4F1;
     --asx-panel: #FFFFFF;
-    --asx-border: #D4C4EF;
-    --asx-text: #000000;
-    --asx-text-muted: #4A3F63;
+    --asx-border: #E9E9E5;
+    --asx-text: #1D1D1F;
+    --asx-text-muted: #48484C;
     --asx-brand: #6D28D9;
     --asx-action: #6D28D9;
     --asx-action-text: #F5EDD8;
@@ -58,25 +55,20 @@ window.copper {
 
 /* Default copper colors (before tint_css dynamically applies per-space tints).
    These are overridden by tint_css() once a space is loaded. */
-@define-color copper_ground #FFFFFF;
-@define-color copper_ink #000000;
+@define-color copper_ground #F4F4F1;
+@define-color copper_ink #1D1D1F;
 @define-color copper_accent #6D28D9;
 
 @media (prefers-color-scheme: dark) {
-    * {
-        background-color: #000000 !important;
-        color: #FFFFFF !important;
-    }
-
     window,
     .copper-root,
     window.copper {
-        /* Cosmic — night instrument */
-        --asx-canvas: #000000;
-        --asx-panel: #000000;
-        --asx-border: #2D1B4E;
-        --asx-text: #FFFFFF;
-        --asx-text-muted: #C4BFD4;
+        /* Canvas night */
+        --asx-canvas: #19191B;
+        --asx-panel: #252527;
+        --asx-border: #39393C;
+        --asx-text: #F2F2EF;
+        --asx-text-muted: #CACACD;
         --asx-brand: #A78BFA;
         --asx-action: #7C3AED;
         --asx-action-text: #F5EDD8;
@@ -86,11 +78,9 @@ window.copper {
         --asx-fail: #F87171;
     }
 
-    /* Dark mode copper color defaults */
-    @define-color copper_ground #000000;
-    @define-color copper_ink #FFFFFF;
+    @define-color copper_ground #19191B;
+    @define-color copper_ink #F2F2EF;
     @define-color copper_accent #A78BFA;
-    }
 }
 
 /* White · literal working paper (opt-in class; Look has no third mode yet) */
@@ -158,7 +148,7 @@ button.asx-new-container:disabled {
     opacity: 0.5;
 }
 
-/* Cancel / dismiss — black (Cosmic charcoal / Light near-black), not purple */
+/* Cancel / dismiss — canvas ink, not purple */
 button.asx-cancel,
 button.cancel,
 .message-dialog .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
@@ -166,8 +156,8 @@ button.cancel,
 .windowmessagedialog .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
 .response-area > button:not(.suggested-action):not(.destructive-action),
 .dialog-action-area > button:not(.suggested-action):not(.destructive-action) {
-    background-color: #0A0809;
-    color: #E8E6F0;
+    background-color: #19191B;
+    color: #F2F2EF;
     border: none;
     font-weight: 500;
     border-radius: var(--asx-radius-control);
@@ -180,8 +170,8 @@ button.cancel:hover,
 .response-area > button:not(.suggested-action):not(.destructive-action):hover,
 .dialog-action-area > button:not(.suggested-action):not(.destructive-action):hover {
     filter: brightness(1.25);
-    background-color: #0A0809;
-    color: #E8E6F0;
+    background-color: #19191B;
+    color: #F2F2EF;
 }
 
 @media (prefers-color-scheme: light) {
@@ -191,8 +181,8 @@ button.cancel:hover,
     .alert .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
     .response-area > button:not(.suggested-action):not(.destructive-action),
     .dialog-action-area > button:not(.suggested-action):not(.destructive-action) {
-        background-color: #1A1228;
-        color: #F7F4FC;
+        background-color: #1D1D1F;
+        color: #F4F4F1;
     }
 }
 
@@ -370,7 +360,7 @@ windowcontrols button:active {
 .tab-pill.group-chip,
 .tab-pill.group-leader,
 .group-child {
-    background-color: #13111A;
+    background-color: #252527;
 }
 .tab-pill.in-group,
 .tab-pill.group-child {
@@ -412,7 +402,7 @@ windowcontrols button:active {
 .copper-row.group-child,
 .copper-row.in-group {
     box-shadow: inset 3px 0 0 #A78BFA;
-    background-color: #13111A;
+    background-color: #252527;
 }
 .copper-row.group-child .title,
 .copper-row.in-group .title {
