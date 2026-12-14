@@ -630,8 +630,11 @@ fn install_tts_css() {
 }
 
 fn set_state(s: TtsState) {
+    let old_state = STATE.with(|c| c.get());
     STATE.with(|c| c.set(s));
+    eprintln!("[TTS] State transition: {:?} → {:?}", old_state, s);
     refresh_buttons();
+    update_tts_control_visibility();  // ← CRITICAL: sync button visibility after state change
 }
 
 fn current_state() -> TtsState {
@@ -657,7 +660,10 @@ fn refresh_buttons() {
         ),
     };
     BUTTONS.with(|list| {
-        list.borrow_mut().retain(|w| {
+        let mut buttons = list.borrow_mut();
+        eprintln!("[TTS] refresh_buttons: state={:?}, playing={}, {} buttons in list", 
+                  current_state(), playing, buttons.len());
+        buttons.retain(|w| {
             if let Some(btn) = w.upgrade() {
                 btn.set_icon_name(icon);
                 btn.set_tooltip_text(Some(tip));
@@ -667,6 +673,7 @@ fn refresh_buttons() {
                 } else {
                     btn.remove_css_class("asx-tts-playing");
                 }
+                eprintln!("[TTS]   button: visible={}", btn.is_visible());
                 true
             } else {
                 false
@@ -1396,16 +1403,21 @@ fn get_tts_main_button() -> gtk::Button {
 /// Show/hide Rewind and Stop buttons based on playback state.
 fn update_tts_control_visibility() {
     let should_show = matches!(current_state(), TtsState::Playing | TtsState::Paused);
+    eprintln!("[TTS] update_tts_control_visibility: state={:?}, should_show={}", current_state(), should_show);
     BUTTONS.with(|list| {
         let buttons = list.borrow();
         // Buttons are in order: Rewind (0), Play (1), Stop (2)
         if buttons.len() >= 3 {
             if let Some(rewind) = buttons[0].upgrade() {
                 rewind.set_visible(should_show);
+                eprintln!("[TTS]   rewind.set_visible({})", should_show);
             }
             if let Some(stop) = buttons[2].upgrade() {
                 stop.set_visible(should_show);
+                eprintln!("[TTS]   stop.set_visible({})", should_show);
             }
+        } else {
+            eprintln!("[TTS]   WARNING: only {} buttons in list (expected >= 3)", buttons.len());
         }
     });
 }
