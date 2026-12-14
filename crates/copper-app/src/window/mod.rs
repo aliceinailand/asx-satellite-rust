@@ -732,18 +732,30 @@ pub fn window_menu(shell: &Shell) -> gio::Menu {
     menu
 }
 
-/// Back, forward, reload (stop while loading).
+/// Home | Back / Forward / Reload | Print | session uptime.
+///
+/// Home is Settings → Features → Home Button (default on). Print and the
+/// online timer always show. Uptime is process age since first Nav build.
 pub struct Nav {
     pub widget: gtk::Box,
+    home: gtk::Button,
     back: gtk::Button,
     forward: gtk::Button,
     reload: gtk::Button,
+    print: gtk::Button,
+    uptime: gtk::Label,
 }
 
 impl Nav {
     pub fn new() -> Nav {
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         widget.add_css_class("nav");
+
+        let home = gtk::Button::from_icon_name("go-home-symbolic");
+        home.set_action_name(Some("win.home"));
+        home.set_tooltip_text(Some("Home (Alt+Home)"));
+        home.update_property(&[gtk::accessible::Property::Label("Home")]);
+
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
         back.set_action_name(Some("win.back"));
         back.set_tooltip_text(Some("Back"));
@@ -753,21 +765,54 @@ impl Nav {
         let reload = gtk::Button::from_icon_name("view-refresh-symbolic");
         reload.set_action_name(Some("win.reload"));
         reload.set_tooltip_text(Some("Reload"));
-        for b in [&back, &forward, &reload] {
+
+        let print = gtk::Button::from_icon_name("printer-symbolic");
+        print.set_action_name(Some("win.print"));
+        print.set_tooltip_text(Some("Print (Ctrl+P)"));
+        print.update_property(&[gtk::accessible::Property::Label("Print")]);
+
+        for b in [&home, &back, &forward, &reload, &print] {
             b.set_valign(gtk::Align::Center);
             b.set_focus_on_click(false);
             widget.append(b);
         }
+
+        let uptime = gtk::Label::new(Some("00:00:00"));
+        uptime.add_css_class("nav-uptime");
+        uptime.set_valign(gtk::Align::Center);
+        uptime.set_margin_start(6);
+        uptime.set_tooltip_text(Some("Time in ASX Satellite this session"));
+        uptime.update_property(&[gtk::accessible::Property::Label(
+            "Session time in ASX Satellite",
+        )]);
+        widget.append(&uptime);
+
+        let started = SESSION_STARTED.get_or_init(std::time::Instant::now);
+        let weak_label = uptime.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            let Some(label) = weak_label.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            label.set_text(&format_uptime(started.elapsed()));
+            glib::ControlFlow::Continue
+        });
+
         Nav {
             widget,
+            home,
             back,
             forward,
             reload,
+            print,
+            uptime,
         }
     }
 
     pub fn update(&self, shell: &Shell) {
+        use copper_core::settings::keys;
         use copper_engine::PageView;
+        let show_home = crate::features::asx_safety::feature_on(shell, keys::FEATURE_HOME_BUTTON);
+        self.home.set_visible(show_home);
         let page = shell.active_page();
         let (b, f, loading) = page
             .as_ref()
@@ -775,7 +820,10 @@ impl Nav {
             .unwrap_or((false, false, false));
         self.back.set_sensitive(b);
         self.forward.set_sensitive(f);
-        self.reload.set_sensitive(shell.active_id().is_some());
+        let has_tab = shell.active_id().is_some();
+        self.reload.set_sensitive(has_tab);
+        self.print.set_sensitive(has_tab);
+        self.home.set_sensitive(has_tab);
         if loading {
             self.reload.set_icon_name("process-stop-symbolic");
             self.reload.set_action_name(Some("win.stop"));
@@ -785,7 +833,19 @@ impl Nav {
             self.reload.set_action_name(Some("win.reload"));
             self.reload.set_tooltip_text(Some("Reload"));
         }
+        let _ = &self.uptime;
     }
+}
+
+/// Process-local session start (first Nav construction = window chrome up).
+static SESSION_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn format_uptime(elapsed: std::time::Duration) -> String {
+    let secs = elapsed.as_secs();
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
 }
 
 impl Default for Nav {
@@ -796,7 +856,17 @@ impl Default for Nav {
 
 #[cfg(test)]
 mod tests {
-    use super::{UnderDialog, under_dialog};
+    use super::{UnderDialog, format_uptime, under_dialog};
+
+    #[test]
+    fn session_uptime_formats_hh_mm_ss() {
+        assert_eq!(format_uptime(std::time::Duration::from_secs(0)), "00:00:00");
+        assert_eq!(format_uptime(std::time::Duration::from_secs(65)), "00:01:05");
+        assert_eq!(
+            format_uptime(std::time::Duration::from_secs(3661)),
+            "01:01:01"
+        );
+    }
 
     #[test]
     fn a_dialog_keeps_the_window_shortcuts_to_itself() {

@@ -1,9 +1,51 @@
 # Changelog
 
-Copper for Linux. Versions follow the `.deb` and the Flatpak; dates are
-release dates.
+**Alison Scorpion Satellite** (ASX Satellite) face history for the public
+GitHub repo [`aliceinailand/asx-satellite-rust`](https://github.com/aliceinailand/asx-satellite-rust).
+
+Source of truth for Settings → About → Changelog is
+`crates/copper-app/changelogs/*.md` (embedded at compile time). Keep this
+rollup aligned when cutting a face. Older Copper-for-Linux notes remain
+below for lineage.
 
 ## Unreleased
+
+## ASX Satellite face 0.8.57 — 2026-12-14
+
+### Added
+
+- **Nav Home / Print / session uptime.** Home left of Back (Settings →
+  Features → Home Button, Alt+Home). Print right of Reload (Ctrl+P).
+  `HH:MM:SS` online timer for process age.
+
+## ASX Satellite face 0.8.56 — 2026-12-14
+
+### Added
+
+- **`asx://` chrome pages:** `fixes`, `flags`, `about`, `help`, `welcome`
+  (scheme registered secure like `copper://`).
+
+## ASX Satellite face 0.8.55 — 2026-12-14
+
+### Fixed
+
+- **TextNow Google GIS login.** Persistent profiles: CookieAccept Always +
+  ITP off; SSO WebsiteDataAccess auto-allow; `accounts.google.com`
+  memory-exempt so GIS popups are not soft-reloaded mid-login.
+
+## ASX Satellite face 0.8.54 — 2026-12-14
+
+### Fixed
+
+- **ChatGPT / TextNow endless refresh.** Soft-reload cooldown 180s; heavy
+  SPA exemption; TerminatedByApi → toast+reload for those hosts.
+
+## ASX Satellite face 0.8.52 — 2026-12-14
+
+### Fixed
+
+- **Issue #2 — Tokio reactor on GLib.** UI HTTP hops off the GTK thread
+  (`no reactor running` in search pack / related paths).
 
 ## ASX Satellite face 0.8.14 — 2026-12-01
 

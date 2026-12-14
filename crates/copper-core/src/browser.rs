@@ -162,6 +162,7 @@ fn is_restorable_url(url: &str) -> bool {
     lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("copper://canvas")
+        || lower.starts_with("asx://")
 }
 
 /// A closed tab, for ⌘⇧T.

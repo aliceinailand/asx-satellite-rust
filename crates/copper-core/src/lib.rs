@@ -41,6 +41,7 @@ pub mod addons;
 pub mod address;
 pub mod agent;
 pub mod clear_urls;
+pub mod sso;
 pub mod bookmarks;
 pub mod browser;
 pub mod canvas;

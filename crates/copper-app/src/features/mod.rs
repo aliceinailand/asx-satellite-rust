@@ -10,6 +10,7 @@
 pub mod asx_a11y;
 pub mod asx_agent_registry;
 pub mod asx_activity;
+pub mod asx_chrome;
 pub mod asx_clear_urls;
 pub mod asx_connectivity;
 pub mod asx_construct;
@@ -114,6 +115,7 @@ pub fn register(shell: &Shell) {
     asx_search_pack::register(shell);
     asx_connectivity::register(shell);
     asx_clear_urls::register(shell);
+    asx_chrome::register(shell);
     asx_speculative::register(shell);
     asx_dark_reader::register(shell);
     asx_newtab::register(shell);
@@ -181,6 +183,7 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     asx_speculative::on_page_created(shell, id, page);
     asx_session_stats::on_page_created(shell, id, page);
     asx_newtab::dress(shell, id, page);
+    asx_chrome::dress(shell, id, page);
     asx_newtab::maybe_fill(shell, id);
     asx_warp::dress(shell, id, page);
     wire_page_context_menu(shell, page);
@@ -209,6 +212,11 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                     if name == asx_newtab::HANDLER =>
                 {
                     asx_newtab::on_drag_message(&shell, &body);
+                }
+                PageEvent::ScriptMessage { name, body }
+                    if name == asx_chrome::HANDLER =>
+                {
+                    asx_chrome::on_message(&shell, &body);
                 }
                 PageEvent::Title(_) => {
                     // Keep user custom titles sticky across page `<title>` updates.

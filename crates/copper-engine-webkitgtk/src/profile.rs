@@ -11,7 +11,9 @@ use copper_engine::{
     EventStream, LocalFuture, PageEvent, Profile, ProfileId, Result, WebsiteDataKinds,
 };
 use glib::prelude::*;
-use webkit6::{CookiePersistentStorage, Download, DownloadError, NetworkSession, WebView};
+use webkit6::{
+    CookieAcceptPolicy, CookiePersistentStorage, Download, DownloadError, NetworkSession, WebView,
+};
 
 use crate::convert;
 
@@ -46,7 +48,16 @@ impl WebKitProfile {
             if let Some(cm) = session.cookie_manager() {
                 let db = data.join("cookies.sqlite");
                 cm.set_persistent_storage(convert::path_str(&db)?, CookiePersistentStorage::Sqlite);
+                // Default WebKit policy is often NoThirdParty. Google GIS /
+                // TextNow login needs cross-site cookies on the OAuth hop
+                // (accounts.google.com ↔ textnow.com); otherwise the app
+                // bounces straight back to the Google login screen.
+                cm.set_accept_policy(CookieAcceptPolicy::Always);
             }
+            // ITP partitions / blocks the same third-party storage GIS uses.
+            // Private/ephemeral sessions keep ITP (stricter). Persistent
+            // profiles disable it so sign-in popups can finish.
+            session.set_itp_enabled(false);
             (session, Some(data))
         };
         if let Some(wdm) = session.website_data_manager() {

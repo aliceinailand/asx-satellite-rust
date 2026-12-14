@@ -59,6 +59,12 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         "ASX new-tab page instead of blank",
     ),
     (
+        keys::FEATURE_HOME_BUTTON,
+        true,
+        "Tabs",
+        "Home button left of Back / Forward / Reload (opens new-tab / blank)",
+    ),
+    (
         keys::FEATURE_VIMIUM,
         true,
         "Tabs",

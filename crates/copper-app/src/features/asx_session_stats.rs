@@ -1803,7 +1803,15 @@ pub fn untrack_web_process(tab_id: u32) {
     });
 }
 
-/// Refresh YouTube / audio exemptions so soft reload and hard kill skip media tabs.
+/// Hosts that routinely sit above the soft memory limit after first paint,
+/// plus SSO auth hosts (Google GIS popups). Soft-reloading them mid-login
+/// looks like “cookies never stuck.”
+pub fn is_memory_sensitive_host(url: &str) -> bool {
+    copper_core::sso::is_memory_sensitive_host(url)
+}
+
+/// Refresh YouTube / audio / heavy-SPA exemptions so soft reload and hard kill
+/// skip those tabs.
 pub fn refresh_memory_exemptions(shell: &Shell) {
     let mut exempt = std::collections::HashSet::new();
     CACHE.with(|c| {
@@ -1811,11 +1819,12 @@ pub fn refresh_memory_exemptions(shell: &Shell) {
             for t in &st.tabs {
                 let Some(pid) = t.web_process_pid else { continue };
                 let yt = crate::features::asx_youtube::is_youtube_watch_or_shorts(&t.url);
+                let spa = is_memory_sensitive_host(&t.url);
                 let audio = shell
                     .tab_view(&TabId(t.tab_id.clone()))
                     .map(|v| v.audio)
                     .unwrap_or(false);
-                if yt || audio {
+                if yt || audio || spa {
                     exempt.insert(pid);
                 }
             }
@@ -1870,7 +1879,7 @@ pub fn handle_high_memory(shell: &Shell, tab_id: u32, rss_mib: u64) {
     shell.toast(&format!("High memory: {title}"));
 }
 
-/// Soft limit: reload the tab (skipped for YouTube / audio via exemptions).
+/// Soft limit: reload the tab (skipped for YouTube / audio / heavy SPA via exemptions).
 pub fn handle_soft_limit_exceeded(shell: &Shell, tab_id: u32, rss_mib: u64) {
     MEMORY_MONITOR.with(|m| {
         if let Some(ref handle) = *m.borrow() {
@@ -2011,5 +2020,21 @@ mod tests {
         let ppid = read_ppid(std::process::id()).expect("ppid");
         assert!(ppid > 0);
         assert_ne!(ppid, std::process::id());
+    }
+
+    #[test]
+    fn memory_sensitive_hosts_match_chatgpt_textnow() {
+        assert!(is_memory_sensitive_host("https://chatgpt.com/"));
+        assert!(is_memory_sensitive_host("https://www.chatgpt.com/c/abc"));
+        assert!(is_memory_sensitive_host("https://chat.openai.com/"));
+        assert!(is_memory_sensitive_host("https://openai.com/chat"));
+        assert!(is_memory_sensitive_host("https://www.textnow.com/login"));
+        assert!(is_memory_sensitive_host("https://textnow.com/messaging"));
+        assert!(is_memory_sensitive_host(
+            "https://accounts.google.com/gsi/transform"
+        ));
+        assert!(!is_memory_sensitive_host("https://github.com/"));
+        assert!(!is_memory_sensitive_host("https://www.perplexity.ai/"));
+        assert!(!is_memory_sensitive_host("https://openai.com/research"));
     }
 }

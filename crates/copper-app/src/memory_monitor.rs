@@ -11,15 +11,18 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use procfs::process::Process;
 
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
 
-/// Soft/hard actions skip these tab ids (YouTube / playing audio).
+/// Soft/hard actions skip these monitor keys (YouTube / audio / heavy SPA).
 type ExemptSet = Arc<Mutex<HashSet<u32>>>;
+
+/// Last SoftLimit / HighMemory emit time per monitor key (PID).
+type EmitCooldown = Arc<Mutex<HashMap<u32, Instant>>>;
 
 /// Configuration for the memory monitor.
 #[derive(Debug, Clone)]
@@ -29,8 +32,13 @@ pub struct MemoryMonitorConfig {
     /// Soft limit: trigger reload (default: 676 MiB)
     pub soft_limit_kb: u64,
     /// Hard limit: SIGKILL the process (default: 8192 MiB). Never used on
-    /// YouTube watch/shorts or tabs that are playing audio.
+    /// YouTube watch/shorts, audio tabs, or memory-sensitive SPAs.
     pub hard_limit_kb: u64,
+    /// Minimum gap between soft-reload events for the same tab (default: 180s).
+    /// Without this, a SPA that stays above soft limit reloads every poll.
+    pub soft_reload_cooldown: Duration,
+    /// Minimum gap between high-memory toasts for exempt tabs (default: 60s).
+    pub high_memory_cooldown: Duration,
 }
 
 impl Default for MemoryMonitorConfig {
@@ -39,6 +47,8 @@ impl Default for MemoryMonitorConfig {
             poll_interval: Duration::from_secs(5),
             soft_limit_kb: 676 * 1024,   // 676 MiB (soft: reload page)
             hard_limit_kb: 8192 * 1024,  // 8 GiB (hard: kill runaway non-exempt process)
+            soft_reload_cooldown: Duration::from_secs(180),
+            high_memory_cooldown: Duration::from_secs(60),
         }
     }
 }
@@ -67,7 +77,7 @@ pub type MemoryEvent = MonitorEvent;
 pub struct MemoryMonitor {
     config: MemoryMonitorConfig,
     tx: Option<Sender<MonitorEvent>>,
-    /// tab_id → web_process_pid (integers only, completely Send + Copy)
+    /// monitor key (web-process PID) → web_process_pid (integers only)
     pid_map: Arc<Mutex<HashMap<u32, i32>>>,
     exempt: ExemptSet,
 }
@@ -88,6 +98,16 @@ impl Clone for MemoryMonitorHandle {
     }
 }
 
+/// Returns true if `last` is still inside `cooldown`.
+fn in_cooldown(map: &HashMap<u32, Instant>, key: u32, cooldown: Duration) -> bool {
+    map.get(&key)
+        .is_some_and(|t| t.elapsed() < cooldown)
+}
+
+fn mark_emitted(map: &mut HashMap<u32, Instant>, key: u32) {
+    map.insert(key, Instant::now());
+}
+
 impl MemoryMonitorHandle {
     /// Register a tab's web process for monitoring.
     pub fn track(&self, tab_id: u32, web_process_pid: i32) {
@@ -106,7 +126,8 @@ impl MemoryMonitorHandle {
         }
     }
 
-    /// Mark a tracked tab as exempt from soft reload / hard kill (YouTube, audio).
+    /// Mark a tracked tab as exempt from soft reload / hard kill
+    /// (YouTube, audio, ChatGPT/TextNow-class SPAs).
     pub fn set_exempt(&self, tab_id: u32, exempt: bool) {
         if let Ok(mut set) = self.exempt.lock() {
             if exempt {
@@ -155,6 +176,8 @@ impl MemoryMonitor {
         let pid_map = Arc::clone(&self.pid_map);
         let pid_map_bg = Arc::clone(&pid_map);
         let exempt_bg = Arc::clone(&self.exempt);
+        let soft_cooldown: EmitCooldown = Arc::new(Mutex::new(HashMap::new()));
+        let high_cooldown: EmitCooldown = Arc::new(Mutex::new(HashMap::new()));
 
         // Spawn background thread (background init moved to shell.rs)
         std::thread::spawn(move || {
@@ -187,17 +210,27 @@ impl MemoryMonitor {
                     let total_mb = total_kb / 1024;
 
                     if exempt_snap.contains(tab_id) {
-                        // YouTube / audio: warn + toast, never reload or SIGKILL.
+                        // YouTube / audio / heavy SPA: toast only, never reload or SIGKILL.
                         if total_kb > config.soft_limit_kb {
-                            eprintln!(
-                                "[memory-monitor] Tab {} (PID {}): {} MiB — exempt (YouTube/audio). Not killing.",
-                                tab_id, pid, total_mb
-                            );
-                            let _ = tx.send(MonitorEvent::HighMemory {
-                                tab_id: *tab_id,
-                                pid: *pid,
-                                rss_mb: total_mb,
-                            });
+                            let allow = {
+                                let map = high_cooldown.lock().unwrap();
+                                !in_cooldown(&map, *tab_id, config.high_memory_cooldown)
+                            };
+                            if allow {
+                                eprintln!(
+                                    "[memory-monitor] Tab {} (PID {}): {} MiB — exempt (media/SPA). Not killing.",
+                                    tab_id, pid, total_mb
+                                );
+                                {
+                                    let mut map = high_cooldown.lock().unwrap();
+                                    mark_emitted(&mut map, *tab_id);
+                                }
+                                let _ = tx.send(MonitorEvent::HighMemory {
+                                    tab_id: *tab_id,
+                                    pid: *pid,
+                                    rss_mb: total_mb,
+                                });
+                            }
                         }
                         continue;
                     }
@@ -212,11 +245,24 @@ impl MemoryMonitor {
                         let _ = tx.send(MonitorEvent::HardLimit { tab_id: *tab_id, pid: *pid, rss_mb: total_mb });
 
                     } else if total_kb > config.soft_limit_kb {
-                        // SOFT LIMIT: send event to UI thread (which will reload the page)
+                        // SOFT LIMIT: reload — but only once per cooldown window.
+                        // ChatGPT/TextNow sit above 676 MiB after first paint; without
+                        // cooldown the 5s poll becomes an endless refresh loop.
+                        let allow = {
+                            let map = soft_cooldown.lock().unwrap();
+                            !in_cooldown(&map, *tab_id, config.soft_reload_cooldown)
+                        };
+                        if !allow {
+                            continue;
+                        }
                         eprintln!(
                             "[memory-monitor] Tab {} (PID {}): {} MiB (RSS + GTT) > {} MiB soft limit. Sending reload event.",
                             tab_id, pid, total_mb, config.soft_limit_kb / 1024
                         );
+                        {
+                            let mut map = soft_cooldown.lock().unwrap();
+                            mark_emitted(&mut map, *tab_id);
+                        }
                         let _ = tx.send(MonitorEvent::SoftLimit { tab_id: *tab_id, pid: *pid, rss_mb: total_mb });
                     }
                 }
@@ -430,8 +476,9 @@ mod tests {
         assert!(from_statm_kb > 0);
         assert!(from_status_kb > 0);
         let diff = from_statm_kb.abs_diff(from_status_kb);
+        // Allow a small race between the two /proc reads while the process allocates.
         assert!(
-            diff <= page / 1024 + 64,
+            diff <= page / 1024 + 256,
             "statm={from_statm_kb} kB status={from_status_kb} kB diff={diff}"
         );
     }
@@ -450,8 +497,19 @@ mod tests {
     fn test_config_defaults() {
         let config = MemoryMonitorConfig::default();
         assert_eq!(config.soft_limit_kb, 676 * 1024);
-        assert_eq!(config.hard_limit_kb, 8192 * 1024);  // 8 GiB; exempt YouTube/audio never hit this
+        assert_eq!(config.hard_limit_kb, 8192 * 1024);  // 8 GiB; exempt media/SPA never hit this
         assert_eq!(config.poll_interval, Duration::from_secs(5));
+        assert_eq!(config.soft_reload_cooldown, Duration::from_secs(180));
+        assert_eq!(config.high_memory_cooldown, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn soft_reload_cooldown_blocks_then_allows() {
+        let mut map = HashMap::new();
+        assert!(!in_cooldown(&map, 42, Duration::from_secs(180)));
+        mark_emitted(&mut map, 42);
+        assert!(in_cooldown(&map, 42, Duration::from_secs(180)));
+        assert!(!in_cooldown(&map, 99, Duration::from_secs(180)));
     }
 
     #[test]

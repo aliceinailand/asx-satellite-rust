@@ -139,6 +139,8 @@ pub mod keys {
     pub const FEATURE_DARK_READER: &str = "features.dark_reader";
     /// Custom new-tab page (clock + last session hint).
     pub const FEATURE_NEWTAB: &str = "features.newtab";
+    /// Show Home in the nav chrome (left of Back). Default on.
+    pub const FEATURE_HOME_BUTTON: &str = "features.home_button";
     /// Vimium-style keyboard shortcuts for tabs.
     pub const FEATURE_VIMIUM: &str = "features.vimium";
     /// Cloudflare WARP / free VPN per container (Compatibility Container).

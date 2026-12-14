@@ -446,7 +446,12 @@ impl<P: Platform> Shell<P> {
                     .tab(id)
                     .map(|t| (t.url.clone(), t.title.clone()))
                     .unwrap_or_default();
+                // Media + heavy SPAs: TerminatedByApi → toast + reload, not the
+                // sticky "This page stopped / Its process was ended" overlay.
+                // ChatGPT/TextNow sit above soft memory and used to loop-reload
+                // into a killed web process during login.
                 let media = slot.audio.get()
+                    || copper_core::sso::is_memory_sensitive_host(&url)
                     || {
                         let u = url.to_ascii_lowercase();
                         u.contains("youtube.com/watch")
@@ -591,6 +596,21 @@ impl<P: Platform> Shell<P> {
         kind: PermissionKind,
         url: Option<&str>,
     ) {
+        // Google GIS / TextNow (and similar) Storage Access: auto-allow so the
+        // OAuth popup can finish without a missed prompt bouncing to login.
+        if let PermissionKind::WebsiteDataAccess {
+            requesting_domain,
+            current_domain,
+        } = &kind
+        {
+            if copper_core::sso::is_sso_storage_access(
+                requesting_domain.as_deref(),
+                current_domain.as_deref(),
+            ) {
+                slot.page.answer_permission(pid, true);
+                return;
+            }
+        }
         let what = match &kind {
             PermissionKind::Geolocation => "know your location",
             PermissionKind::Notifications => "show notifications",

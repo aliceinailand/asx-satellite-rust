@@ -1,6 +1,7 @@
 //! Tabs across the top: the title bar *is* the row of tabs (Mac:
-//! `TabBar.swift`) — back / forward / reload, the space, the pins as small
-//! squares, then the tabs sharing the width, the live one on a paper pill.
+//! `TabBar.swift`) — Home / back / forward / reload / Print / uptime, the
+//! space, the pins as small squares, then the tabs sharing the width, the
+//! live one on a paper pill.
 //!
 //! No horizontal scrollbar, ever: tabs shrink to their mark when the row is
 //! crowded, and when even marks do not fit, the ones furthest from the

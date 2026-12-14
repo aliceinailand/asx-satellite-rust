@@ -4,7 +4,7 @@ use url::Url;
 
 /// Schemes a tab can show itself. Anything else typed with a scheme is
 /// refused rather than opening a blank tab.
-const OURS: [&str; 7] = [
+const OURS: [&str; 8] = [
     "http",
     "https",
     "file",
@@ -12,6 +12,7 @@ const OURS: [&str; 7] = [
     "data",
     "copper",
     "copper-easel",
+    "asx",
 ];
 
 /// A place if the text can be one (`Address.url(from:)`): explicit schemes we
@@ -33,6 +34,14 @@ pub fn url_from_typed(typed: &str) -> Option<Url> {
     let lower = text.to_lowercase();
     if lower.starts_with("about:") || lower.starts_with("data:") {
         return Url::parse(text).ok();
+    }
+    // `asx:fixes` → `asx://fixes` (chrome-style bare host).
+    if let Some(rest) = lower.strip_prefix("asx:") {
+        if !rest.starts_with("//") {
+            let path = rest.trim_start_matches('/');
+            let host = if path.is_empty() { "about" } else { path };
+            return Url::parse(&format!("asx://{host}")).ok();
+        }
     }
     let head: &str = text.split(['/', '?', '#']).next().unwrap_or(text);
     if head.contains('@') {
@@ -360,6 +369,14 @@ mod tests {
         assert_eq!(
             url_from_typed("about:blank").unwrap().as_str(),
             "about:blank"
+        );
+        assert_eq!(
+            url_from_typed("asx:fixes").unwrap().as_str(),
+            "asx://fixes"
+        );
+        assert_eq!(
+            url_from_typed("asx://flags").unwrap().as_str(),
+            "asx://flags"
         );
         let g = SearchEngine::by_id("google");
         assert_eq!(

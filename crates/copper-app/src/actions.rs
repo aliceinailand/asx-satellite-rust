@@ -314,6 +314,7 @@ pub fn register_core(shell: &Shell) {
         s.pause_media()
     });
     register_action(shell, "print", &["<Control>p"], print);
+    register_action(shell, "home", &["<Alt>Home"], go_home);
     register_action(shell, "back", &["<Control>bracketleft", "<Alt>Left"], |s| {
         s.back()
     });
@@ -830,6 +831,18 @@ fn print(s: &Shell) {
     if let Some(p) = s.active_page() {
         p.print(Some(s.window().upcast_ref()));
     }
+}
+
+/// Alt+Home / nav Home: active tab → new-tab page (or blank if New Tab Page off).
+fn go_home(s: &Shell) {
+    use copper_core::settings::keys;
+    let Some(id) = s.active_id() else { return };
+    let url = if crate::features::asx_safety::feature_on(s, keys::FEATURE_NEWTAB) {
+        "about:newtab"
+    } else {
+        "about:blank"
+    };
+    s.navigate(&id, url);
 }
 
 /// F11: the window takes the screen, or gives it back.

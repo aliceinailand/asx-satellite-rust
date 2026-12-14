@@ -128,6 +128,14 @@ window.copper { background: transparent; }
   transition: background-color 120ms ease-out, opacity 120ms ease-out;
 }
 .nav button:disabled { opacity: .35; }
+.nav .nav-uptime, .copper-topbar .nav .nav-uptime {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-family: monospace;
+  opacity: 0.72;
+  min-width: 4.6em;
+  padding: 0 4px;
+}
 
 .copper-row {
   min-height: 34px; padding: 0 6px 0 9px; border-radius: 9px;
@@ -374,6 +382,7 @@ pub fn tint_css(column: &Tint, private: &Tint, bar: &Tint, accent: Rgb, dark: bo
 .private-tag {{ background-color: {ptag}; color: {ptag_ink}; }}
 .copper-header .nav button {{ color: {muted}; }}
 .copper-header .nav button:hover {{ background-color: {hover}; color: {ink}; }}
+.copper-header .nav .nav-uptime, .copper-topbar .nav .nav-uptime {{ color: {muted}; }}
 .copper-stage .muted {{ color: {muted}; }}
 .copper-empty .line {{ color: {muted}; }}
 .copper-hover {{ background-color: {card}; color: {muted}; box-shadow: 0 0 0 1px {hair}, 0 2px 6px {shadow}; }}
@@ -425,6 +434,7 @@ fn surface(scope: &str, t: &Tint) -> String {
 {scope} .hairline {{ background-color: {hair}; }}
 {scope} .chip {{ background-color: {chip}; color: {muted}; }}
 {scope} .nav button {{ color: {muted}; }}
+{scope} .nav .nav-uptime {{ color: {muted}; }}
 {scope} .nav button:hover, {scope} .foot-button:hover, {scope} .space-chip:hover, {scope} .space-head:hover, {scope} .top-space:hover, {scope} .overflow-count:hover {{ background-color: {hover}; color: {ink}; }}
 {scope} .nav button:active, {scope} .foot-button:active, {scope} .space-chip:active {{ background-color: {press}; }}
 {scope} .foot-button, {scope} .space-chip, {scope} .overflow-count {{ color: {muted}; }}

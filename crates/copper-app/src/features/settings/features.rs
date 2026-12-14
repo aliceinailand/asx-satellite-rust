@@ -168,6 +168,7 @@ fn short_title(key: &str) -> &str {
         keys::FEATURE_SPECULATIVE_WARMUP => "Speculative Warm-Up",
         keys::FEATURE_DARK_READER => "Dark Reader",
         keys::FEATURE_NEWTAB => "New Tab Page",
+        keys::FEATURE_HOME_BUTTON => "Home Button",
         keys::FEATURE_VIMIUM => "Vimium Keys",
         keys::FEATURE_WARP => "VPN (WARP / Proton / GuardWire)",
         keys::FEATURE_PROPERTIES => "Website Properties",

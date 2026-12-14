@@ -402,7 +402,10 @@ unsafe extern "C" fn on_signal(data: glib::ffi::gpointer) -> glib::ffi::gboolean
 /// included) or a file that exists.
 pub fn command_line_url(arg: &str) -> Option<String> {
     if let Ok(u) = url::Url::parse(arg)
-        && matches!(u.scheme(), "http" | "https" | "file" | "data" | "about")
+        && matches!(
+            u.scheme(),
+            "http" | "https" | "file" | "data" | "about" | "asx" | "copper"
+        )
     {
         return Some(u.to_string());
     }
