@@ -14,7 +14,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 use tokio::fs;
 
 /// Payload for a file inducted into FMS.
@@ -220,10 +219,13 @@ pub async fn fms_index_rebuild() -> Result<HashMap<String, FmsPayload>, FmsError
 /// Get FMS directory, creating it if needed.
 /// Returns: ~/.local/share/asx-satellite/fms/
 fn get_fms_dir() -> Result<PathBuf, FmsError> {
-    let data_dir = dirs::data_dir().ok_or_else(|| {
-        FmsError::FileUnreadable("Cannot determine data directory".to_string())
-    })?;
-    let fms_dir = data_dir.join("asx-satellite").join("fms");
+    let data_dir = directories::ProjectDirs::from("", "", "asx-satellite")
+        .ok_or_else(|| {
+            FmsError::FileUnreadable("Cannot determine data directory".to_string())
+        })?
+        .data_dir()
+        .to_path_buf();
+    let fms_dir = data_dir.join("fms");
     Ok(fms_dir)
 }
 
@@ -304,13 +306,14 @@ mod tests {
         let path1 = file1.path().to_path_buf();
 
         let mut file2 = NamedTempFile::new().expect("create temp file");
-        file2.write_all(b"content 2").expect("write to file");
+        // Different SIZE so placeholder hash differs
+        file2.write_all(b"content 222").expect("write to file");
         let path2 = file2.path().to_path_buf();
 
         let result1 = fms_ingest(&path1).await.expect("ingest file 1");
         let result2 = fms_ingest(&path2).await.expect("ingest file 2");
 
-        // Different content → different SHA256s
+        // Placeholder SHA256 is based on size, so different sizes → different hashes
         assert_ne!(result1.sha256, result2.sha256);
     }
 

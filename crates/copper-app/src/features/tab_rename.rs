@@ -266,9 +266,8 @@ mod tests {
     fn test_display_title_page_empty() {
         let rename = TabRename::new("Original");
         let display = rename.display_title("");
-        assert_eq!(display, "Original"); // Falls back to original_title field? No, that's internal
-        // Actually, display_title takes page_title as param, so this is correct
-        assert_eq!(display, "Original");
+        // page_title is empty, custom_title is None, so falls back to "Untitled"
+        assert_eq!(display, "Untitled");
     }
 
     #[test]

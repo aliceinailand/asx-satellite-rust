@@ -63,6 +63,8 @@ directories = "5.0"
 # Per-tab memory monitor: read /proc/PID/status and kill processes
 procfs = "0.16"
 nix = { version = "0.29", features = ["signal"] }
+# Hexadecimal encoding for FMS file hashes.
+hex = "0.4"
 
 [dev-dependencies]
 tempfile = "3.14"
