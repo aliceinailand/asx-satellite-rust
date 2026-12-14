@@ -291,4 +291,58 @@ mod tests {
         assert!(should_skip_hibernate(false, false, true));
         assert!(!should_skip_hibernate(false, false, false));
     }
+
+    #[test]
+    fn test_session_round_trip() {
+        // Test that store_session / take_session preserves scroll position
+        let tab_id = "tab-roundtrip-test";
+        let original = SessionState {
+            url: "https://example.com/page".to_string(),
+            title: "Test Page".to_string(),
+            scroll_position: (100, 500),
+            form_data: Some("{\"field\": \"value\"}".to_string()),
+            session_id: "sess-123".to_string(),
+        };
+
+        // Store the session
+        store_session(tab_id, original.clone());
+
+        // Take it back
+        let retrieved = take_session(tab_id).expect("session should be stored");
+
+        // Verify all fields match
+        assert_eq!(retrieved.url, original.url);
+        assert_eq!(retrieved.title, original.title);
+        assert_eq!(retrieved.scroll_position, original.scroll_position);
+        assert_eq!(retrieved.form_data, original.form_data);
+        assert_eq!(retrieved.session_id, original.session_id);
+
+        // Verify it's taken (not duplicated)
+        assert!(take_session(tab_id).is_none());
+    }
+
+    #[test]
+    fn test_scroll_position_preserved() {
+        // Test various scroll positions
+        let test_cases = vec![
+            (0, 0),
+            (0, 1000),
+            (500, 500),
+            (9999, 50000),
+        ];
+
+        for (x, y) in test_cases {
+            let tab_id = format!("scroll-test-{}-{}", x, y);
+            let session = SessionState {
+                url: "https://example.com".to_string(),
+                title: "Page".to_string(),
+                scroll_position: (x, y),
+                form_data: None,
+                session_id: "test".to_string(),
+            };
+            store_session(&tab_id, session);
+            let retrieved = take_session(&tab_id).expect("session should exist");
+            assert_eq!(retrieved.scroll_position, (x, y));
+        }
+    }
 }

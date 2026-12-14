@@ -1363,7 +1363,7 @@ pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
 }
 
 /// Audio modal: rewind 5s, skip to end, stop, next short.
-/// Transport buttons are enabled only while TTS is playing or paused.
+/// Transport buttons are enabled while TTS is playing/paused OR when viewing YouTube.
 pub fn show_audio_modal(shell: &Shell) {
     let dialog = adw::Dialog::new();
     dialog.set_title("Audio");
@@ -1375,7 +1375,14 @@ pub fn show_audio_modal(shell: &Shell) {
     col.set_margin_start(16);
     col.set_margin_end(16);
 
-    let live = !is_idle();
+    // Enable transport buttons if TTS is playing/paused OR if viewing YouTube
+    let is_tts_active = !is_idle();
+    let is_youtube = shell.active_id()
+        .and_then(|id| shell.browser().tab(&id).map(|t| t.url.clone()))
+        .map(|url| crate::features::asx_youtube::is_youtube_watch_or_shorts(&url))
+        .unwrap_or(false);
+    let live = is_tts_active || is_youtube;
+
     let rewind = modal_action_button(
         "media-seek-backward-symbolic",
         "Rewind 5s",
@@ -1586,5 +1593,65 @@ mod chunk_tests {
     fn short_text_is_one_chunk() {
         let text = "Hello world.";
         assert_eq!(chunk_end_at(text, 0, CHUNK_CHARS), text.chars().count());
+    }
+}
+
+#[cfg(test)]
+mod audio_modal_tests {
+    use super::*;
+
+    #[test]
+    fn test_youtube_detection_patterns() {
+        // Test that YouTube URLs are properly detected for modal transport controls
+        let youtube_urls = vec![
+            "https://www.youtube.com/watch?v=abc123",
+            "https://youtube.com/shorts/abc123",
+            "https://youtu.be/abc123",
+            "https://www.youtube.com/watch?v=xyz&list=abc",
+        ];
+
+        for url in youtube_urls {
+            assert!(
+                crate::features::asx_youtube::is_youtube_watch_or_shorts(url),
+                "URL {} should be detected as YouTube",
+                url
+            );
+        }
+    }
+
+    #[test]
+    fn test_non_youtube_urls() {
+        // Verify that non-YouTube URLs are not detected as YouTube
+        let non_youtube_urls = vec![
+            "https://www.youtube.com/",  // homepage, not watch/shorts
+            "https://www.example.com",
+            "https://www.vimeo.com/123456",
+            "https://www.google.com/search?q=youtube",
+        ];
+
+        for url in non_youtube_urls {
+            if !url.contains("youtube.com/watch") && !url.contains("youtube.com/shorts") && !url.contains("youtu.be/") {
+                assert!(
+                    !crate::features::asx_youtube::is_youtube_watch_or_shorts(url),
+                    "URL {} should not be detected as YouTube watch/shorts",
+                    url
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_audio_modal_enabled_on_youtube() {
+        // This test verifies that the logic for enabling modal buttons is correct:
+        // Transport buttons should be enabled when:
+        // 1. TTS is playing/paused (!is_idle()), OR
+        // 2. The active page is YouTube
+        
+        // We test the YouTube detection part since we can't mock Shell in unit tests
+        let youtube_url = "https://www.youtube.com/watch?v=abc123";
+        let non_youtube_url = "https://www.example.com";
+
+        assert!(crate::features::asx_youtube::is_youtube_watch_or_shorts(youtube_url));
+        assert!(!crate::features::asx_youtube::is_youtube_watch_or_shorts(non_youtube_url));
     }
 }
