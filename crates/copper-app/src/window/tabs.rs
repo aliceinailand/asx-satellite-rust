@@ -3,6 +3,7 @@
 
 use crate::shell::GtkShell;
 use crate::shell::{Shell, TabView};
+use crate::features::power_state;
 use copper_core::TabId;
 use copper_core::settings::Glyph;
 use copper_core::settings::keys;
@@ -246,6 +247,7 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
         Some("Copy Address"),
         Some(&format!("win.tab-copy-address::{id}")),
     );
+    page.append(Some("Edit Title…"), Some(&format!("win.tab-rename::{id}")));
     // Inspect Tab / View Tab Source pinned at the absolute bottom (below Close).
     menu.append_section(None, &page);
 
@@ -476,7 +478,9 @@ pub fn wire_activation(shell: &Shell, widget: &gtk::Widget, id: &TabId) {
         match button {
             1 => {
                 // Left click: select tab
+                // Start throttle timer for new active tab
                 s.select(&tab);
+                power_state::start_throttle_timer(&tab.0, 60_000);
                 if let Some(p) = s.active_page() {
                     crate::palette::p_focus(&p);
                 }
@@ -507,7 +511,9 @@ pub fn wire_activation(shell: &Shell, widget: &gtk::Widget, id: &TabId) {
         use gtk::gdk::Key;
         match key {
             Key::Return | Key::KP_Enter | Key::space => {
+                // Activate tab with keyboard, start throttle timer
                 s.select(&tab);
+                power_state::start_throttle_timer(&tab.0, 60_000);
                 glib::Propagation::Stop
             }
             Key::Delete | Key::BackSpace => {

@@ -545,6 +545,9 @@ pub fn register_core(shell: &Shell) {
             }
         }),
     );
+    register_action_with_id(shell, "tab-rename", |s, id| {
+        crate::features::tab_rename::show_rename_dialog(&TabId(id.to_string()), s.window());
+    });
     // `win.tab-to-space::<tab id>|<space id>`.
     register_action_with_id(shell, "tab-to-space", |s, arg| {
         if let Some((tab, space)) = arg.split_once('|') {

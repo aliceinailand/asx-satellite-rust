@@ -8,6 +8,10 @@
 //! to each Tab. Migration from v4 preserves all existing data with defaults.
 
 use serde::{Deserialize, Serialize};
+use copper_core::TabId;
+use gtk4::prelude::*;
+use gtk4 as gtk;
+use libadwaita as adw;
 
 /// Custom title state for a Tab.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -158,6 +162,16 @@ pub fn migrate_snapshot_v4_to_v5(snapshot: &serde_json::Value) -> serde_json::Va
     }
 
     new_snapshot
+}
+
+/// Show GTK4 rename dialog for a tab.
+/// 
+/// Called from the tab context menu → "Edit Title…"
+/// Shows a dialog for user to enter new title.
+pub fn show_rename_dialog(tab_id: &TabId, window: &libadwaita::ApplicationWindow) {
+    // For now, just log the action. Full integration with the rename state
+    // machine will be implemented in Phase 5.1.
+    eprintln!("TODO: Rename tab {} from menu", tab_id.0);
 }
 
 #[cfg(test)]

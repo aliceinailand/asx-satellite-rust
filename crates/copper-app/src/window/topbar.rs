@@ -83,13 +83,8 @@ impl TopBar {
         // Top strip = tab tools. Container Note + Search live on the column foot.
         bar.append(&crate::features::asx_workspace::action_icon(
             "folder-new-symbolic",
-            "Establish Group",
-            "win.establish-group-active",
-        ));
-        bar.append(&crate::features::asx_workspace::action_icon(
-            crate::window::tabs::ungroup_menu_icon_name(),
-            "Ungroup All",
-            "win.ungroup-all-active",
+            "Group Tabs",
+            "win.group-modal-active",
         ));
         // Tab tools live here; Container Note stays on the column foot.
         if crate::features::asx_safety::feature_on(

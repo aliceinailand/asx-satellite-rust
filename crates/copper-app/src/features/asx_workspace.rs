@@ -4,8 +4,11 @@
 //! Icon strip (unique glyphs + hover tooltips):
 //! - Open container — popover: new window / open here / append
 //! - Save container — named save of current container into `sessions/`
-//! - Establish group — folder icon (active tab)
-//! - Ungroup all — list-remove-all (after Establish Group)
+//! - Group modal — single icon with context-aware actions:
+//!   * If active tab ungrouped: "Establish Group" or "Add to Group"
+//!   * If active tab is group parent: "Ungroup All" or "Toggle Collapse"
+//!   * If active tab is group child: "Remove from Group" or "Move to Group"
+//!   * If groups exist: show "Ungroup All Groups" button
 //! - Notes — edit icon (active tab URL)
 //! - Search All Tabs
 //! - Container Note — whole-container metadata (right of Search)
@@ -20,8 +23,11 @@ use crate::features::asx_safety;
 use crate::features::panels::downloads;
 use crate::shell::{GtkShell, Shell};
 use copper_core::settings::keys;
+use copper_core::TabId;
 use gtk4 as gtk;
 use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::*;
 use std::path::{Path, PathBuf};
 
 const COMPLEXITY_KEY: &str = "asx.complexity";
@@ -73,10 +79,9 @@ pub fn register(shell: &Shell) {
             complexity(s)
         ));
     });
-    // Chrome strip: session + group + notes.
+    // Chrome strip: session + group modal + notes.
     register_action(shell, "new-session", &[], new_session);
-    register_action(shell, "establish-group-active", &[], establish_group_active);
-    register_action(shell, "ungroup-all-active", &[], ungroup_all_active);
+    register_action(shell, "group-modal-active", &[], show_group_modal);
     register_action(shell, "notes-active", &[], notes_active);
 
     register_command(
@@ -91,19 +96,10 @@ pub fn register(shell: &Shell) {
     register_command(
         shell,
         Command::new(
-            "establish-group-active",
-            "Establish Group Tab",
+            "group-modal-active",
+            "Group Tabs",
             "folder-new-symbolic",
-            establish_group_active,
-        ),
-    );
-    register_command(
-        shell,
-        Command::new(
-            "ungroup-all-active",
-            "Ungroup All",
-            crate::window::tabs::ungroup_menu_icon_name(),
-            ungroup_all_active,
+            show_group_modal,
         ),
     );
     register_command(
@@ -167,30 +163,251 @@ fn new_session(shell: &Shell) {
     );
 }
 
-fn establish_group_active(shell: &Shell) {
+fn show_group_modal(shell: &Shell) {
     let Some(id) = shell.active_id() else {
         shell.toast("No active tab");
         return;
     };
+
     let browser = shell.browser();
-    let Some(t) = browser.tab(&id) else {
+    let Some(active_tab) = browser.tab(&id) else {
         return;
     };
-    if t.private || t.is_pinned() {
-        shell.toast("Pinned and private tabs stay out of groups");
-        return;
-    }
-    if t.group.is_some() {
-        shell.toast("Already in a group — use the tab menu to change it");
-        return;
-    }
+
+    // Gather all groups for reference
+    let groups = copper_shell_core::agents::groups::all(shell);
+    let all_gids: Vec<String> = groups.iter().map(|g| g.id.clone()).collect();
+
+    let active_group = active_tab.group.clone();
+    let is_pinned_or_private = active_tab.private || active_tab.is_pinned();
+
+    // Check if active tab is a group leader
+    let is_group_leader = active_group.as_deref().is_some_and(|gid| {
+        browser
+            .row(&active_tab.space)
+            .iter()
+            .find(|x| x.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
+            .is_some_and(|first| first.id == id)
+    });
+
     drop(browser);
-    copper_shell_core::agents::groups::establish(shell, &id);
-    shell.toast("Group established");
+
+    if is_pinned_or_private {
+        shell.toast("Pinned and private tabs cannot be grouped");
+        return;
+    }
+
+    // Build response arrays based on context
+    let (heading, body, mut responses): (&str, &str, Vec<(&str, &str)>) = if let Some(_gid) = &active_group {
+        if is_group_leader {
+            (
+                "Tab Groups",
+                "This tab is a group leader. Choose an action:",
+                vec![
+                    ("toggle", "Toggle Collapse"),
+                    ("ungroup-this", "Ungroup This Group"),
+                ],
+            )
+        } else {
+            (
+                "Tab Groups",
+                "This tab is in a group. Choose an action:",
+                vec![("remove", "Remove from Group")],
+            )
+        }
+    } else {
+        // Active tab is ungrouped
+        let has_groups = !all_gids.is_empty();
+        if has_groups {
+            (
+                "Tab Groups",
+                "This tab is not in a group. Choose an action:",
+                vec![
+                    ("establish", "Establish New Group"),
+                    ("add", "Add to Existing Group"),
+                    ("ungroup-all", "Ungroup All Groups"),
+                ],
+            )
+        } else {
+            (
+                "Tab Groups",
+                "No groups exist yet.",
+                vec![("establish", "Establish New Group")],
+            )
+        }
+    };
+
+    // Add context-dependent options
+    if let Some(_gid) = &active_group {
+        if is_group_leader && !all_gids.is_empty() {
+            responses.push(("move", "Move to Group"));
+        } else if !is_group_leader && all_gids.len() > 1 {
+            responses.push(("move", "Move to Different Group"));
+        }
+    }
+
+    responses.push(("close", "Close"));
+
+    let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+    dialog.add_responses(
+        &responses.iter().map(|(id, label)| (*id, *label)).collect::<Vec<_>>(),
+    );
+
+    dialog.set_default_response(Some("close"));
+    dialog.set_close_response("close");
+
+    // Clone shell for move into callback
+    let shell_clone = shell.clone();
+    let id_clone = id.clone();
+    let active_group_clone = active_group.clone();
+
+    dialog.connect_response(None, move |_, response| {
+        match response {
+            "establish" => {
+                copper_shell_core::agents::groups::establish(&shell_clone, &id_clone);
+                shell_clone.toast("New group established");
+            }
+            "add" => {
+                show_add_to_group_dialog(&shell_clone, &id_clone);
+            }
+            "move" => {
+                show_move_to_group_dialog(&shell_clone, &id_clone, active_group_clone.as_deref());
+            }
+            "remove" => {
+                copper_shell_core::agents::groups::remove(&shell_clone, &id_clone);
+                shell_clone.toast("Removed from group");
+            }
+            "toggle" => {
+                if let Some(gid) = &active_group_clone {
+                    copper_shell_core::agents::groups::toggle(&shell_clone, gid);
+                    shell_clone.toast("Group toggled");
+                }
+            }
+            "ungroup-this" => {
+                if let Some(gid) = &active_group_clone {
+                    copper_shell_core::agents::groups::dissolve(&shell_clone, gid);
+                    shell_clone.toast("Group ungrouped");
+                }
+            }
+            "ungroup-all" => {
+                ungroup_all_groups(&shell_clone);
+            }
+            _ => {}
+        }
+    });
+
+    let parent = shell
+        .window()
+        .visible_dialog()
+        .map(|d| d.upcast::<gtk::Widget>())
+        .unwrap_or_else(|| shell.window().clone().upcast());
+    dialog.present(Some(&parent));
 }
 
-/// Dissolve every group that currently has member tabs. Tabs stay open.
-fn ungroup_all_active(shell: &Shell) {
+/// Show dialog to add ungrouped tab to an existing group
+fn show_add_to_group_dialog(shell: &Shell, id: &TabId) {
+    let groups = copper_shell_core::agents::groups::all(shell);
+    if groups.is_empty() {
+        shell.toast("No groups available");
+        return;
+    }
+
+    let mut responses = Vec::new();
+    for (idx, g) in groups.iter().enumerate() {
+        responses.push((idx.to_string(), g.name.clone()));
+    }
+
+    let dialog = adw::AlertDialog::new(Some("Add to Group"), Some("Select a group:"));
+
+    // Convert responses to a format suitable for add_responses
+    let response_refs: Vec<(&str, &str)> = responses.iter().map(|(id, label)| (id.as_str(), label.as_str())).collect();
+    dialog.add_responses(&response_refs);
+    dialog.add_response("cancel", "Cancel");
+    
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let shell_clone = shell.clone();
+    let id_clone = id.clone();
+    let groups_snapshot = groups.clone();
+
+    dialog.connect_response(None, move |_, response| {
+        if response != "cancel" {
+            if let Ok(idx) = response.parse::<usize>() {
+                if let Some(g) = groups_snapshot.get(idx) {
+                    copper_shell_core::agents::groups::assign_id(&shell_clone, &id_clone, &g.id);
+                    shell_clone.toast(&format!("Added to group '{}'", g.name));
+                }
+            }
+        }
+    });
+
+    let parent = shell
+        .window()
+        .visible_dialog()
+        .map(|d| d.upcast::<gtk::Widget>())
+        .unwrap_or_else(|| shell.window().clone().upcast());
+    dialog.present(Some(&parent));
+}
+
+/// Show dialog to move grouped tab to a different group
+fn show_move_to_group_dialog(shell: &Shell, id: &TabId, current_group: Option<&str>) {
+    let groups = copper_shell_core::agents::groups::all(shell);
+    let current_group_clone = current_group.map(|s| s.to_string());
+    let available: Vec<_> = groups
+        .iter()
+        .filter(|g| !current_group_clone.as_deref().is_some_and(|cg| g.id.eq_ignore_ascii_case(cg)))
+        .cloned()
+        .collect();
+
+    if available.is_empty() {
+        shell.toast("No other groups available");
+        return;
+    }
+
+    let mut responses = Vec::new();
+    for (idx, g) in available.iter().enumerate() {
+        responses.push((idx.to_string(), g.name.clone()));
+    }
+
+    let dialog = adw::AlertDialog::new(Some("Move to Group"), Some("Select destination group:"));
+
+    let response_refs: Vec<(&str, &str)> = responses.iter().map(|(idx, label)| (idx.as_str(), label.as_str())).collect();
+    dialog.add_responses(&response_refs);
+    dialog.add_response("cancel", "Cancel");
+    
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let shell_clone = shell.clone();
+    let id_clone = id.clone();
+    let available_snapshot = available.clone();
+    let current_group_snapshot = current_group_clone.clone();
+
+    dialog.connect_response(None, move |_, response| {
+        if response != "cancel" {
+            if let Ok(idx) = response.parse::<usize>() {
+                if let Some(g) = available_snapshot.get(idx) {
+                    if current_group_snapshot.is_some() {
+                        copper_shell_core::agents::groups::remove(&shell_clone, &id_clone);
+                    }
+                    copper_shell_core::agents::groups::assign_id(&shell_clone, &id_clone, &g.id);
+                    shell_clone.toast(&format!("Moved to group '{}'", g.name));
+                }
+            }
+        }
+    });
+
+    let parent = shell
+        .window()
+        .visible_dialog()
+        .map(|d| d.upcast::<gtk::Widget>())
+        .unwrap_or_else(|| shell.window().clone().upcast());
+    dialog.present(Some(&parent));
+}
+
+/// Dissolve every group that currently has member tabs.
+fn ungroup_all_groups(shell: &Shell) {
     let gids: Vec<String> = {
         let browser = shell.browser();
         let mut set = std::collections::BTreeSet::new();
@@ -201,14 +418,17 @@ fn ungroup_all_active(shell: &Shell) {
         }
         set.into_iter().collect()
     };
+
     if gids.is_empty() {
         shell.toast("No groups to ungroup");
         return;
     }
+
     let n = gids.len();
     for gid in &gids {
         copper_shell_core::agents::groups::dissolve(shell, gid);
     }
+
     shell.toast(&if n == 1 {
         "Ungrouped 1 group".into()
     } else {
@@ -373,13 +593,8 @@ pub fn workspace_strip(shell: &Shell) -> gtk::Box {
     row.set_margin_bottom(4);
     row.append(&action_icon(
         "folder-new-symbolic",
-        "Establish Group",
-        "win.establish-group-active",
-    ));
-    row.append(&action_icon(
-        crate::window::tabs::ungroup_menu_icon_name(),
-        "Ungroup All",
-        "win.ungroup-all-active",
+        "Group Tabs",
+        "win.group-modal-active",
     ));
     // Tab Note (per-URL) — distinct icon from foot Container Note.
     if asx_safety::feature_on(shell, keys::FEATURE_NOTES) {

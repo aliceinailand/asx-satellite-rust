@@ -339,6 +339,7 @@ dependencies = [
  "gio",
  "glib",
  "gtk4",
+ "hex",
  "jpeg-encoder",
  "libadwaita",
  "nix",
