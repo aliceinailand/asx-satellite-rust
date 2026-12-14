@@ -103,8 +103,13 @@ pub fn open_sitemap(shell: &Shell) {
 
     let weak = shell.downgrade();
     let url_fetch = url.clone();
+    let url_show = url.clone();
     glib::spawn_future_local(async move {
-        let result = asx_domain_info::fetch_text(&url_fetch, MAX_BODY).await;
+        let result = crate::net::on_runtime(async move {
+            asx_domain_info::fetch_text(&url_fetch, MAX_BODY).await
+        })
+        .await
+        .unwrap_or_else(Err);
         let Some(s) = weak.upgrade() else { return };
         PAYLOAD.with(|p| {
             let mut pay = p.borrow_mut();
@@ -115,7 +120,7 @@ pub fn open_sitemap(shell: &Shell) {
                     pay.status = format!("{n} characters · read-only");
                 }
                 Err(e) => {
-                    pay.body = format!("Could not load sitemap.\n\n{e}\n\nURL: {url_fetch}");
+                    pay.body = format!("Could not load sitemap.\n\n{e}\n\nURL: {url_show}");
                     pay.status = "Fetch failed".into();
                 }
             }

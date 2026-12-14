@@ -171,6 +171,7 @@ fn define_selected(shell: &Shell) {
             return;
         }
         s.toast(&format!("Looking up “{word}”…"));
+        // Dictionary HTTP must not run on GLib (Issue #2 / no Tokio reactor).
         match lookup_definition(&word).await {
             Ok(def) => {
                 if let Some(s) = weak.upgrade() {
@@ -201,31 +202,38 @@ struct DefEntry {
 }
 
 async fn lookup_definition(word: &str) -> Result<Definition, String> {
-    match fetch_dictionary_api(word).await {
-        Ok(d) => Ok(d),
-        Err(net_err) => {
-            let w = word.to_string();
-            let offline = gio::spawn_blocking(move || webster::dictionary(&w).map(str::to_string))
-                .await
-                .ok()
-                .flatten();
-            match offline {
-                Some(text) => Ok(Definition {
-                    word: word.to_string(),
-                    phonetic: String::new(),
-                    entries: vec![DefEntry {
-                        part_of_speech: String::new(),
-                        definitions: vec![text],
-                    }],
-                    source: "offline (webster)",
-                }),
-                None => Err(if net_err.contains("No definition") {
-                    format!("No definition found for “{word}”.")
-                } else {
-                    format!("No definition found for “{word}” ({net_err}).")
-                }),
-            }
-        }
+    let w = word.to_string();
+    match crate::net::on_runtime(async move { fetch_dictionary_api(&w).await }).await {
+        Ok(Ok(d)) => return Ok(d),
+        Ok(Err(net_err)) => match lookup_offline(word, net_err).await {
+            Ok(d) => return Ok(d),
+            Err(e) => return Err(e),
+        },
+        Err(e) => return Err(e),
+    }
+}
+
+async fn lookup_offline(word: &str, net_err: String) -> Result<Definition, String> {
+    let w = word.to_string();
+    let offline = gio::spawn_blocking(move || webster::dictionary(&w).map(str::to_string))
+        .await
+        .ok()
+        .flatten();
+    match offline {
+        Some(text) => Ok(Definition {
+            word: word.to_string(),
+            phonetic: String::new(),
+            entries: vec![DefEntry {
+                part_of_speech: String::new(),
+                definitions: vec![text],
+            }],
+            source: "offline (webster)",
+        }),
+        None => Err(if net_err.contains("No definition") {
+            format!("No definition found for “{word}”.")
+        } else {
+            format!("No definition found for “{word}” ({net_err}).")
+        }),
     }
 }
 

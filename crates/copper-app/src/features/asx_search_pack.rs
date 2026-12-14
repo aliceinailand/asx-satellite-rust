@@ -572,6 +572,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocking_http_client_builds_without_tokio() {
+        // Issue #2: async reqwest on GLib panics; blocking client must work
+        // with no current Tokio handle (this is the Search Pack path).
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(1))
+            .build()
+            .expect("blocking client does not need a Tokio reactor");
+    }
+
+    #[test]
     fn parse_ddg_sample_cards() {
         let html = r#"
             <a class="result__a" href="https://example.com/a">Alpha &amp; Beta</a>

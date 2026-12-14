@@ -27,7 +27,8 @@ pub fn send_heartbeat(enabled: bool, cloud_url: Option<&str>) {
     }
 
     let cloud_url = cloud_url.map(|s| s.to_string());
-    tokio::spawn(async move {
+    // Issue #2: never tokio::spawn on the GTK thread (no reactor).
+    crate::net::spawn(async move {
         let _ = send_heartbeat_async(cloud_url.as_deref()).await;
     });
 }

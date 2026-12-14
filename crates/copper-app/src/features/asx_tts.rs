@@ -548,14 +548,15 @@ pub fn set_voice(shell: &Shell, id: &str) {
     let weak = shell.downgrade();
     let id_owned = id.to_string();
     glib::spawn_future_local(async move {
-        let result = download_voice(&id_owned).await;
+        let id = id_owned.clone();
+        let result = crate::net::on_runtime(async move { download_voice(&id).await }).await;
         let Some(s) = weak.upgrade() else { return };
         match result {
-            Ok(_) => {
+            Ok(Ok(_)) => {
                 s.update_settings(|st| st.set(keys::TTS_PIPER_VOICE, id_owned.as_str()));
                 s.toast(&format!("Voice ready: {id_owned}"));
             }
-            Err(e) => s.toast(&e),
+            Ok(Err(e)) | Err(e) => s.toast(&e),
         }
     });
 }
@@ -919,7 +920,10 @@ fn speak_from(shell: &Shell, text: String, offset: usize) {
             let text2 = text.clone();
             let off2 = offset;
             glib::spawn_future_local(async move {
-                let _ = download_voice(DEFAULT_PIPER_VOICE).await;
+                let _ = crate::net::on_runtime(async {
+                    download_voice(DEFAULT_PIPER_VOICE).await
+                })
+                .await;
                 if let Some(s) = weak2.upgrade() {
                     speak_from(&s, text2, off2);
                 }
@@ -1534,13 +1538,16 @@ pub fn register(shell: &Shell) {
     if piper_tts().is_some() && !voice_is_installed(DEFAULT_PIPER_VOICE) {
         let weak = shell.downgrade();
         glib::spawn_future_local(async move {
-            match download_voice(DEFAULT_PIPER_VOICE).await {
-                Ok(_) => {
+            match crate::net::on_runtime(async { download_voice(DEFAULT_PIPER_VOICE).await }).await
+            {
+                Ok(Ok(_)) => {
                     if let Some(s) = weak.upgrade() {
                         s.toast("Read to Me: British voice Cori ready");
                     }
                 }
-                Err(e) => tracing::warn!(error = %e, "default piper voice download failed"),
+                Ok(Err(e)) | Err(e) => {
+                    tracing::warn!(error = %e, "default piper voice download failed")
+                }
             }
         });
     }
