@@ -27,39 +27,22 @@ pub struct FmsPayload {
 }
 
 /// Errors during FMS operations.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum FmsError {
+    #[error("File not found: {0}")]
     FileNotFound(PathBuf),
+    
+    #[error("File unreadable: {0}")]
     FileUnreadable(String),
+    
+    #[error("File too large: {size_bytes} > {limit_bytes} bytes")]
     FileTooLarge { size_bytes: u64, limit_bytes: u64 },
-    IoError(std::io::Error),
-    SerializationError(serde_json::Error),
-}
-
-impl std::fmt::Display for FmsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            FmsError::FileNotFound(p) => write!(f, "File not found: {}", p.display()),
-            FmsError::FileUnreadable(msg) => write!(f, "File unreadable: {msg}"),
-            FmsError::FileTooLarge { size_bytes, limit_bytes } => {
-                write!(f, "File too large: {} > {} bytes", size_bytes, limit_bytes)
-            }
-            FmsError::IoError(e) => write!(f, "IO error: {e}"),
-            FmsError::SerializationError(e) => write!(f, "Serialization error: {e}"),
-        }
-    }
-}
-
-impl From<std::io::Error> for FmsError {
-    fn from(e: std::io::Error) -> Self {
-        FmsError::IoError(e)
-    }
-}
-
-impl From<serde_json::Error> for FmsError {
-    fn from(e: serde_json::Error) -> Self {
-        FmsError::SerializationError(e)
-    }
+    
+    #[error("IO error: {0}")]
+    IoError(#[from] std::io::Error),
+    
+    #[error("Serialization error: {0}")]
+    SerializationError(#[from] serde_json::Error),
 }
 
 const MAX_FILE_SIZE: u64 = 500 * 1024 * 1024;  // 500 MB

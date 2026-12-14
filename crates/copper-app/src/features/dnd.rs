@@ -12,24 +12,44 @@
 //! - Audit log: all drops timestamped and logged
 
 use std::path::{Path, PathBuf};
+use tracing::{debug, warn};
+
+/// Drag-and-drop errors.
+#[derive(Debug, thiserror::Error)]
+pub enum DndError {
+    #[error("File extension .{0} not allowed (whitelist: .pdf, .txt, .json, .csv, .zip)")]
+    DisallowedExtension(String),
+    
+    #[error("Path traversal detected")]
+    PathTraversal,
+    
+    #[error("File does not exist: {0}")]
+    FileNotFound(PathBuf),
+    
+    #[error("Symlink points outside allowed zones")]
+    SymlinkOutOfBounds,
+    
+    #[error("IO error: {0}")]
+    IoError(#[from] std::io::Error),
+}
 
 /// Supported file extensions for drop.
 const EXTENSION_WHITELIST: &[&str] = &[".pdf", ".txt", ".json", ".csv", ".zip"];
 
 /// Setup drag-and-drop for WebView (main browsing area).
-pub fn setup_webview_drop(webview: &str) -> Result<(), String> {
+pub fn setup_webview_drop(webview: &str) -> Result<(), DndError> {
     // TODO: Create GtkDropTarget
     // - Accept GdkFileList via gtk_drop_target_set_types()
     // - Set callback for ::drop signal
     // - Validate files via validate_drop_path()
     // - Call fms_ingest() for each file
     
-    eprintln!("setup_webview_drop: Configured for {}", webview);
+    debug!("setup_webview_drop: Configured for {}", webview);
     Ok(())
 }
 
 /// Setup drag-and-drop for file panel (FMS ingest zone).
-pub fn setup_file_panel_drop(file_panel: &str) -> Result<(), String> {
+pub fn setup_file_panel_drop(file_panel: &str) -> Result<(), DndError> {
     // TODO: Create GtkDropTarget
     // - Accept GdkFileList
     // - Set callback for ::drop signal
@@ -37,23 +57,23 @@ pub fn setup_file_panel_drop(file_panel: &str) -> Result<(), String> {
     // - Call fms_ingest() for each file
     // - Refresh file panel UI after ingest
     
-    eprintln!("setup_file_panel_drop: Configured for {}", file_panel);
+    debug!("setup_file_panel_drop: Configured for {}", file_panel);
     Ok(())
 }
 
 /// Fallback: inject files into page via JavaScript if direct drop fails.
-pub fn setup_file_injection_fallback(webview: &str) -> Result<(), String> {
+pub fn setup_file_injection_fallback(webview: &str) -> Result<(), DndError> {
     // TODO: Create JavaScript bridge
     // - Expose injected files to page via window.injectFiles
     // - Page can subscribe to change events
     // - Fallback if native drop doesn't work
     
-    eprintln!("setup_file_injection_fallback: Ready for {}", webview);
+    debug!("setup_file_injection_fallback: Ready for {}", webview);
     Ok(())
 }
 
 /// Handle a file drop (validation, logging, ingest).
-pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), String> {
+pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), DndError> {
     for file_path in files {
         // Validate path
         validate_drop_path(file_path)?;
@@ -64,10 +84,7 @@ pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), String> {
             .and_then(|e| e.to_str())
             .unwrap_or("");
         if !is_whitelisted_extension(ext) {
-            return Err(format!(
-                "File extension .{} not allowed (whitelist: {:?})",
-                ext, EXTENSION_WHITELIST
-            ));
+            return Err(DndError::DisallowedExtension(ext.to_string()));
         }
 
         // Log the drop
@@ -75,32 +92,31 @@ pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), String> {
 
         // TODO: Call fms_ingest(file_path).await
         // For now, just validate and log
-        eprintln!("Would ingest: {}", file_path.display());
+        debug!("Would ingest: {}", file_path.display());
     }
 
     Ok(())
 }
 
 /// Validate that the drop path is safe (no path traversal).
-fn validate_drop_path(path: &Path) -> Result<(), String> {
+fn validate_drop_path(path: &Path) -> Result<(), DndError> {
     let path_str = path.to_string_lossy();
 
     // Reject ../
     if path_str.contains("..") {
-        return Err("Path traversal detected".to_string());
+        return Err(DndError::PathTraversal);
     }
 
     // Reject paths outside user's home/downloads
     if !path.exists() {
-        return Err("File does not exist".to_string());
+        return Err(DndError::FileNotFound(path.to_path_buf()));
     }
 
     // Reject symlinks that point outside allowed zones
     if path.is_symlink() {
-        let canonical = std::fs::canonicalize(path)
-            .map_err(|e| format!("Cannot resolve symlink: {}", e))?;
+        let canonical = std::fs::canonicalize(path)?;
         if canonical.to_string_lossy().contains("..") {
-            return Err("Symlink points outside allowed zone".to_string());
+            return Err(DndError::SymlinkOutOfBounds);
         }
     }
 
@@ -119,17 +135,16 @@ fn is_whitelisted_extension(ext: &str) -> bool {
 }
 
 /// Log a file drop (timestamp, source, file count, size).
-fn log_file_drop(path: &Path) -> Result<(), String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|e| format!("Cannot read file metadata: {}", e))?;
+fn log_file_drop(path: &Path) -> Result<(), DndError> {
+    let metadata = std::fs::metadata(path)?;
 
     let size_bytes = metadata.len();
     let timestamp = chrono::Local::now().to_rfc3339();
 
-    eprintln!(
-        "[{}] File dropped: {} ({} bytes)",
-        timestamp,
-        path.display(),
+    debug!(
+        path = %path.display(),
+        size_bytes = size_bytes,
+        "File dropped: {} bytes",
         size_bytes
     );
 
