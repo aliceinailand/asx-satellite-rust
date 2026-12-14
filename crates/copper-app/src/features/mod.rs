@@ -37,6 +37,7 @@ pub mod asx_session_stats;
 pub mod asx_search_pack;
 pub mod asx_selection_menu;
 pub mod asx_tts;
+pub mod asx_tts_invariants;  // State machine tests (no GTK/display needed)
 pub mod alison_panel;
 pub mod asx_summarize;
 pub mod asx_speculative;
