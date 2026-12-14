@@ -42,6 +42,8 @@ pub mod fms;                 // File Memory System ingest layer
 pub mod tab_rename;          // Tab custom title + undo/restore
 pub mod power_state;         // Tab lifecycle and power management (Wave 2)
 pub mod dnd;                 // Drag-and-drop file handling (Wave 2)
+pub mod memory_monitor;      // Real-time memory display + leak detection
+pub mod auto_optimize;       // RAM-based auto-configuration heuristic
 pub mod alison_panel;
 pub mod asx_summarize;
 pub mod asx_speculative;
