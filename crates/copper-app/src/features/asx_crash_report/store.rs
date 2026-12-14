@@ -89,8 +89,29 @@ pub fn submitted_path() -> PathBuf {
     reports_dir().join("submitted.json")
 }
 
-pub fn token_path() -> PathBuf {
-    crate::features::asx_safety::config_dir().join("github-token")
+/// Always-on local JSONL log (one scrubbed panic per line).
+pub fn local_jsonl_path() -> PathBuf {
+    reports_dir().join("crashes.jsonl")
+}
+
+/// Append one compact JSON object and a newline. Creates parent dirs.
+pub fn append_jsonl_file(path: &Path, report: &Report) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut line = serde_json::to_vec(report)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    if !line.ends_with(b"\n") {
+        line.push(b'\n');
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(&line)?;
+    f.flush()?;
+    Ok(())
 }
 
 pub fn mode(shell: &crate::shell::Shell) -> Mode {
@@ -110,6 +131,8 @@ pub fn write_report(report: &Report) -> std::io::Result<PathBuf> {
     // Panic hook must finish the write before returning (`panic = "abort"`).
     let path = write_report_to(&reports_dir(), report)?;
     let _ = write_report_to(&outbox_dir(), report);
+    let _ = append_jsonl_file(&local_jsonl_path(), report);
+    eprintln!("Crash report logged: {}", path.display());
     Ok(path)
 }
 

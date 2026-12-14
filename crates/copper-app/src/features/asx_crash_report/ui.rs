@@ -3,7 +3,6 @@
 use super::store::{Mode, list_pending_reports, mode, read_report, set_mode};
 use super::submit::{self, SubmitOutcome};
 use crate::shell::{GtkShell, Shell};
-use gio::prelude::*;
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -37,33 +36,16 @@ pub fn on_shell_ready(shell: &Shell) {
     }
 }
 
-fn open_browser(shell: &Shell, url: &str) {
-    let launcher = gtk::UriLauncher::new(url);
-    let weak = shell.downgrade();
-    launcher.launch(Some(shell.window()), gio::Cancellable::NONE, move |r| {
-        if let Err(e) = r {
-            if let Some(s) = weak.upgrade() {
-                s.toast(&format!("Could not open browser: {e}"));
-            }
-        }
-    });
-}
-
 fn handle_outcome(shell: &Shell, result: Result<SubmitOutcome, String>) {
     match result {
-        Ok(SubmitOutcome::Posted { number: n }) => {
-            if n > 0 {
-                shell.toast(&format!("Crash report submitted (#{n}). Thank you."));
-            } else {
-                shell.toast("Crash report submitted. Thank you.");
-            }
-        }
-        Ok(SubmitOutcome::OpenBrowser { url }) => {
-            open_browser(shell, &url);
-            shell.toast("Opened GitHub to submit this crash report.");
+        Ok(SubmitOutcome::Logged { path }) => {
+            shell.toast(&format!(
+                "Crash report written to {}.",
+                path.display()
+            ));
         }
         Err(e) => shell.toast(&format!(
-            "Could not submit (offline?). Report saved locally. ({e})"
+            "Could not submit. Report saved locally. ({e})"
         )),
     }
 }
@@ -72,14 +54,9 @@ fn auto_submit_all(shell: &Shell, paths: Vec<PathBuf>) {
     let weak = shell.downgrade();
     glib::spawn_future_local(async move {
         for path in paths {
-            let result = submit::submit_to_github(&path).await;
-            let stop_browser = matches!(result, Ok(SubmitOutcome::OpenBrowser { .. }));
+            let result = submit::submit_report(&path);
             if let Some(s) = weak.upgrade() {
                 handle_outcome(&s, result);
-            }
-            // One browser open is enough when credentials are absent.
-            if stop_browser {
-                break;
             }
         }
     });
@@ -90,8 +67,8 @@ fn show_consent(shell: &Shell, report_path: PathBuf) {
         Some("ASX Satellite Crashed"),
         Some(
             "The application closed unexpectedly. A crash report was saved on this computer. \
-Submit sends it to the Alison Scorpion Satellite GitHub issues tracker. \
-Nothing is sent until you choose Submit.",
+Submit appends it to bugreports/crashes.jsonl in the Satellite repo \
+(not GitHub Issues). Nothing is copied into the repo until you choose Submit.",
         ),
     );
 
@@ -163,9 +140,9 @@ fn show_view(shell: &Shell, report_path: PathBuf) {
                 let p = path.clone();
                 submit::submit_async(p, move |result| {
                     if let Some(shell) = weak.upgrade() {
-                        let posted = matches!(result, Ok(SubmitOutcome::Posted { .. }));
+                        let logged = matches!(result, Ok(SubmitOutcome::Logged { .. }));
                         handle_outcome(&shell, result);
-                        if posted {
+                        if logged {
                             crate::features::panels::close(&shell);
                         }
                     }

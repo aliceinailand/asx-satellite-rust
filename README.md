@@ -72,14 +72,13 @@ drive it through the same MCP tools.
 
 ## What it doesn't do
 
-- No telemetry, no analytics. Crash reports are saved locally only and never
-  sent unless you click **Submit** (or enable **Automatically submit crash
-  debug reports** in Settings → Privacy). Submit posts to
-  `aliceinailand/asx-satellite` issues via token file, `gh`, or a pre-filled
-  browser new-issue form — no copy/paste. Optional token:
-  `~/.config/asx-satellite/github-token`. The only other things that leave
-  the computer are the pages you ask for, their icons, and a check every six
-  hours for a newer version.
+- No telemetry, no analytics. Crash reports are always logged locally
+  (`~/.local/share/asx-satellite/crash-reports/`, JSON + `crashes.jsonl`).
+  **Submit** (or automatic submit in Settings → Privacy) appends the
+  scrubbed record to `bugreports/crashes.jsonl` in this repo — not GitHub
+  Issues. Override the checkout with `ASX_SATELLITE_REPO`. The only other
+  things that leave the computer are the pages you ask for, their icons,
+  and a check every six hours for a newer version.
 - No sync, no account, no cloud, unless you link a Copper Cloud instance
   yourself.
 

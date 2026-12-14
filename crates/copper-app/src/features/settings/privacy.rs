@@ -223,7 +223,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let mode_row = adw::ComboRow::new();
     mode_row.set_title("Crash debug reports");
     mode_row.set_subtitle(
-        "Saved on this computer. Submit posts to aliceinailand/asx-satellite issues (token, gh, or browser). Nothing leaves until you submit or enable automatic submit.",
+        "Logged on this computer. Submit appends a line to bugreports/crashes.jsonl in the Satellite repo — not GitHub Issues.",
     );
     let mode_labels: Vec<&str> = asx_crash_report::Mode::ALL
         .iter()
@@ -251,20 +251,15 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     });
     crash.add(&mode_row);
 
-    let submit_note = if asx_crash_report::token_available() {
+    let submit_note = if let Some(path) = asx_crash_report::repo_bugreports_path() {
         line(
             "Submit ready",
-            "GitHub token at ~/.config/asx-satellite/github-token — posts issues directly",
-        )
-    } else if asx_crash_report::can_api_submit() {
-        line(
-            "Submit ready",
-            "GitHub CLI (`gh`) is signed in — Submit posts issues directly",
+            &format!("Writes {}", path.display()),
         )
     } else {
         line(
-            "Submit via browser",
-            "No token/`gh` yet — Submit opens a pre-filled GitHub issue (no copy/paste)",
+            "Checkout not found",
+            "Set ASX_SATELLITE_REPO to the asx-satellite-rust tree. Crashes still log locally.",
         )
     };
     crash.add(&submit_note);

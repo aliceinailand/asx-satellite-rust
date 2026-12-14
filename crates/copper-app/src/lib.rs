@@ -84,7 +84,7 @@ pub fn main() -> std::process::ExitCode {
         eprintln!("asx-satellite: --screenshot and --selftest-ui exist only in debug builds");
         return ExitCode::from(2);
     }
-    // Panic capture before GTK: writes local scrubbed JSON only (no network).
+    // Panic capture before GTK: local JSON + JSONL log (Submit copies into the repo).
     features::asx_crash_report::install_panic_hook();
     app::run(opts)
 }
