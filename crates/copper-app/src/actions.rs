@@ -151,7 +151,7 @@ pub fn register_panel(shell: &Shell, panel: Panel) {
     register_command(
         shell,
         Command::new(&format!("panel-{id}"), &title, &icon, move |s| {
-            s.ui().stage.toggle_panel(s, &pid)
+            crate::features::panels::toggle(s, &pid)
         }),
     );
 }
@@ -198,6 +198,30 @@ pub fn register_lanes(shell: &Shell) {
     crate::addons::register(shell); // Addons: sync, settings, updates, COPPER_SELFTEST=addons
 }
 
+/// Confirm before clearing loose tabs. States exactly what closes and that Undo exists.
+pub fn ask_clear_tabs(shell: &Shell) {
+    let n = shell.clearable_tabs().len();
+    if n == 0 {
+        return;
+    }
+    let heading = format!(
+        "Clear {n} tab{}?",
+        if n == 1 { "" } else { "s" }
+    );
+    crate::features::settings::confirm(
+        shell,
+        &heading,
+        "Closes loose tabs in this container that are not pinned, Saved, grouped, blank, canvases, or used by an agent. Pins and Saved rows stay. You can Undo for about 6 seconds after clearing.",
+        "Clear Tabs",
+        |s| {
+            let n = s.clear_tabs();
+            if n > 0 {
+                s.ui().cleared_toast(n);
+            }
+        },
+    );
+}
+
 fn with_active(s: &Shell, f: impl FnOnce(&Shell, &TabId)) {
     if let Some(id) = s.active_id() {
         f(s, &id);
@@ -219,12 +243,7 @@ pub fn register_core(shell: &Shell) {
     register_action(shell, "reopen-tab", &["<Control><Shift>t"], |s| {
         s.reopen();
     });
-    register_action(shell, "clear-tabs", &["<Control><Shift>k"], |s| {
-        let n = s.clear_tabs();
-        if n > 0 {
-            s.ui().cleared_toast(n);
-        }
-    });
+    register_action(shell, "clear-tabs", &["<Control><Shift>k"], ask_clear_tabs);
     register_action(shell, "undo-clear", &[], |s| {
         s.undo_clear();
     });
@@ -261,7 +280,14 @@ pub fn register_core(shell: &Shell) {
         );
     }
     register_action(shell, "pin-tab", &["<Control><Shift>d"], |s| {
-        with_active(s, |s, id| s.toggle_pin(id))
+        with_active(s, |s, id| {
+            if s.browser().tab(id).is_some_and(|t| t.private) {
+                s.toast("Private tabs cannot be pinned");
+                return;
+            }
+            s.toggle_pin(id);
+            crate::window::tabs::refresh_active_pin(s);
+        })
     });
 
     // The field and the palette.
@@ -288,6 +314,7 @@ pub fn register_core(shell: &Shell) {
         s.pause_media()
     });
     register_action(shell, "print", &["<Control>p"], print);
+    register_action(shell, "home", &["<Alt>Home"], go_home);
     register_action(shell, "back", &["<Control>bracketleft", "<Alt>Left"], |s| {
         s.back()
     });
@@ -432,7 +459,14 @@ pub fn register_core(shell: &Shell) {
             s.close_force(id);
         }),
     );
-    register_action_with_id(shell, "tab-pin", tab(|s, id| s.toggle_pin(id)));
+    register_action_with_id(
+        shell,
+        "tab-pin",
+        tab(|s, id| {
+            s.toggle_pin(id);
+            crate::window::tabs::refresh_active_pin(s);
+        }),
+    );
     register_action_with_id(shell, "tab-reload", tab(|s, id| s.reload(id)));
     register_action_with_id(
         shell,
@@ -508,10 +542,16 @@ pub fn register_core(shell: &Shell) {
         "tab-copy-address",
         tab(|s, id| {
             if let Some(t) = s.browser().tab(id) {
-                s.window().clipboard().set_text(&t.url);
+                // Prefer arboard module; fall back to GTK clipboard.
+                if crate::features::clipboard::copy_to_clipboard(&t.url).is_err() {
+                    s.window().clipboard().set_text(&t.url);
+                }
             }
         }),
     );
+    register_action_with_id(shell, "tab-rename", |s, id| {
+        crate::features::tab_rename::show_rename_dialog(s, &TabId(id.to_string()));
+    });
     // `win.tab-to-space::<tab id>|<space id>`.
     register_action_with_id(shell, "tab-to-space", |s, arg| {
         if let Some((tab, space)) = arg.split_once('|') {
@@ -646,12 +686,7 @@ pub fn register_core(shell: &Shell) {
         })
         .shortcut("Ctrl+W")
         .when(|s| s.active_id().is_some()),
-        Command::new("clear-tabs", "Clear Tabs", "go-down-symbolic", |s| {
-            let n = s.clear_tabs();
-            if n > 0 {
-                s.ui().cleared_toast(n);
-            }
-        })
+        Command::new("clear-tabs", "Clear Tabs", "go-down-symbolic", ask_clear_tabs)
         .shortcut("Ctrl+Shift+K")
         .when(|s| !s.clearable_tabs().is_empty()),
         Command::new("pin-tab", "Pin or Unpin Tab", "view-pin-symbolic", |s| {
@@ -685,7 +720,9 @@ pub fn register_core(shell: &Shell) {
             .when(|s| s.active_page().is_some()),
         Command::new("copy-address", "Copy Address", "edit-copy-symbolic", |s| {
             if let Some(t) = s.browser().active() {
-                s.window().clipboard().set_text(&t.url);
+                if crate::features::clipboard::copy_to_clipboard(&t.url).is_err() {
+                    s.window().clipboard().set_text(&t.url);
+                }
             }
             s.toast("Address copied");
         })
@@ -794,6 +831,18 @@ fn print(s: &Shell) {
     if let Some(p) = s.active_page() {
         p.print(Some(s.window().upcast_ref()));
     }
+}
+
+/// Alt+Home / nav Home: active tab → new-tab page (or blank if New Tab Page off).
+fn go_home(s: &Shell) {
+    use copper_core::settings::keys;
+    let Some(id) = s.active_id() else { return };
+    let url = if crate::features::asx_safety::feature_on(s, keys::FEATURE_NEWTAB) {
+        "about:newtab"
+    } else {
+        "about:blank"
+    };
+    s.navigate(&id, url);
 }
 
 /// F11: the window takes the screen, or gives it back.

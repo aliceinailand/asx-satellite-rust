@@ -300,20 +300,9 @@ fn open_urls_staggered(shell: &Shell, urls: Vec<String>) {
     });
 }
 
-/// Open sitemap URL for the active tab if known (from page metrics / domain stats).
+/// Open sitemap in Construct (read-only side panel) when known.
 pub fn view_sitemap(shell: &Shell) {
-    let Some(id) = shell.active_id() else {
-        shell.toast("No active tab");
-        return;
-    };
-    let space = shell.browser().current_space_id().to_string();
-    let url = crate::features::asx_session_stats::sitemap_for_tab(&space, &id.0);
-    match url {
-        Some(u) => {
-            shell.open(&u, OpenTab::default());
-        }
-        None => shell.toast("No sitemap found"),
-    }
+    crate::features::asx_construct::open_sitemap(shell);
 }
 
 pub fn register(shell: &Shell) {

@@ -46,6 +46,8 @@ thread_local! {
     /// Domains with an in-flight RDAP / sitemap probe (dedupe).
     static INFLIGHT_RDAP: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static INFLIGHT_SITEMAP: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// Memory monitor handle (set during shell startup).
+    static MEMORY_MONITOR: RefCell<Option<crate::memory_monitor::MemoryMonitorHandle>> = RefCell::new(None);
 }
 
 #[derive(Default)]
@@ -53,6 +55,12 @@ struct FocusState {
     container_id: String,
     tab_id: Option<String>,
     since_unix: u64,
+}
+
+/// Tracks WebKitWebProcess crash budget for automatic recovery limiting
+struct CrashBudget {
+    last_termination: Option<std::time::Instant>,
+    consecutive_crashes: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -437,29 +445,21 @@ fn ensure_tab<'a>(stats: &'a mut ContainerStats, tab_id: &str, url: &str, title:
 
 // ── /proc memory (best-effort) ──────────────────────────────────────────────
 
+fn process_status(pid: u32) -> Option<procfs::process::Status> {
+    procfs::process::Process::new(pid as i32)
+        .ok()?
+        .status()
+        .ok()
+}
+
+/// VmRSS in kB (`Status.vmrss`). Not `/proc/pid/statm` (that is pages).
 fn read_vm_rss_kb(pid: u32) -> Option<u64> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let n: u64 = rest
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            return Some(n);
-        }
-    }
-    None
+    process_status(pid)?.vmrss
 }
 
 fn read_ppid(pid: u32) -> Option<u32> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("PPid:") {
-            return rest.split_whitespace().next()?.parse().ok();
-        }
-    }
-    None
+    let ppid = process_status(pid)?.ppid;
+    u32::try_from(ppid).ok().filter(|p| *p > 0)
 }
 
 fn is_descendant_of(pid: u32, ancestor: u32) -> bool {
@@ -572,12 +572,15 @@ pub fn attribute_web_process(shell: &Shell, id: &TabId) {
         if t.web_process_pid.is_none() {
             t.web_process_pid = Some(pid);
             t.memory_kb = read_vm_rss_kb(pid);
+            // Register with memory monitor for tracking.
+            track_web_process(pid, pid as i32);
         }
     });
 }
 
 /// Called from `page_created` — WebKit may spawn the process slightly later.
-pub fn on_page_created(shell: &Shell, id: &TabId, _page: &WebKitPage) {
+/// Also sets up crash budget handling and process termination.
+pub fn on_page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     let weak = shell.downgrade();
     let tid = id.clone();
     // Immediate attempt + delayed retry (process pool / first paint).
@@ -1154,6 +1157,8 @@ pub fn register(shell: &Shell) {
                                 ATTRIBUTED_PIDS.with(|p| {
                                     p.borrow_mut().remove(&pid);
                                 });
+                                // Unregister from memory monitor.
+                                untrack_web_process(pid);
                             }
                             t.memory_kb = None;
                         }
@@ -1220,25 +1225,50 @@ pub fn info_button(shell: &Shell) -> gtk::Button {
 }
 
 fn tab_metrics_line(t: &TabStats) -> String {
-    let mem = format_mem_kb(t.memory_kb);
     match t.page_metrics.as_ref() {
         Some(m) => {
-            let sm = m
-                .sitemap
-                .as_ref()
-                .map(|_| "sitemap")
-                .unwrap_or("no sitemap");
+            let sm = if m.sitemap.is_some() {
+                "yes"
+            } else if m.sitemap_probed {
+                "no"
+            } else {
+                "…"
+            };
             format!(
-                "{mem} · {} words · {}¶ · {} img · {} assets · ~{} pg · {sm}",
-                format_words(m.words),
-                m.paragraphs,
-                m.images,
-                m.total_assets,
-                m.est_pages
+                "words {words} · paragraphs {paras} · images {imgs} · assets {assets} · pages ~{pages} · sitemap {sm}",
+                words = format_words(m.words),
+                paras = m.paragraphs,
+                imgs = m.images,
+                assets = m.total_assets,
+                pages = m.est_pages,
             )
         }
-        None => format!("{mem} · …"),
+        None => "page metrics …".into(),
     }
+}
+
+fn tab_assets_total(t: &TabStats) -> Option<u32> {
+    t.page_metrics.as_ref().map(|m| m.total_assets)
+}
+
+fn tab_weight_line(t: &TabStats) -> Option<String> {
+    let m = t.page_metrics.as_ref()?;
+    let total = m
+        .weight_images_bytes
+        .saturating_add(m.weight_scripts_bytes)
+        .saturating_add(m.weight_styles_bytes)
+        .saturating_add(m.weight_other_bytes);
+    if total == 0 && m.total_assets == 0 {
+        return None;
+    }
+    Some(format!(
+        "transfer ~{} (images {} · scripts {} · styles {} · other {})",
+        format_bytes(total),
+        format_bytes(m.weight_images_bytes),
+        format_bytes(m.weight_scripts_bytes),
+        format_bytes(m.weight_styles_bytes),
+        format_bytes(m.weight_other_bytes),
+    ))
 }
 
 fn domain_rdap_line(d: &DomainStats) -> String {
@@ -1252,8 +1282,11 @@ fn domain_rdap_line(d: &DomainStats) -> String {
         .domain_age_years
         .map(|y| format!("{:.0} yrs", y.floor()))
         .unwrap_or_else(|| "—".into());
-    let sm = d.sitemap.as_ref().map(|_| "sitemap").unwrap_or("—");
-    format!("{reg} · {year} · {age} · {sm}")
+    let sm = match &d.sitemap {
+        Some(_) => "yes",
+        None => "—",
+    };
+    format!("registrar {reg} · registered {year} · age {age} · sitemap {sm}")
 }
 
 fn summary_text(
@@ -1263,6 +1296,7 @@ fn summary_text(
     active_n: usize,
     inactive_n: usize,
     data_bytes: u64,
+    active_tab_id: Option<&str>,
 ) -> String {
     let (total_kb, tabs_kb) = container_memory_kb(stats);
     let any_pid = stats.tabs.iter().any(|t| t.web_process_pid.is_some());
@@ -1275,10 +1309,25 @@ fn summary_text(
             format_mem_kb(Some(tabs_kb))
         )
     };
+    let current_assets = active_tab_id
+        .and_then(|id| stats.tabs.iter().find(|t| t.tab_id == id))
+        .map(|t| {
+            let assets = tab_assets_total(t)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "…".into());
+            let weight = tab_weight_line(t).unwrap_or_default();
+            if weight.is_empty() {
+                format!("Current tab assets: {assets}")
+            } else {
+                format!("Current tab assets: {assets} · {weight}")
+            }
+        })
+        .unwrap_or_else(|| "Current tab assets: —".into());
     format!(
         "Opened: {opened}   Duration: {duration}\n\
          Tabs: {active_n} active / {inactive_n} inactive   Total loads: {loads}\n\
          {mem_line}\n\
+         {current_assets}\n\
          Downloads: {dl} files ({bytes})   Offline saves: {off}   Reading list: {rl}\n\
          Local data (app share dirs): {data}",
         loads = stats.total_page_loads,
@@ -1350,7 +1399,13 @@ fn present_info(shell: &Shell) {
     body.set_margin_end(16);
 
     let summary = gtk::Label::new(Some(&summary_text(
-        &stats, &opened, &duration, active_n, inactive_n, data_bytes,
+        &stats,
+        &opened,
+        &duration,
+        active_n,
+        inactive_n,
+        data_bytes,
+        active_id.as_deref(),
     )));
     summary.set_xalign(0.0);
     summary.add_css_class("body");
@@ -1358,18 +1413,19 @@ fn present_info(shell: &Shell) {
     body.append(&summary);
 
     let note = gtk::Label::new(Some(
-        "Local session stats. Memory is VmRSS (± shared). RDAP/sitemap refresh in the background when online; cached values show instantly.",
+        "Local session stats. Memory is VmRSS (± shared). Assets = network resources on the current tab. RDAP/sitemap refresh in the background when online; cached values show instantly.",
     ));
     note.add_css_class("dim-label");
     note.set_xalign(0.0);
     note.set_wrap(true);
     body.append(&note);
 
-    // Tab table
+    // Tab table — SizeGroups keep Dwell / Memory / Assets / Visits lined up.
     body.append(&section_label("Tabs (by dwell)"));
     let tab_list = gtk::ListBox::new();
     tab_list.add_css_class("boxed-list");
     tab_list.set_selection_mode(gtk::SelectionMode::None);
+    let tab_cols = column_groups(4); // dwell, memory, assets, visits
     let mut tabs = stats.tabs.clone();
     tabs.sort_by(|a, b| {
         a.domain
@@ -1379,12 +1435,17 @@ fn present_info(shell: &Shell) {
     if tabs.is_empty() {
         tab_list.append(&empty_row("No tab stats yet — browse a bit, then reopen Info."));
     } else {
-        tab_list.append(&header_row(&[
-            ("Title / URL + metrics", true),
-            ("Dwell", false),
-            ("Memory", false),
-            ("Visits", false),
-        ]));
+        tab_list.append(&aligned_row(
+            &[
+                ("Title / URL + metrics", true, 0),
+                ("Dwell", false, 10),
+                ("Memory", false, 10),
+                ("Assets", false, 8),
+                ("Visits", false, 8),
+            ],
+            &tab_cols,
+            true,
+        ));
         let mut last_domain = String::new();
         for t in &tabs {
             if t.domain != last_domain && !t.domain.is_empty() {
@@ -1406,12 +1467,23 @@ fn present_info(shell: &Shell) {
                 t.title.as_str()
             };
             let left = format!("{title}\n{}\n{}", t.url, tab_metrics_line(t));
-            tab_list.append(&data_row(&[
-                (left, true),
-                (format_duration(t.total_dwell_secs), false),
-                (format_mem_kb(t.memory_kb), false),
-                (t.visit_count.to_string(), false),
-            ]));
+            let assets = tab_assets_total(t)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "…".into());
+            let dwell = format_duration(t.total_dwell_secs);
+            let mem = format_mem_kb(t.memory_kb);
+            let visits = t.visit_count.to_string();
+            tab_list.append(&aligned_row(
+                &[
+                    (left.as_str(), true, 0),
+                    (dwell.as_str(), false, 10),
+                    (mem.as_str(), false, 10),
+                    (assets.as_str(), false, 8),
+                    (visits.as_str(), false, 8),
+                ],
+                &tab_cols,
+                false,
+            ));
         }
     }
     let tab_scroller = ui::scroller(&tab_list);
@@ -1422,17 +1494,22 @@ fn present_info(shell: &Shell) {
     let dom_list = gtk::ListBox::new();
     dom_list.add_css_class("boxed-list");
     dom_list.set_selection_mode(gtk::SelectionMode::None);
+    let dom_cols = column_groups(2); // visits, downloads
     let mut domains = stats.domains.clone();
     domains.sort_by(|a, b| b.visit_count.cmp(&a.visit_count));
     if domains.is_empty() {
         dom_list.append(&empty_row("No domain stats yet."));
     } else {
-        dom_list.append(&header_row(&[
-            ("Domain", true),
-            ("Visits", false),
-            ("Downloads", false),
-            ("Registrar · Year · Age · Sitemap", true),
-        ]));
+        dom_list.append(&aligned_row(
+            &[
+                ("Domain", true, 0),
+                ("Visits", false, 8),
+                ("Downloads", false, 14),
+                ("Registration", true, 0),
+            ],
+            &dom_cols,
+            true,
+        ));
         for d in &domains {
             let dl = if d.download_count == 0 {
                 "—".into()
@@ -1444,12 +1521,18 @@ fn present_info(shell: &Shell) {
                     format_exts(&d.download_extensions)
                 )
             };
-            dom_list.append(&data_row(&[
-                (d.domain.clone(), true),
-                (d.visit_count.to_string(), false),
-                (dl, false),
-                (domain_rdap_line(d), true),
-            ]));
+            let visits = d.visit_count.to_string();
+            let reg = domain_rdap_line(d);
+            dom_list.append(&aligned_row(
+                &[
+                    (d.domain.as_str(), true, 0),
+                    (visits.as_str(), false, 8),
+                    (dl.as_str(), false, 14),
+                    (reg.as_str(), true, 0),
+                ],
+                &dom_cols,
+                false,
+            ));
         }
     }
     body.append(&ui::scroller(&dom_list));
@@ -1506,6 +1589,7 @@ fn present_info(shell: &Shell) {
     let summary_w = summary.clone();
     let space_poll = space_id.clone();
     let opened_p = opened.clone();
+    let active_id_poll = active_id.clone();
     let alive_p = alive.clone();
     glib::timeout_add_local(Duration::from_secs(MEMORY_POLL_SECS), move || {
         if !alive_p.get() {
@@ -1524,6 +1608,7 @@ fn present_info(shell: &Shell) {
             active_n,
             inactive_n,
             data_bytes,
+            active_id_poll.as_deref(),
         ));
         glib::ControlFlow::Continue
     });
@@ -1558,7 +1643,20 @@ fn empty_row(text: &str) -> gtk::ListBoxRow {
     row
 }
 
-fn header_row(cols: &[(&str, bool)]) -> gtk::ListBoxRow {
+/// One SizeGroup per fixed (non-expand) column so header + data cells share width.
+fn column_groups(n: usize) -> Vec<gtk::SizeGroup> {
+    (0..n)
+        .map(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal))
+        .collect()
+}
+
+/// Build a ListBox row. `cols` = (text, expand, width_chars). Fixed columns are
+/// right-aligned and join `groups` in order (skip expand columns).
+fn aligned_row(
+    cols: &[(&str, bool, i32)],
+    groups: &[gtk::SizeGroup],
+    header: bool,
+) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     row.set_activatable(false);
     row.set_selectable(false);
@@ -1567,41 +1665,32 @@ fn header_row(cols: &[(&str, bool)]) -> gtk::ListBoxRow {
     h.set_margin_end(8);
     h.set_margin_top(4);
     h.set_margin_bottom(4);
-    for (text, expand) in cols {
+    let mut group_i = 0usize;
+    for (text, expand, width) in cols {
         let l = gtk::Label::new(Some(text));
-        l.add_css_class("dim-label");
-        l.set_xalign(if *expand { 0.0 } else { 1.0 });
-        if *expand {
-            l.set_hexpand(true);
-            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        } else {
-            l.set_width_chars(10);
-        }
-        h.append(&l);
-    }
-    row.set_child(Some(&h));
-    row
-}
-
-fn data_row(cols: &[(impl AsRef<str>, bool)]) -> gtk::ListBoxRow {
-    let row = gtk::ListBoxRow::new();
-    row.set_activatable(false);
-    let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    h.set_margin_start(8);
-    h.set_margin_end(8);
-    h.set_margin_top(4);
-    h.set_margin_bottom(4);
-    for (text, expand) in cols {
-        let l = gtk::Label::new(Some(text.as_ref()));
-        l.set_xalign(if *expand { 0.0 } else { 1.0 });
-        if *expand {
-            l.set_hexpand(true);
-            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            l.set_wrap(true);
-            l.set_max_width_chars(48);
-        } else {
-            l.set_width_chars(10);
+        if header {
             l.add_css_class("dim-label");
+        }
+        if *expand {
+            l.set_xalign(0.0);
+            l.set_hexpand(true);
+            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            if !header {
+                l.set_wrap(true);
+                l.set_max_width_chars(48);
+            }
+        } else {
+            l.set_xalign(1.0);
+            if *width > 0 {
+                l.set_width_chars(*width);
+            }
+            if !header {
+                l.add_css_class("dim-label");
+            }
+            if let Some(g) = groups.get(group_i) {
+                g.add_widget(&l);
+            }
+            group_i += 1;
         }
         h.append(&l);
     }
@@ -1689,6 +1778,157 @@ fn confirm_clear(shell: &Shell, container_id: &str, info: &adw::Dialog) {
     dialog.present(Some(shell.window()));
 }
 
+/// Set the memory monitor handle (called during shell startup).
+pub fn set_memory_monitor_handle(handle: crate::memory_monitor::MemoryMonitorHandle) {
+    MEMORY_MONITOR.with(|m| {
+        *m.borrow_mut() = Some(handle);
+    });
+}
+
+/// Register a tab's web process PID with the memory monitor.
+pub fn track_web_process(tab_id: u32, web_process_pid: i32) {
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            handle.track(tab_id, web_process_pid);
+        }
+    });
+}
+
+/// Unregister a tab from the memory monitor.
+pub fn untrack_web_process(tab_id: u32) {
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            handle.untrack(tab_id);
+        }
+    });
+}
+
+/// Hosts that routinely sit above the soft memory limit after first paint,
+/// plus SSO auth hosts (Google GIS popups). Soft-reloading them mid-login
+/// looks like “cookies never stuck.”
+pub fn is_memory_sensitive_host(url: &str) -> bool {
+    copper_core::sso::is_memory_sensitive_host(url)
+}
+
+/// Refresh YouTube / audio / heavy-SPA exemptions so soft reload and hard kill
+/// skip those tabs.
+pub fn refresh_memory_exemptions(shell: &Shell) {
+    let mut exempt = std::collections::HashSet::new();
+    CACHE.with(|c| {
+        for st in c.borrow().values() {
+            for t in &st.tabs {
+                let Some(pid) = t.web_process_pid else { continue };
+                let yt = crate::features::asx_youtube::is_youtube_watch_or_shorts(&t.url);
+                let spa = is_memory_sensitive_host(&t.url);
+                let audio = shell
+                    .tab_view(&TabId(t.tab_id.clone()))
+                    .map(|v| v.audio)
+                    .unwrap_or(false);
+                if yt || audio || spa {
+                    exempt.insert(pid);
+                }
+            }
+        }
+    });
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            handle.replace_exemptions(exempt);
+        }
+    });
+}
+
+/// Find the TabId that owns a tracked web-process id (monitor uses pid as key).
+fn tab_id_for_monitor_key(key: u32) -> Option<TabId> {
+    CACHE.with(|c| {
+        for st in c.borrow().values() {
+            for t in &st.tabs {
+                if t.web_process_pid == Some(key) {
+                    return Some(TabId(t.tab_id.clone()));
+                }
+            }
+        }
+        None
+    })
+}
+
+/// RSS of the active tab in MiB, if a web process is attributed.
+pub fn active_tab_rss_mib(shell: &Shell) -> Option<u64> {
+    let id = shell.active_id()?;
+    CACHE.with(|c| {
+        for st in c.borrow().values() {
+            if let Some(t) = st.tabs.iter().find(|t| t.tab_id == id.0) {
+                if let Some(pid) = t.web_process_pid {
+                    return Some(read_vm_rss_kb(pid)? / 1024);
+                }
+            }
+        }
+        None
+    })
+}
+
+/// Toast for an exempt high-memory tab (never reload / kill).
+pub fn handle_high_memory(shell: &Shell, tab_id: u32, rss_mib: u64) {
+    let title = tab_id_for_monitor_key(tab_id)
+        .and_then(|id| shell.browser().tab(&id).map(|t| t.title.clone()))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "tab".into());
+    eprintln!(
+        "[memory-monitor-ui] high memory {} MiB on exempt tab {} ({})",
+        rss_mib, tab_id, title
+    );
+    shell.toast(&format!("High memory: {title}"));
+}
+
+/// Soft limit: reload the tab (skipped for YouTube / audio / heavy SPA via exemptions).
+pub fn handle_soft_limit_exceeded(shell: &Shell, tab_id: u32, rss_mib: u64) {
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            if handle.is_exempt(tab_id) {
+                return;
+            }
+        }
+    });
+    let Some(id) = tab_id_for_monitor_key(tab_id) else {
+        eprintln!(
+            "[memory-monitor-ui] soft limit {} MiB for key {} — no matching tab",
+            rss_mib, tab_id
+        );
+        return;
+    };
+    shell.reload(&id);
+    shell.toast(&format!("Reloaded tab after {rss_mib} MiB memory pressure"));
+}
+
+/// Hard limit: process was killed. Clear PID tracking.
+pub fn handle_hard_limit_exceeded(tab_id: u32, rss_mib: u64) {
+    eprintln!(
+        "[memory-monitor-ui] hard limit {} MiB — web process for key {} killed",
+        rss_mib, tab_id
+    );
+    clear_process_pid(tab_id);
+}
+
+/// Called by memory monitor when process dies unexpectedly.
+pub fn handle_process_died(tab_id: u32) {
+    clear_process_pid(tab_id);
+}
+
+/// Clear the process PID for a tab (called on process death).
+/// `monitor_key` is the memory-monitor tab key (currently the web-process PID).
+fn clear_process_pid(monitor_key: u32) {
+    CACHE.with(|c| {
+        for (_cid, stats) in c.borrow_mut().iter_mut() {
+            if let Some(t) = stats
+                .tabs
+                .iter_mut()
+                .find(|t| t.web_process_pid == Some(monitor_key))
+            {
+                t.web_process_pid = None;
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1767,5 +2007,34 @@ mod tests {
     fn format_mem_shows_ellipsis_when_missing() {
         assert_eq!(format_mem_kb(None), "…");
         assert_eq!(format_mem_kb(Some(0)), "—");
+    }
+
+    #[test]
+    fn read_vm_rss_kb_self_via_procfs() {
+        let rss = read_vm_rss_kb(std::process::id()).expect("self rss");
+        assert!(rss > 0);
+    }
+
+    #[test]
+    fn read_ppid_self_is_nonzero() {
+        let ppid = read_ppid(std::process::id()).expect("ppid");
+        assert!(ppid > 0);
+        assert_ne!(ppid, std::process::id());
+    }
+
+    #[test]
+    fn memory_sensitive_hosts_match_chatgpt_textnow() {
+        assert!(is_memory_sensitive_host("https://chatgpt.com/"));
+        assert!(is_memory_sensitive_host("https://www.chatgpt.com/c/abc"));
+        assert!(is_memory_sensitive_host("https://chat.openai.com/"));
+        assert!(is_memory_sensitive_host("https://openai.com/chat"));
+        assert!(is_memory_sensitive_host("https://www.textnow.com/login"));
+        assert!(is_memory_sensitive_host("https://textnow.com/messaging"));
+        assert!(is_memory_sensitive_host(
+            "https://accounts.google.com/gsi/transform"
+        ));
+        assert!(!is_memory_sensitive_host("https://github.com/"));
+        assert!(!is_memory_sensitive_host("https://www.perplexity.ai/"));
+        assert!(!is_memory_sensitive_host("https://openai.com/research"));
     }
 }

@@ -49,6 +49,8 @@ pub trait ChatHost: 'static {
     fn intelligence(&self) -> IntelligenceSource;
     /// Choose the model, where the Mac keeps it (`intelligence.json` `tier`).
     fn set_tier(&self, tier: Tier);
+    /// Set the gateway model name for every size slot (`routerModel` + map).
+    fn set_router_model(&self, model: &str);
     /// `chat.json` as it is now: read again for every question, so a switch
     /// flipped elsewhere (the sidebar, Settings) counts at once.
     fn config(&self) -> ChatConfig;

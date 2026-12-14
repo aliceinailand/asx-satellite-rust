@@ -623,31 +623,29 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Alison Scorpion Style Guide v2 neutrals.
-    /// Dark → Cosmic (`#0A0809`); light → Lilac paper (`#F7F4FC`).
-    /// White edition is a future Look; Cosmic/Light cover `Look::{Dark,Light,System}`.
+    /// Chrome neutrals, locked to canvas CSS (`canvas.html` `:root` / `.dark`).
+    /// Light → paper (`--bg: #f4f4f1`, `--surface: #fff`); dark → night
+    /// (`--bg: #19191b`, `--surface: #252527`). Brand purple stays on chrome.
     pub fn new(dark: bool) -> Palette {
         if dark {
-            // Cosmic — night instrument
             Palette {
-                ground: Rgb::new(0.0392, 0.0314, 0.0353), // #0A0809
-                ink: Rgb::new(0.9098, 0.9020, 0.9412),     // #E8E6F0
-                muted: Rgb::new(0.7686, 0.7490, 0.8314),   // #C4BFD4
-                faint: Rgb::new(0.5412, 0.5176, 0.6078),   // #8B849C
-                hairline: Rgb::new(0.1765, 0.1059, 0.3059), // #2D1B4E
-                wash: Rgb::new(0.0745, 0.0667, 0.1020),    // #13111A
-                hover: Rgb::new(0.1019, 0.0902, 0.1451),   // #1A1725
+                ground: Rgb::new(0.0980, 0.0980, 0.1059), // #19191B --bg
+                ink: Rgb::new(0.9490, 0.9490, 0.9373),    // #F2F2EF --ink
+                muted: Rgb::new(0.7922, 0.7922, 0.8039),  // #CACACD --ink-2
+                faint: Rgb::new(0.5882, 0.5882, 0.6078),  // #96969B --ink-3
+                hairline: Rgb::new(0.2235, 0.2235, 0.2353), // #39393C --surface-3
+                wash: Rgb::new(0.1451, 0.1451, 0.1529),   // #252527 --surface
+                hover: Rgb::new(0.1843, 0.1843, 0.1961),  // #2F2F32 --surface-2
             }
         } else {
-            // Light — lilac paper
             Palette {
-                ground: Rgb::new(0.9686, 0.9569, 0.9882), // #F7F4FC
-                ink: Rgb::new(0.1020, 0.0706, 0.1569),     // #1A1228
-                muted: Rgb::new(0.2902, 0.2471, 0.3882),   // #4A3F63
-                faint: Rgb::new(0.6039, 0.5647, 0.6902),   // #9A90B0
-                hairline: Rgb::new(0.8314, 0.7686, 0.9373), // #D4C4EF
-                wash: Rgb::new(1.0, 1.0, 1.0),             // #FFFFFF
-                hover: Rgb::new(0.9373, 0.9137, 0.9725),   // #EFE9F8
+                ground: Rgb::new(0.9569, 0.9569, 0.9451), // #F4F4F1 --bg
+                ink: Rgb::new(0.1137, 0.1137, 0.1216),    // #1D1D1F --ink
+                muted: Rgb::new(0.2824, 0.2824, 0.2980),  // #48484C --ink-2
+                faint: Rgb::new(0.4824, 0.4824, 0.5020),  // #7B7B80 --ink-3
+                hairline: Rgb::new(0.9137, 0.9137, 0.8980), // #E9E9E5 --surface-3
+                wash: Rgb::new(1.0, 1.0, 1.0),            // #FFFFFF --surface
+                hover: Rgb::new(0.9529, 0.9529, 0.9412),  // #F3F3F0 --surface-2
             }
         }
     }
@@ -748,5 +746,17 @@ mod tests {
     fn theme_round_trips_through_the_session_model() {
         let plain = Theme::plain();
         assert_eq!(Theme::from_space_theme(&plain.to_space_theme()), plain);
+    }
+
+    #[test]
+    fn palette_matches_canvas_css() {
+        let light = Palette::new(false);
+        assert_eq!(light.ground.hex(), "#f4f4f1");
+        assert_eq!(light.wash.hex(), "#ffffff");
+        assert_eq!(light.ink.hex(), "#1d1d1f");
+        let dark = Palette::new(true);
+        assert_eq!(dark.ground.hex(), "#19191b");
+        assert_eq!(dark.wash.hex(), "#252527");
+        assert_eq!(dark.ink.hex(), "#f2f2ef");
     }
 }

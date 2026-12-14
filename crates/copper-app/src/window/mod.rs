@@ -18,6 +18,7 @@ pub mod tab_rendezvous;
 pub mod tab_transfer;
 pub mod tabs;
 pub mod topbar;
+pub mod viewport_splitter;
 
 use crate::palette::{Card, Mode};
 use crate::shell::GtkShell;
@@ -56,6 +57,12 @@ pub struct Ui {
     right_outer: gtk::Paned,
     /// Inner paned for Right: main | tabs.
     right_inner: gtk::Paned,
+    /// ViewportSplitter for outer pane (tracks position, orientation, visibility).
+    outer_splitter: Rc<viewport_splitter::ViewportSplitter>,
+    /// ViewportSplitter for inner pane (tracks position, orientation, visibility).
+    inner_splitter: Rc<viewport_splitter::ViewportSplitter>,
+    /// Manager for all ViewportSplitters.
+    splitter_manager: Rc<viewport_splitter::ViewportSplitterManager>,
     shortcuts: gtk::ShortcutController,
     tint: gtk::CssProvider,
     tint_key: RefCell<String>,
@@ -161,14 +168,58 @@ impl Ui {
         ));
         shell.window().add_controller(esc);
 
-        // Keep WebView fill colour in sync with Cosmic / Lilac look so
-        // blank tabs never paint white in dark mode.
+        // Keep WebView fill colour in sync with canvas CSS (paper / night)
+        // so blank tabs never flash the other look.
         shell.on_dark_changed(|s| {
             let dark = s.is_dark();
             for slot in s.pages_map().borrow().values() {
                 slot.page.set_chrome_background(dark);
             }
         });
+
+        // Initialize ViewportSplitter instances for tracking pane positions.
+        let splitter_manager = viewport_splitter::ViewportSplitterManager::new();
+        
+        let outer_config = viewport_splitter::SplitConfig {
+            id: "outer".to_string(),
+            track_position: true,
+            persist: true,
+            default_state: viewport_splitter::SplitState::default(),
+        };
+        let outer_splitter = viewport_splitter::ViewportSplitter::new(outer_config);
+        splitter_manager.register(outer_splitter.clone());
+        
+        let inner_config = viewport_splitter::SplitConfig {
+            id: "inner".to_string(),
+            track_position: true,
+            persist: true,
+            default_state: viewport_splitter::SplitState::default(),
+        };
+        let inner_splitter = viewport_splitter::ViewportSplitter::new(inner_config);
+        splitter_manager.register(inner_splitter.clone());
+        
+        // Load saved positions from shell settings if available.
+        let outer_saved = shell
+            .settings()
+            .get(viewport_splitter::settings_keys::SPLIT_OUTER_POSITION)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let inner_saved = shell
+            .settings()
+            .get(viewport_splitter::settings_keys::SPLIT_INNER_POSITION)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        
+        // Wire up the paned widgets (positions are applied, but we need to wait
+        // for the first allocation before they take full effect).
+        let _ = outer_splitter.wire_paned(
+            &right_outer,
+            outer_saved.as_deref(),
+        );
+        let _ = inner_splitter.wire_paned(
+            &right_inner,
+            inner_saved.as_deref(),
+        );
 
         Ui {
             toasts,
@@ -183,6 +234,9 @@ impl Ui {
             right_tabs_host,
             right_outer,
             right_inner,
+            outer_splitter,
+            inner_splitter,
+            splitter_manager,
             shortcuts,
             tint,
             tint_key: RefCell::default(),
@@ -482,16 +536,47 @@ impl Ui {
         self.stage.find.text()
     }
 
-    /// One quiet line at the foot of the window, for as long as it takes
-    /// to read (1.7–6 s, [`copper_shell_core::view::toast_time`]).
+    /// Get the outer pane's ViewportSplitter.
+    pub fn outer_splitter(&self) -> Rc<viewport_splitter::ViewportSplitter> {
+        self.outer_splitter.clone()
+    }
+
+    /// Get the inner pane's ViewportSplitter.
+    pub fn inner_splitter(&self) -> Rc<viewport_splitter::ViewportSplitter> {
+        self.inner_splitter.clone()
+    }
+
+    /// Get the splitter manager.
+    pub fn splitter_manager(&self) -> Rc<viewport_splitter::ViewportSplitterManager> {
+        self.splitter_manager.clone()
+    }
+
+    /// Save all split state to settings for persistence across sessions.
+    /// Call this during shell shutdown or on demand.
+    pub fn save_split_state(&self, shell: &Shell) -> Result<(), Box<dyn std::error::Error>> {
+        // Save outer and inner pane states using update_settings.
+        let outer_state = self.outer_splitter.save_state()?;
+        let inner_state = self.inner_splitter.save_state()?;
+        
+        shell.update_settings(|settings| {
+            settings.set(
+                viewport_splitter::settings_keys::SPLIT_OUTER_POSITION,
+                serde_json::json!(outer_state),
+            );
+            settings.set(
+                viewport_splitter::settings_keys::SPLIT_INNER_POSITION,
+                serde_json::json!(inner_state),
+            );
+        });
+        
+        Ok(())
+    }
+
+    /// Quiet status line → Notifications side panel (no AdwToast popup).
+    /// Action toasts (Undo / Open file) still use [`Self::cleared_toast`] and
+    /// platform download toasts on the overlay.
     pub fn toast(&self, text: &str) {
-        let t = adw::Toast::new(text);
-        // adw counts whole seconds (and starts them when a queued toast shows).
-        let secs = copper_shell_core::view::toast_time(text)
-            .as_secs_f64()
-            .round();
-        t.set_timeout(secs as u32);
-        self.toasts.add_toast(t);
+        crate::features::asx_notifications::push(text);
     }
 
     /// "Cleared N tabs · Undo", for as long as Undo is offered
@@ -647,18 +732,30 @@ pub fn window_menu(shell: &Shell) -> gio::Menu {
     menu
 }
 
-/// Back, forward, reload (stop while loading).
+/// Home | Back / Forward / Reload | Print | session uptime.
+///
+/// Home is Settings → Features → Home Button (default on). Print and the
+/// online timer always show. Uptime is process age since first Nav build.
 pub struct Nav {
     pub widget: gtk::Box,
+    home: gtk::Button,
     back: gtk::Button,
     forward: gtk::Button,
     reload: gtk::Button,
+    print: gtk::Button,
+    uptime: gtk::Label,
 }
 
 impl Nav {
     pub fn new() -> Nav {
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         widget.add_css_class("nav");
+
+        let home = gtk::Button::from_icon_name("go-home-symbolic");
+        home.set_action_name(Some("win.home"));
+        home.set_tooltip_text(Some("Home (Alt+Home)"));
+        home.update_property(&[gtk::accessible::Property::Label("Home")]);
+
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
         back.set_action_name(Some("win.back"));
         back.set_tooltip_text(Some("Back"));
@@ -668,21 +765,54 @@ impl Nav {
         let reload = gtk::Button::from_icon_name("view-refresh-symbolic");
         reload.set_action_name(Some("win.reload"));
         reload.set_tooltip_text(Some("Reload"));
-        for b in [&back, &forward, &reload] {
+
+        let print = gtk::Button::from_icon_name("printer-symbolic");
+        print.set_action_name(Some("win.print"));
+        print.set_tooltip_text(Some("Print (Ctrl+P)"));
+        print.update_property(&[gtk::accessible::Property::Label("Print")]);
+
+        for b in [&home, &back, &forward, &reload, &print] {
             b.set_valign(gtk::Align::Center);
             b.set_focus_on_click(false);
             widget.append(b);
         }
+
+        let uptime = gtk::Label::new(Some("00:00:00"));
+        uptime.add_css_class("nav-uptime");
+        uptime.set_valign(gtk::Align::Center);
+        uptime.set_margin_start(6);
+        uptime.set_tooltip_text(Some("Time in ASX Satellite this session"));
+        uptime.update_property(&[gtk::accessible::Property::Label(
+            "Session time in ASX Satellite",
+        )]);
+        widget.append(&uptime);
+
+        let started = SESSION_STARTED.get_or_init(std::time::Instant::now);
+        let weak_label = uptime.downgrade();
+        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            let Some(label) = weak_label.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            label.set_text(&format_uptime(started.elapsed()));
+            glib::ControlFlow::Continue
+        });
+
         Nav {
             widget,
+            home,
             back,
             forward,
             reload,
+            print,
+            uptime,
         }
     }
 
     pub fn update(&self, shell: &Shell) {
+        use copper_core::settings::keys;
         use copper_engine::PageView;
+        let show_home = crate::features::asx_safety::feature_on(shell, keys::FEATURE_HOME_BUTTON);
+        self.home.set_visible(show_home);
         let page = shell.active_page();
         let (b, f, loading) = page
             .as_ref()
@@ -690,7 +820,10 @@ impl Nav {
             .unwrap_or((false, false, false));
         self.back.set_sensitive(b);
         self.forward.set_sensitive(f);
-        self.reload.set_sensitive(shell.active_id().is_some());
+        let has_tab = shell.active_id().is_some();
+        self.reload.set_sensitive(has_tab);
+        self.print.set_sensitive(has_tab);
+        self.home.set_sensitive(has_tab);
         if loading {
             self.reload.set_icon_name("process-stop-symbolic");
             self.reload.set_action_name(Some("win.stop"));
@@ -700,7 +833,19 @@ impl Nav {
             self.reload.set_action_name(Some("win.reload"));
             self.reload.set_tooltip_text(Some("Reload"));
         }
+        let _ = &self.uptime;
     }
+}
+
+/// Process-local session start (first Nav construction = window chrome up).
+static SESSION_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+fn format_uptime(elapsed: std::time::Duration) -> String {
+    let secs = elapsed.as_secs();
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
 }
 
 impl Default for Nav {
@@ -711,7 +856,17 @@ impl Default for Nav {
 
 #[cfg(test)]
 mod tests {
-    use super::{UnderDialog, under_dialog};
+    use super::{UnderDialog, format_uptime, under_dialog};
+
+    #[test]
+    fn session_uptime_formats_hh_mm_ss() {
+        assert_eq!(format_uptime(std::time::Duration::from_secs(0)), "00:00:00");
+        assert_eq!(format_uptime(std::time::Duration::from_secs(65)), "00:01:05");
+        assert_eq!(
+            format_uptime(std::time::Duration::from_secs(3661)),
+            "01:01:01"
+        );
+    }
 
     #[test]
     fn a_dialog_keeps_the_window_shortcuts_to_itself() {

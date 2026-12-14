@@ -183,35 +183,38 @@ impl<H: ChatHost> Chat<H> {
     pub fn state(&self) -> Value {
         let eff = self.effective();
         let ready = eff.model_ready();
-        let models: Vec<Value> = [Tier::Haiku, Tier::Sonnet, Tier::Opus]
-            .into_iter()
-            .map(|t| {
-                json!({
-                    "id": t.name(),
-                    "name": tier_title(t),
-                    "ready": ready,
-                    "detail": tier_blurb(t),
-                })
-            })
-            .collect();
+        let active = copper_mcp::intelligence::model(&eff.keys, None);
+        // One real model from Settings › Intelligence — no Claude tier floats.
+        let models = vec![json!({
+            "id": active,
+            "name": active,
+            "ready": ready,
+            "detail": "From Settings › Intelligence",
+        })];
         let page_context = self.inner.host.config().page_context();
         let s = self.inner.state.borrow();
         json!({
             "available": ready,
             "busy": s.busy,
             "models": models,
-            "model": eff.keys.tier.name(),
+            "model": active,
             "items": transcript::items_json(&s.items, &s.runs, s.busy, &s.status),
             "pageContext": page_context,
             "status": s.status,
         })
     }
 
-    /// `copper.agent.setModel(id)`: a tier, kept where the Mac keeps it.
+    /// `copper.agent.setModel(id)`: free model id (or legacy haiku/sonnet/opus).
     pub fn set_model(&self, id: &str) -> Result<(), String> {
-        let tier = Tier::parse(id.trim())
-            .ok_or_else(|| format!("No model \"{id}\"; agent.state() lists them"))?;
-        self.inner.host.set_tier(tier);
+        let id = id.trim();
+        if id.is_empty() {
+            return Err("Model name is empty".into());
+        }
+        if let Some(tier) = Tier::parse(id) {
+            self.inner.host.set_tier(tier);
+        } else {
+            self.inner.host.set_router_model(id);
+        }
         self.inner.changed();
         Ok(())
     }

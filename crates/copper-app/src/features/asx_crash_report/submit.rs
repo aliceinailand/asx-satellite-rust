@@ -1,17 +1,17 @@
-//! Optional GitHub Issues submission (token file required).
+//! Submit crash reports into the Satellite repo as JSONL.
+//!
+//! Not GitHub Issues. Submit appends one scrubbed JSON object per line to
+//! `bugreports/crashes.jsonl` in the checkout (`ASX_SATELLITE_REPO` or the
+//! tree this binary was built from).
 
-use super::store::{
-    list_outbox, move_to_outbox, read_report, submitted_path, token_path,
-};
-use super::{GITHUB_OWNER, GITHUB_REPO};
-use serde::{Deserialize, Serialize};
+use super::store::{append_jsonl_file, list_outbox, read_report, submitted_path};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_PER_HOUR: usize = 5;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct SubmittedLog {
     #[serde(default)]
     hashes: Vec<String>,
@@ -19,20 +19,11 @@ struct SubmittedLog {
     recent: Vec<u64>,
 }
 
-pub fn token_available() -> bool {
-    std::fs::read_to_string(token_path())
-        .ok()
-        .is_some_and(|t| !t.trim().is_empty())
-}
-
-fn read_token() -> Result<String, String> {
-    let raw = std::fs::read_to_string(token_path())
-        .map_err(|_| "GitHub token file missing (~/.config/asx-satellite/github-token)".to_string())?;
-    let t = raw.trim().to_string();
-    if t.is_empty() {
-        return Err("GitHub token file is empty".into());
-    }
-    Ok(t)
+/// Result of a Submit attempt.
+#[derive(Debug)]
+pub enum SubmitOutcome {
+    /// Appended to `bugreports/crashes.jsonl` in the checkout.
+    Logged { path: PathBuf },
 }
 
 pub fn backtrace_hash(backtrace: &str) -> String {
@@ -103,126 +94,97 @@ fn rate_limited(path: &Path) -> bool {
     log.recent.iter().filter(|t| **t >= cutoff).count() >= MAX_PER_HOUR
 }
 
-fn crash_title(msg: &str) -> String {
-    let one_line: String = msg.chars().take(80).collect();
-    let one_line = one_line.replace('\n', " ").trim().to_string();
-    if one_line.is_empty() {
-        "[crash] unknown panic".into()
-    } else {
-        format!("[crash] {one_line}")
-    }
+fn looks_like_repo(p: &Path) -> bool {
+    p.join("crates/copper-app/Cargo.toml").is_file()
 }
 
-fn parse_issue_number(json: &str) -> Option<u64> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    v.get("number")?.as_u64()
-}
-
-async fn post_issue(token: &str, title: &str, body: &str) -> Result<u64, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(format!(
-            "ASX-Satellite-CrashHandler/{}",
-            env!("CARGO_PKG_VERSION")
-        ))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let url = format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/issues");
-    let payload = serde_json::json!({
-        "title": title,
-        "body": body,
-        "labels": ["bug", "crash", "auto-reported"],
-    });
-
-    let resp = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {token}"))
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
-    if status.is_success() {
-        return Ok(parse_issue_number(&text).unwrap_or(0));
-    }
-    if status.as_u16() == 422 && text.contains("label") {
-        let payload2 = serde_json::json!({ "title": title, "body": body });
-        let resp2 = client
-            .post(&url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .json(&payload2)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let status2 = resp2.status();
-        let text2 = resp2.text().await.unwrap_or_default();
-        if status2.is_success() {
-            return Ok(parse_issue_number(&text2).unwrap_or(0));
+/// Checkout that owns `bugreports/`. Override with `ASX_SATELLITE_REPO`.
+pub fn repo_root() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("ASX_SATELLITE_REPO") {
+        let pb = PathBuf::from(p);
+        if looks_like_repo(&pb) {
+            return Some(pb);
         }
-        return Err(format!("GitHub {status2}: {text2}"));
     }
-    Err(format!("GitHub {status}: {text}"))
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if let Some(root) = manifest.parent().and_then(|p| p.parent()) {
+        if looks_like_repo(root) {
+            return Some(root.to_path_buf());
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().take(10) {
+            if looks_like_repo(dir) {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    None
 }
 
-/// Submit one report file. On network failure, moves it to outbox/.
-pub async fn submit_to_github(report_path: &Path) -> Result<u64, String> {
+pub fn repo_bugreports_path() -> Option<PathBuf> {
+    repo_root().map(|r| r.join("bugreports").join("crashes.jsonl"))
+}
+
+/// True when Submit can write the repo JSONL.
+pub fn can_submit() -> bool {
+    repo_bugreports_path().is_some()
+}
+
+/// Submit one report file into `bugreports/crashes.jsonl`.
+pub fn submit_report(report_path: &Path) -> Result<SubmitOutcome, String> {
+    let dest = repo_bugreports_path().ok_or_else(|| {
+        "Satellite checkout not found. Set ASX_SATELLITE_REPO. Report stayed in the local log."
+            .to_string()
+    })?;
+    submit_report_to(report_path, &dest, &submitted_path())
+}
+
+fn submit_report_to(
+    report_path: &Path,
+    dest: &Path,
+    log_path: &Path,
+) -> Result<SubmitOutcome, String> {
     let report = read_report(report_path)?;
     let hash = backtrace_hash(&report.backtrace);
-    let log_path = submitted_path();
-    if already_submitted_at(&log_path, &hash)? {
+    if already_submitted_at(log_path, &hash)? {
         return Err("Duplicate — already reported.".into());
     }
-    if rate_limited(&log_path) {
+    if rate_limited(log_path) {
         return Err("Rate limited (max 5 crash reports per hour).".into());
     }
-    let token = read_token()?;
-    let title = crash_title(&report.panic_message);
-    let body = format!(
-        "```json\n{}\n```\n\n---\n*Reported by ASX Satellite crash handler.*",
-        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-    );
-
-    match post_issue(&token, &title, &body).await {
-        Ok(num) => {
-            let _ = record_submission_at(&log_path, &hash, true);
-            let _ = std::fs::remove_file(report_path);
-            eprintln!("Crash report submitted: issue #{num}");
-            Ok(num)
-        }
-        Err(e) => {
-            let _ = move_to_outbox(report_path);
-            eprintln!("Crash report submission failed: {e}");
-            Err(e)
-        }
-    }
+    append_jsonl_file(dest, &report).map_err(|e| format!("bugreports jsonl: {e}"))?;
+    let _ = record_submission_at(log_path, &hash, true);
+    let _ = std::fs::remove_file(report_path);
+    eprintln!("Crash report submitted: {}", dest.display());
+    Ok(SubmitOutcome::Logged {
+        path: dest.to_path_buf(),
+    })
 }
 
-/// Retry outbox on the GTK main context (async).
+/// Retry outbox into the repo JSONL (synchronous, background thread).
 pub fn retry_outbox() {
-    if !token_available() {
+    if !can_submit() {
         return;
     }
     let paths = list_outbox();
     if paths.is_empty() {
         return;
     }
-    glib::spawn_future_local(async move {
+    std::thread::spawn(move || {
         for path in paths {
-            match submit_to_github(&path).await {
-                Ok(n) => eprintln!("Crash report (outbox) submitted: issue #{n}"),
+            match submit_report(&path) {
+                Ok(SubmitOutcome::Logged { path: dest }) => {
+                    eprintln!("Crash report (outbox) submitted: {}", dest.display());
+                }
                 Err(e) => {
                     eprintln!("Crash report (outbox) failed: {e}");
                     if e.starts_with("Duplicate") {
                         let _ = std::fs::remove_file(&path);
                     }
-                    break;
+                    if e.starts_with("Rate limited") {
+                        break;
+                    }
                 }
             }
         }
@@ -230,9 +192,94 @@ pub fn retry_outbox() {
 }
 
 /// Fire-and-forget submit; `done` runs on the GTK main loop.
-pub fn submit_async(report_path: PathBuf, done: impl FnOnce(Result<u64, String>) + 'static) {
+pub fn submit_async(
+    report_path: PathBuf,
+    done: impl FnOnce(Result<SubmitOutcome, String>) + 'static,
+) {
     glib::spawn_future_local(async move {
-        let result = submit_to_github(&report_path).await;
+        let result = submit_report(&report_path);
         done(result);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::asx_crash_report::store::{Report, local_jsonl_path, write_report_to};
+
+    fn sample(msg: &str) -> Report {
+        Report {
+            app_version: "0.0.0".into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            webkitgtk_version: "unknown".into(),
+            gtk_version: "unknown".into(),
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            panic_message: msg.into(),
+            location: "test.rs:1:1".into(),
+            thread: "test".into(),
+            backtrace: format!("bt-{msg}"),
+            github_repo: "aliceinailand/asx-satellite-rust".into(),
+        }
+    }
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "asx-crash-jsonl-{}-{}-{}",
+            tag,
+            std::process::id(),
+            nanos
+        ))
+    }
+
+    #[test]
+    fn append_jsonl_is_one_object_per_line() {
+        let dir = unique_dir("append");
+        let path = dir.join("crashes.jsonl");
+        append_jsonl_file(&path, &sample("one")).unwrap();
+        append_jsonl_file(&path, &sample("two")).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        for line in &lines {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(v.get("panic_message").is_some());
+            assert!(line.contains("aliceinailand/asx-satellite-rust"));
+            assert!(!line.contains("issues/new"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn submit_appends_repo_jsonl_not_github_issues() {
+        let root = unique_dir("repo");
+        let dest = root.join("bugreports").join("crashes.jsonl");
+        let log = root.join("submitted.json");
+        let reports = unique_dir("pending");
+        let report_path = write_report_to(&reports, &sample("boom")).unwrap();
+
+        let outcome = submit_report_to(&report_path, &dest, &log).unwrap();
+        match outcome {
+            SubmitOutcome::Logged { path } => assert_eq!(path, dest),
+        }
+        let jsonl = std::fs::read_to_string(&dest).unwrap();
+        assert_eq!(jsonl.lines().count(), 1);
+        assert!(jsonl.contains("boom"));
+        assert!(!jsonl.contains("api.github.com"));
+        assert!(!jsonl.contains("issues/new"));
+        assert!(!report_path.exists(), "pending json removed after submit");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&reports);
+    }
+
+    #[test]
+    fn local_jsonl_path_is_not_github() {
+        let p = local_jsonl_path();
+        assert!(p.ends_with("crashes.jsonl"), "{}", p.display());
+        assert!(!p.to_string_lossy().contains("issues"));
+    }
 }

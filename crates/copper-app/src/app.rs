@@ -1,12 +1,11 @@
-//! The application: one `adw::Application` (`com.copperbrowser.Copper`), one
-//! window. A second `copper example.com` hands its addresses to the running
+//! The application: one `adw::Application` (`com.alison.ASX`), one window.
+//! A second `asx-satellite example.com` hands its addresses to the running
 //! one. Scripted runs (`--screenshot`, `--selftest-ui`) and test worlds
-//! (`COPPER_WORLD`) never join a running Copper.
+//! (`COPPER_WORLD`) never join a running Satellite.
 //!
-//! `copper://cloud/join?code=…` (the instance's Open in Copper, the
-//! desktop's `x-scheme-handler/copper`) never opens as a tab: it opens
+//! `copper://cloud/join?code=…` (legacy scheme) never opens as a tab: it opens
 //! Settings › Cloud with the code ([`crate::cloud::open_join`]), whether it
-//! came on this command line, from a second `copper`, or through
+//! came on this command line, from a second process, or through
 //! `GApplication.Open`.
 
 use crate::control;
@@ -119,6 +118,25 @@ pub fn restart(shell: &Shell) {
     shell.app().quit();
 }
 
+/// Peek `app.single_instance` from settings.json before GApplication starts.
+/// Default false → multiple instances allowed (current behavior).
+fn settings_want_single_instance() -> bool {
+    let path = copper_core::store::Paths::from_env()
+        .config
+        .join("settings.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    match v.get(copper_core::settings::keys::SINGLE_INSTANCE) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => s == "true",
+        _ => false,
+    }
+}
+
 pub fn run(opts: Options) -> ExitCode {
     // Set WebKitGTK environment variables to prevent memory runaway on Pi
     unsafe {
@@ -138,7 +156,11 @@ pub fn run(opts: Options) -> ExitCode {
     let world = std::env::var("COPPER_WORLD").is_ok_and(|w| !w.trim().is_empty());
     let mut flags =
         gio::ApplicationFlags::HANDLES_COMMAND_LINE | gio::ApplicationFlags::HANDLES_OPEN;
-    if opts.scripted() || world || opts.headless {
+    // Scripted / COPPER_WORLD / headless always allow parallel. Otherwise honor
+    // Settings › "Allow only single instance" (default off → NON_UNIQUE).
+    let single = !opts.scripted() && !world && !opts.headless && settings_want_single_instance();
+    if !single {
+
         flags |= gio::ApplicationFlags::NON_UNIQUE;
     }
     let app = adw::Application::new(Some(crate::APP_ID), flags);
@@ -150,6 +172,8 @@ pub fn run(opts: Options) -> ExitCode {
         gtk4::Window::set_default_icon_name(crate::APP_ID);
         // Style Guide v2 (Cosmic / Light / White tokens; zero brand-orange).
         crate::style::load_asx_palette();
+        // GTK4 CSD titlebar CSS (pure GTK4 syntax, fixes parse errors in asx-palette.css).
+        crate::style::load_gtk_csd_titlebar_css();
         // Disable right-click → window menu on GtkWindowHandle (window-handle areas).
         // ASX uses a custom headerbar, so this doesn't affect titlebar right-click.
         // This prevents the default GTK window menu from appearing on right-click.
@@ -168,6 +192,16 @@ pub fn run(opts: Options) -> ExitCode {
         let opts = Options::parse(args).unwrap_or_default();
         activate(app, opts);
         glib::ExitCode::SUCCESS
+    });
+    // Second launch of a unique instance (desktop icon): focus the open window.
+    // Cold start without a command-line hand-off also lands here.
+    app.connect_activate(|app| {
+        let existing = SHELL.with(|s| s.borrow().clone());
+        if let Some(shell) = existing {
+            shell.window().present();
+            return;
+        }
+        activate(app, Options::default());
     });
     // `GApplication.Open` (a launcher that activates over D-Bus): the same
     // as addresses on the command line.
@@ -393,7 +427,10 @@ unsafe extern "C" fn on_signal(data: glib::ffi::gpointer) -> glib::ffi::gboolean
 /// included) or a file that exists.
 pub fn command_line_url(arg: &str) -> Option<String> {
     if let Ok(u) = url::Url::parse(arg)
-        && matches!(u.scheme(), "http" | "https" | "file" | "data" | "about")
+        && matches!(
+            u.scheme(),
+            "http" | "https" | "file" | "data" | "about" | "asx" | "copper"
+        )
     {
         return Some(u.to_string());
     }

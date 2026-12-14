@@ -87,17 +87,11 @@ impl<P: Platform> PageSlot<P> {
         self.frame.show_status(&failure_status(url, error, online));
     }
 
-    fn stop_pump(&self) {
-        if let Some(h) = self.pump.borrow_mut().take() {
-            h.abort();
-        }
-    }
-
-    /// Clean up media playback and terminate the web process before dropping.
-    /// (WebKit 6.0 bug: closing a WebView leaves the process alive if media is
-    /// playing. See: https://github.com/WebKit/WebKit/pull/82357)
     pub(crate) fn cleanup(&self) {
         // 1. Stop all audio/video playback via JavaScript (best effort, don't wait)
+        // Fix for WebKit 6.0 bug: closing a tab with playing audio leaves the
+        // WebKitWebProcess alive (~50 MB leaked per tab). See:
+        // https://github.com/WebKit/WebKit/pull/82357
         if self.audio.get() {
             let stop_media_js = r#"
                 document.querySelectorAll('video,audio').forEach(m => {
@@ -117,6 +111,12 @@ impl<P: Platform> PageSlot<P> {
         self.page.set_muted(true);
         // 3. Terminate the web process (critical for avoiding ~50MB leak)
         self.page.terminate_web_process();
+    }
+
+    fn stop_pump(&self) {
+        if let Some(h) = self.pump.borrow_mut().take() {
+            h.abort();
+        }
     }
 }
 
@@ -271,7 +271,8 @@ impl<P: Platform> Shell<P> {
     pub fn drop_page(&self, id: &TabId) {
         let slot = self.pages_map().borrow_mut().remove(id);
         if let Some(slot) = slot {
-            slot.cleanup();  // Stop audio, mute, terminate web process
+            slot.cleanup(); // Stop audio, mute, terminate web process
+
             slot.stop_pump();
             self.view().page_removed(self, &slot);
         }
@@ -441,14 +442,32 @@ impl<P: Platform> Shell<P> {
             }
             PageEvent::Crashed(reason) => {
                 self.uncover(id, std::time::Duration::ZERO);
-                let url = self
+                let (url, title) = self
                     .browser()
                     .tab(id)
-                    .map(|t| t.url.clone())
+                    .map(|t| (t.url.clone(), t.title.clone()))
                     .unwrap_or_default();
-                slot.show_crash(reason);
-                if reason != CrashReason::TerminatedByApi || !slot.private {
-                    crate::crash::record(self, id, &url, reason);
+                // Media + heavy SPAs: TerminatedByApi → toast + reload, not the
+                // sticky "This page stopped / Its process was ended" overlay.
+                // ChatGPT/TextNow sit above soft memory and used to loop-reload
+                // into a killed web process during login.
+                let media = slot.audio.get()
+                    || copper_core::sso::is_memory_sensitive_host(&url)
+                    || {
+                        let u = url.to_ascii_lowercase();
+                        u.contains("youtube.com/watch")
+                            || u.contains("youtube.com/shorts")
+                            || u.contains("youtu.be/")
+                    };
+                if reason == CrashReason::TerminatedByApi && media {
+                    let label = if title.is_empty() { "tab" } else { title.as_str() };
+                    self.toast(&format!("High memory: {label}"));
+                    self.reload(id);
+                } else {
+                    slot.show_crash(reason);
+                    if reason != CrashReason::TerminatedByApi || !slot.private {
+                        crate::crash::record(self, id, &url, reason);
+                    }
                 }
                 if active {
                     self.view().set_progress(false, 0.0);
@@ -578,6 +597,21 @@ impl<P: Platform> Shell<P> {
         kind: PermissionKind,
         url: Option<&str>,
     ) {
+        // Google GIS / TextNow (and similar) Storage Access: auto-allow so the
+        // OAuth popup can finish without a missed prompt bouncing to login.
+        if let PermissionKind::WebsiteDataAccess {
+            requesting_domain,
+            current_domain,
+        } = &kind
+        {
+            if copper_core::sso::is_sso_storage_access(
+                requesting_domain.as_deref(),
+                current_domain.as_deref(),
+            ) {
+                slot.page.answer_permission(pid, true);
+                return;
+            }
+        }
         let what = match &kind {
             PermissionKind::Geolocation => "know your location",
             PermissionKind::Notifications => "show notifications",

@@ -8,6 +8,7 @@
 
 use super::{Agents, Server, agents};
 use crate::shell::Shell;
+use copper_core::settings::keys;
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -48,6 +49,9 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let Some(a) = agents() else {
         return page;
     };
+
+    // — LLM model registry (agents.json) —
+    page.add(&crate::features::asx_agent_registry::preferences_group(shell));
 
     // — the server —
     let server = adw::PreferencesGroup::new();
@@ -100,6 +104,63 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     advanced.add_row(&token_row);
     server.add(&advanced);
     page.add(&server);
+
+    // — Brave Search API (ASX) —
+    let brave_group = adw::PreferencesGroup::new();
+    brave_group.set_title("Brave Search");
+    brave_group.set_description(Some(
+        "Subscription token for the brave_search tool (agent pane + Construct search packs). Free credit ~1,000 queries/month. Sign up: api-dashboard.search.brave.com. Attribution: Powered by Brave Search API.",
+    ));
+    let brave_row = adw::ActionRow::new();
+    brave_row.set_title("API key");
+    brave_row.set_subtitle(
+        "Stored in settings.json as search.brave_api_key. Env BRAVE_SEARCH_API_KEY overrides. Never logged.",
+    );
+    let brave_entry = gtk::PasswordEntry::new();
+    brave_entry.set_show_peek_icon(true);
+    brave_entry.set_width_chars(28);
+    brave_entry.set_valign(gtk::Align::Center);
+    brave_entry.set_hexpand(true);
+    brave_entry.update_property(&[gtk::accessible::Property::Label("Brave Search API key")]);
+    let existing = shell
+        .settings()
+        .string(keys::BRAVE_SEARCH_API_KEY)
+        .unwrap_or("")
+        .to_string();
+    if !existing.is_empty() {
+        brave_entry.set_text(&existing);
+    }
+    let weak = shell.downgrade();
+    brave_entry.connect_changed(move |e| {
+        let Some(s) = weak.upgrade() else { return };
+        let text = e.text().to_string();
+        s.update_settings(|st| {
+            if text.trim().is_empty() {
+                st.remove(keys::BRAVE_SEARCH_API_KEY);
+            } else {
+                st.set(keys::BRAVE_SEARCH_API_KEY, text.trim());
+            }
+        });
+    });
+    brave_row.add_suffix(&brave_entry);
+    brave_group.add(&brave_row);
+    let dash = adw::ActionRow::new();
+    dash.set_title("API dashboard");
+    dash.set_subtitle("Create or manage the subscription token");
+    let open_dash = gtk::Button::with_label("Open");
+    open_dash.set_valign(gtk::Align::Center);
+    let weak = shell.downgrade();
+    open_dash.connect_clicked(move |_| {
+        if let Some(s) = weak.upgrade() {
+            s.open(
+                "https://api-dashboard.search.brave.com",
+                copper_shell_core::OpenTab::default(),
+            );
+        }
+    });
+    dash.add_suffix(&open_dash);
+    brave_group.add(&dash);
+    page.add(&brave_group);
 
     // — Jev —
     let jev_group = adw::PreferencesGroup::new();

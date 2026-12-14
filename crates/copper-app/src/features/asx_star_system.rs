@@ -597,7 +597,7 @@ pub fn register(shell: &Shell) {
         shell,
         Command::new(
             "export-star-system",
-            "Export Star System…",
+            "Export Star System",
             "document-save-as-symbolic",
             |s| export_txt_dialog(s),
         ),
@@ -794,7 +794,7 @@ fn build_panel(shell: &Shell) -> (gtk::Widget, Rc<dyn Fn(&Shell)>) {
     });
     frame.foot.append(&export);
 
-    let clear = ui::pill("Clear All", false);
+    let clear = ui::pill_danger("Clear All");
     clear.add_css_class("danger");
     let weak = shell.downgrade();
     clear.connect_clicked(move |_| {
@@ -1268,7 +1268,9 @@ fn export_txt_dialog(shell: &Shell) {
 fn confirm_clear_all(shell: &Shell) {
     let dialog = adw::AlertDialog::new(
         Some("Clear all stars?"),
-        Some("Removes every entry from the Star System. This cannot be undone."),
+        Some(
+            "Removes every starred URL from the Star System list on this computer. History, bookmarks, and open tabs stay. Cached article files for those stars are left on disk until you delete them separately. This can’t be undone.",
+        ),
     );
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("clear", "Clear All");

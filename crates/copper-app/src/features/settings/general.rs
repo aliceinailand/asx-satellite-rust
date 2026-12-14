@@ -82,6 +82,74 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
             apply_spell_checking(s);
         },
     ));
+    let voices = crate::features::asx_tts::voice_options();
+    let voice_labels: Vec<String> = voices.iter().map(|v| v.label.clone()).collect();
+    let voice_ids: Vec<String> = voices.iter().map(|v| v.id.clone()).collect();
+    let current_voice = crate::features::asx_tts::selected_voice_id(shell);
+    let voice_at = voice_ids
+        .iter()
+        .position(|id| id == &current_voice)
+        .unwrap_or(0);
+    let label_refs: Vec<&str> = voice_labels.iter().map(|s| s.as_str()).collect();
+    let ids_for_cb = voice_ids.clone();
+    here.add(&combo(
+        shell,
+        "Read to Me voice",
+        "Piper neural voices. Default is Cori (British English, female). Choosing an uninstalled voice downloads it (~60 MB).",
+        &label_refs,
+        voice_at,
+        move |s, i| {
+            if let Some(id) = ids_for_cb.get(i) {
+                crate::features::asx_tts::set_voice(s, id);
+            }
+        },
+    ));
+    let speed_labels: Vec<&str> = crate::features::asx_tts::SPEED_OPTIONS
+        .iter()
+        .map(|(_, label)| *label)
+        .collect();
+    let current_speed = crate::features::asx_tts::selected_speed(shell);
+    let speed_at = crate::features::asx_tts::SPEED_OPTIONS
+        .iter()
+        .position(|(v, _)| (*v - current_speed).abs() < 0.01)
+        .unwrap_or(3); // 1.25× Default
+    here.add(&combo(
+        shell,
+        "Read to Me speed",
+        "Speaking rate for Piper, espeak-ng, and Speech Dispatcher. Takes effect on the next Read to Me.",
+        &speed_labels,
+        speed_at,
+        move |s, i| {
+            if let Some((speed, _)) = crate::features::asx_tts::SPEED_OPTIONS.get(i) {
+                crate::features::asx_tts::set_speed(s, *speed);
+            }
+        },
+    ));
+    let tts_resume = shell.settings().bool_or(keys::TTS_RESUME_AFTER_PAUSE, true);
+    here.add(&switch(
+        shell,
+        "Resume after pause",
+        "Read to Me: after pause, continue from where you stopped. Off always restarts from the start. Left-click toggles play/pause; right-click stops. No selection → whole page; selection → that text only.",
+        tts_resume,
+        |s, on| {
+            s.update_settings(|st| st.set(keys::TTS_RESUME_AFTER_PAUSE, on));
+        },
+    ));
+    let single = shell.settings().bool_or(keys::SINGLE_INSTANCE, false);
+    here.add(&switch(
+        shell,
+        "Allow only single instance of Alison Scorpion Satellite",
+        "When on, opening the app icon focuses the window that is already running instead of starting another. Takes effect the next time Satellite starts.",
+        single,
+        |s, on| {
+            s.update_settings(|st| st.set(keys::SINGLE_INSTANCE, on));
+            s.toast(if on {
+                "Single instance on — restart Satellite for it to apply"
+            } else {
+                "Multiple instances allowed — restart Satellite for it to apply"
+            });
+        },
+    ));
     page.add(&here);
     show_default(&default, &make, &tick);
     let weak = shell.downgrade();

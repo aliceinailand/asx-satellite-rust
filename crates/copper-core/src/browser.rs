@@ -162,6 +162,7 @@ fn is_restorable_url(url: &str) -> bool {
     lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("copper://canvas")
+        || lower.starts_with("asx://")
 }
 
 /// A closed tab, for ⌘⇧T.
@@ -291,9 +292,13 @@ impl Default for Browser {
 }
 
 impl Browser {
-    /// One space, "Home", no tabs.
+    /// One space, "Construct", no tabs.
+    ///
+    /// Construct is the ASX workspace surface (FactSheet-bound artifacts /
+    /// Matrix Construct), not a generic "Home" folder. Existing sessions keep
+    /// whatever name they already saved.
     pub fn new() -> Self {
-        let home = Space::new("Home");
+        let home = Space::new("Construct");
         let current = home.id.clone();
         Browser {
             spaces: vec![SpaceRow {

@@ -242,6 +242,11 @@ impl<P: Platform> Agents<P> {
         &self.mcp
     }
 
+    /// The window's shell, when it is still alive.
+    pub fn shell(&self) -> Option<crate::Shell<P>> {
+        self.shell.upgrade()
+    }
+
     /// Settings › Agents › Let agents drive this window.
     pub fn set_enabled(&self, on: bool) {
         if self.enabled() == on && self.running() == on {

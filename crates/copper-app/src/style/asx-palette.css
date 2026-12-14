@@ -5,16 +5,19 @@
    Copper remains only in CREDITS.md (MIT).
 */
 
-/* —— Cosmic (dark) + Light (lilac paper) via prefers-color-scheme / libadwaita —— */
+/* —— Canvas CSS neutrals via prefers-color-scheme / libadwaita.
+   Light = paper white (--bg #f4f4f1 / --surface #fff);
+   dark = canvas night (--bg #19191b / --surface #252527).
+   Do not paint `*` with !important — that fights tint_css and Adwaita. —— */
 window,
 .copper-root,
 window.copper {
-    /* Light · Lilac paper (default before dark media) */
-    --asx-canvas: #F7F4FC;
+    /* Light · canvas paper (default before dark media) */
+    --asx-canvas: #F4F4F1;
     --asx-panel: #FFFFFF;
-    --asx-border: #D4C4EF;
-    --asx-text: #1A1228;
-    --asx-text-muted: #4A3F63;
+    --asx-border: #E9E9E5;
+    --asx-text: #1D1D1F;
+    --asx-text-muted: #48484C;
     --asx-brand: #6D28D9;
     --asx-action: #6D28D9;
     --asx-action-text: #F5EDD8;
@@ -50,16 +53,22 @@ window.copper {
     font-family: "IBM Plex Sans", "Inter", system-ui, sans-serif;
 }
 
+/* Default copper colors (before tint_css dynamically applies per-space tints).
+   These are overridden by tint_css() once a space is loaded. */
+@define-color copper_ground #F4F4F1;
+@define-color copper_ink #1D1D1F;
+@define-color copper_accent #6D28D9;
+
 @media (prefers-color-scheme: dark) {
     window,
     .copper-root,
     window.copper {
-        /* Cosmic — night instrument */
-        --asx-canvas: #0A0809;
-        --asx-panel: #13111A;
-        --asx-border: #2D1B4E;
-        --asx-text: #E8E6F0;
-        --asx-text-muted: #C4BFD4;
+        /* Canvas night */
+        --asx-canvas: #19191B;
+        --asx-panel: #252527;
+        --asx-border: #39393C;
+        --asx-text: #F2F2EF;
+        --asx-text-muted: #CACACD;
         --asx-brand: #A78BFA;
         --asx-action: #7C3AED;
         --asx-action-text: #F5EDD8;
@@ -68,6 +77,10 @@ window.copper {
         --asx-pass: #34D399;
         --asx-fail: #F87171;
     }
+
+    @define-color copper_ground #19191B;
+    @define-color copper_ink #F2F2EF;
+    @define-color copper_accent #A78BFA;
 }
 
 /* White · literal working paper (opt-in class; Look has no third mode yet) */
@@ -100,10 +113,13 @@ tt, code {
     font-family: "IBM Plex Mono", ui-monospace, monospace;
 }
 
-/* Primary action — deep purple + ivory type; gold is never a button fill */
+/* —— Buttons (Style Guide): purple action · black cancel · red clear/delete —— */
 button.suggested-action,
 button.asx-action,
-button.asx-new-container {
+button.asx-new-container,
+button.pill.filled,
+.copper-panel button.pill.filled,
+.copper-status button.pill.filled {
     background-color: var(--asx-action);
     color: var(--asx-action-text);
     min-height: 32px;
@@ -115,8 +131,12 @@ button.asx-new-container {
 
 button.suggested-action:hover,
 button.asx-action:hover,
-button.asx-new-container:hover {
-    filter: brightness(1.06);
+button.asx-new-container:hover,
+button.pill.filled:hover,
+.copper-panel button.pill.filled:hover {
+    filter: brightness(1.08);
+    background-color: var(--asx-action);
+    color: var(--asx-action-text);
 }
 
 button.asx-new-container {
@@ -128,7 +148,66 @@ button.asx-new-container:disabled {
     opacity: 0.5;
 }
 
-/* Remove container — quiet foot control; destructive only after confirm */
+/* Cancel / dismiss — canvas ink, not purple */
+button.asx-cancel,
+button.cancel,
+.message-dialog .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
+.alert .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
+.windowmessagedialog .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
+.response-area > button:not(.suggested-action):not(.destructive-action),
+.dialog-action-area > button:not(.suggested-action):not(.destructive-action) {
+    background-color: #19191B;
+    color: #F2F2EF;
+    border: none;
+    font-weight: 500;
+    border-radius: var(--asx-radius-control);
+}
+
+button.asx-cancel:hover,
+button.cancel:hover,
+.message-dialog .dialog-action-area > button:not(.suggested-action):not(.destructive-action):hover,
+.alert .dialog-action-area > button:not(.suggested-action):not(.destructive-action):hover,
+.response-area > button:not(.suggested-action):not(.destructive-action):hover,
+.dialog-action-area > button:not(.suggested-action):not(.destructive-action):hover {
+    filter: brightness(1.25);
+    background-color: #19191B;
+    color: #F2F2EF;
+}
+
+@media (prefers-color-scheme: light) {
+    button.asx-cancel,
+    button.cancel,
+    .message-dialog .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
+    .alert .dialog-action-area > button:not(.suggested-action):not(.destructive-action),
+    .response-area > button:not(.suggested-action):not(.destructive-action),
+    .dialog-action-area > button:not(.suggested-action):not(.destructive-action) {
+        background-color: #1D1D1F;
+        color: #F4F4F1;
+    }
+}
+
+/* Clear / Delete / Remove — red (never purple, never gold) */
+button.destructive-action,
+button.asx-danger,
+button.pill.danger,
+.copper-panel button.pill.danger {
+    background-color: var(--asx-fail);
+    color: #FFFFFF;
+    border: none;
+    font-weight: 500;
+    border-radius: var(--asx-radius-control);
+}
+
+button.destructive-action:hover,
+button.asx-danger:hover,
+button.pill.danger:hover,
+.copper-panel button.pill.danger:hover {
+    filter: brightness(1.08);
+    background-color: var(--asx-fail);
+    color: #FFFFFF;
+}
+
+/* Quiet remove (icon-only) stays muted until confirm paints it red */
 button.asx-remove-container {
     min-width: 28px;
     min-height: 28px;
@@ -139,6 +218,14 @@ button.asx-remove-container:disabled {
     opacity: 0.35;
     filter: grayscale(1);
 }
+
+/* Libadwaita accent → ASX purple (overrides system blue if any) */
+@define-color accent_color #7C3AED;
+@define-color accent_bg_color #7C3AED;
+@define-color accent_fg_color #F5EDD8;
+@define-color destructive_color #DC2626;
+@define-color destructive_bg_color #DC2626;
+@define-color destructive_fg_color #FFFFFF;
 
 /* Gold / weight — metadata & warnings only */
 .asx-weight,
@@ -207,6 +294,43 @@ button:focus-visible,
     outline-offset: 2px;
 }
 
+/* Window control buttons (minimize/restore/maximize/close) — purple on dark frame */
+windowcontrols button {
+    color: #A78BFA;
+    background-color: transparent;
+    border: none;
+    padding: 0 8px;
+    min-width: 32px;
+    min-height: 32px;
+}
+
+windowcontrols button:hover {
+    color: #E8E6F0;
+    background-color: rgba(167, 139, 250, 0.1);
+}
+
+windowcontrols button:active {
+    color: #F5EDD8;
+    background-color: rgba(167, 139, 250, 0.2);
+}
+
+@media (prefers-color-scheme: light) {
+    windowcontrols button {
+        color: #6D28D9;
+        background-color: transparent;
+    }
+    
+    windowcontrols button:hover {
+        color: #5B21B6;
+        background-color: rgba(109, 40, 217, 0.1);
+    }
+    
+    windowcontrols button:active {
+        color: #4C1D95;
+        background-color: rgba(109, 40, 217, 0.2);
+    }
+}
+
 /* Kill upstream orange leftovers if any theme leaks them into accents */
 @define-color orange_1 #7C3AED;
 @define-color orange_2 #A78BFA;
@@ -236,7 +360,7 @@ button:focus-visible,
 .tab-pill.group-chip,
 .tab-pill.group-leader,
 .group-child {
-    background-color: #13111A;
+    background-color: #252527;
 }
 .tab-pill.in-group,
 .tab-pill.group-child {
@@ -278,7 +402,7 @@ button:focus-visible,
 .copper-row.group-child,
 .copper-row.in-group {
     box-shadow: inset 3px 0 0 #A78BFA;
-    background-color: #13111A;
+    background-color: #252527;
 }
 .copper-row.group-child .title,
 .copper-row.in-group .title {

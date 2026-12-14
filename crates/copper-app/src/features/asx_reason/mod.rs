@@ -10,16 +10,34 @@ use crate::features::ui;
 use crate::shell::Shell;
 use asx_fact::{
     check_contradiction, check_lien, check_notarial, check_statute_of_limitations, run_all,
-    CheckRequest, Confidence, FactSheet,
+    CheckRequest, Confidence, FactSheet, FactSheetBuilder, SourceRef,
 };
 use copper_core::settings::keys;
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::rc::Rc;
 use std::time::Duration;
+
+thread_local! {
+    /// Prefill from a Search pack (query + JSON context) applied when Reason maps.
+    static PENDING_PREFILL: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+/// Stash query + context for the next Reason panel open (from Search pack).
+pub fn prepare_from_search_pack(query: String, context_json: String) {
+    PENDING_PREFILL.with(|c| *c.borrow_mut() = Some((query, context_json)));
+}
+
+/// Open Reason with a search-pack context already filled.
+pub fn open_with_search_pack(shell: &Shell, query: &str, context_json: &str) {
+    prepare_from_search_pack(query.to_string(), context_json.to_string());
+    let key = format!("reason:{query}");
+    let _ = panels::present_keyed(shell, PANEL_ID, &key);
+}
 
 const PANEL_ID: &str = "reason";
 const BRIDGE_HOST: &str = "127.0.0.1";
@@ -210,8 +228,24 @@ impl ReasonPanel {
             }
         });
 
-        let root = panel.frame.root.clone().upcast();
-        let refresh: Rc<dyn Fn(&Shell)> = Rc::new(move |_s: &Shell| {});
+        let root = panel.frame.root.clone().upcast::<gtk::Widget>();
+        let p = panel.clone();
+        let refresh: Rc<dyn Fn(&Shell)> = Rc::new(move |_s: &Shell| {
+            PENDING_PREFILL.with(|c| {
+                if let Some((q, ctx)) = c.borrow_mut().take() {
+                    p.query.set_text(&q);
+                    p.context.buffer().set_text(&ctx);
+                    p.status.set_text("Loaded search pack → Run for FactSheet");
+                }
+            });
+        });
+        let weak = shell.downgrade();
+        let r = refresh.clone();
+        panel.frame.root.connect_map(move |_| {
+            if let Some(s) = weak.upgrade() {
+                r(&s);
+            }
+        });
         (root, refresh)
     }
 
@@ -453,6 +487,9 @@ fn parse_check_request(ctx_text: &str) -> Result<CheckRequest, String> {
 }
 
 fn infer_from_query(query: &str, ctx_text: &str) -> Result<FactSheet, String> {
+    if let Some(sheet) = fact_sheet_from_web_search(query, ctx_text) {
+        return Ok(sheet);
+    }
     let req = parse_check_request(ctx_text)?;
     if let Some(l) = &req.lien {
         return Ok(check_lien(l));
@@ -467,15 +504,72 @@ fn infer_from_query(query: &str, ctx_text: &str) -> Result<FactSheet, String> {
         return Ok(check_contradiction(c));
     }
     let _ = query;
-    Ok(asx_fact::FactSheetBuilder::new(
+    Ok(FactSheetBuilder::new(
         Confidence::Speculation,
-        "No deterministic checker matched. Paste structured JSON context (lien / notarial / sol / contradiction).",
+        "No deterministic checker matched. Paste structured JSON context (lien / notarial / sol / contradiction / web_search).",
     )
     .checker("none")
     .outcome("no_checker")
     .holding("HOLD — Ambiguous target. Supply structured facts.")
     .missing(["checker", "structured_context"])
     .build())
+}
+
+/// Build a Speculation FactSheet from a search-pack JSON context.
+fn fact_sheet_from_web_search(query: &str, ctx_text: &str) -> Option<FactSheet> {
+    let v: Value = serde_json::from_str(ctx_text.trim()).ok()?;
+    // Prefer an already-seeded sheet from the pack.
+    if let Some(seed) = v.get("fact_sheet_seed") {
+        if let Ok(sheet) = serde_json::from_value::<FactSheet>(seed.clone()) {
+            return Some(sheet);
+        }
+    }
+    let ws = v.get("web_search")?;
+    let q = ws
+        .get("query")
+        .and_then(|x| x.as_str())
+        .unwrap_or(query)
+        .to_string();
+    let hits = ws.get("hits")?.as_array()?;
+    let mut sources = Vec::new();
+    for (i, h) in hits.iter().enumerate() {
+        let url = h.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if url.is_empty() {
+            continue;
+        }
+        let title = h.get("title").and_then(|x| x.as_str()).unwrap_or("");
+        let snippet = h.get("snippet").and_then(|x| x.as_str()).unwrap_or("");
+        let quote = if snippet.is_empty() {
+            title.to_string()
+        } else {
+            snippet.to_string()
+        };
+        let pos = h
+            .get("position")
+            .and_then(|x| x.as_u64())
+            .unwrap_or((i as u64) + 1) as u32;
+        sources.push(SourceRef {
+            doc: url,
+            page: Some(pos),
+            quote,
+        });
+    }
+    if sources.is_empty() {
+        return None;
+    }
+    let n = sources.len();
+    let mut b = FactSheetBuilder::new(
+        Confidence::Speculation,
+        format!("Web search pack for “{q}” — {n} hit(s). Snippets are unverified SERP text."),
+    )
+    .category("web_search")
+    .checker("search_pack")
+    .outcome("serp_pack")
+    .missing(["primary_source_verification", "full_page_extract"]);
+    for s in sources {
+        b = b.source(s.doc, s.page, s.quote);
+    }
+    Some(b.build())
 }
 
 fn bridge_reason(

@@ -7,18 +7,25 @@
 //! `actions::register_lanes`) and [`page_created`] (every tab's page, before
 //! its first load — pages made later included).
 
+pub mod asx_a11y;
+pub mod asx_agent_registry;
 pub mod asx_activity;
+pub mod asx_chrome;
 pub mod asx_clear_urls;
 pub mod asx_connectivity;
+pub mod asx_construct;
 pub mod asx_content;
 pub mod asx_crash_report;
 pub mod asx_dark_reader;
 pub mod asx_deep_thought;
+pub mod asx_file_drop;
 pub mod asx_find;
 pub mod asx_reason;
+pub mod asx_restore_load;
 pub mod asx_voice;
 pub mod asx_newtab;
 pub mod asx_notes;
+pub mod asx_notifications;
 pub mod asx_reading_list;
 pub mod asx_star_system;
 pub mod asx_safety;
@@ -28,7 +35,19 @@ pub mod asx_domain_info;
 pub mod asx_links;
 pub mod asx_privacy_net;
 pub mod asx_session_stats;
+pub mod asx_search_pack;
+pub mod asx_selection_menu;
 pub mod asx_tts;
+pub mod asx_tts_invariants;  // State machine tests (no GTK/display needed)
+pub mod fms;                 // File Memory System ingest layer
+pub mod tab_rename;          // Tab custom title + undo/restore
+pub mod power_state;         // Tab lifecycle and power management (Wave 2)
+pub mod dnd;                 // Drag-and-drop file handling (Wave 2)
+pub mod memory_monitor;      // Real-time memory display + leak detection
+pub mod auto_optimize;       // RAM-based auto-configuration heuristic
+pub mod telemetry_compress;  // Telemetry compression (zstd) + encoding (base64)
+pub mod clipboard;           // System clipboard integration (arboard)
+pub mod alison_panel;
 pub mod asx_summarize;
 pub mod asx_speculative;
 pub mod asx_splash;
@@ -37,15 +56,18 @@ pub mod asx_vimium;
 pub mod asx_waf;
 pub mod asx_warp;
 pub mod asx_workspace;
-pub mod alison_panel;
+pub mod asx_youtube;
 pub mod curtain;
 pub mod feedback;
 pub mod heartbeat;
+pub mod palette_theme;
+
 pub mod panels;
 pub mod reader;
 pub mod settings;
 pub mod shield;
 pub mod updates;
+pub mod zoom;
 
 pub(crate) use copper_shell_core::{format, util};
 mod selftest;
@@ -72,30 +94,46 @@ pub fn register(shell: &Shell) {
     settings::register(shell);
     updates::register(shell);
     asx_workspace::register(shell);
+    asx_agent_registry::register(shell);
     asx_safety::register(shell);
     asx_sessions::register(shell);
     asx_content::register(shell);
     asx_find::register(shell);
     asx_screenshot::register(shell);
     asx_notes::register(shell);
+    asx_notifications::register(shell);
     asx_reading_list::register(shell);
     asx_star_system::register(shell);
     asx_activity::register(shell);
     asx_session_stats::register(shell);
     asx_tts::register(shell);
+    asx_a11y::register(shell);
     asx_links::register(shell);
+    asx_construct::register(shell);
     asx_summarize::register(shell);
     asx_deep_thought::register(shell);
     asx_reason::register(shell);
+    asx_search_pack::register(shell);
     asx_connectivity::register(shell);
     asx_clear_urls::register(shell);
+    asx_chrome::register(shell);
     asx_speculative::register(shell);
     asx_dark_reader::register(shell);
     asx_newtab::register(shell);
     asx_vimium::register(shell);
     asx_warp::register(shell);
     asx_waf::register(shell);
+    asx_youtube::register(shell);
+    asx_file_drop::register(shell);
     asx_crash_report::register(shell);
+    crate::window::tabs::watch_focus(shell);
+    // Drive idle sleep from RAM heuristics when the user has not set sleep.after.
+    if shell.settings().number(keys::SLEEP_AFTER).is_none() {
+        let hibernate_ms = auto_optimize::auto_configure().hibernate_after_ms as f64 / 1000.0;
+        shell.update_settings(|st| {
+            st.set(keys::SLEEP_AFTER, hibernate_ms);
+        });
+    }
     asx_text_panel::register(shell);
     crate::window::tab_rendezvous::start(shell);
     page_actions(shell);
@@ -138,10 +176,15 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     shield::protect(shell, page);
     curtain::dress(shell, id, page);
     asx_clear_urls::dress(shell, page);
+    // After ClearURLs so dirty-URL rewrites win; sets YouTube autoplay policies.
+    asx_youtube::dress(shell, page);
+    asx_file_drop::dress(shell, page);
     asx_dark_reader::dress(shell, id, page);
+    asx_a11y::dress(shell, id, page);
     asx_speculative::on_page_created(shell, id, page);
     asx_session_stats::on_page_created(shell, id, page);
     asx_newtab::dress(shell, id, page);
+    asx_chrome::dress(shell, id, page);
     asx_newtab::maybe_fill(shell, id);
     asx_warp::dress(shell, id, page);
     wire_page_context_menu(shell, page);
@@ -171,17 +214,28 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                 {
                     asx_newtab::on_drag_message(&shell, &body);
                 }
+                PageEvent::ScriptMessage { name, body }
+                    if name == asx_chrome::HANDLER =>
+                {
+                    asx_chrome::on_message(&shell, &body);
+                }
+                PageEvent::Title(_) => {
+                    // Keep user custom titles sticky across page `<title>` updates.
+                    tab_rename::reapply_if_custom(&shell, &tab);
+                }
                 PageEvent::Load(LoadState::Started { .. }) => reader::forget(&tab),
                 PageEvent::Load(LoadState::Committed { .. }) => {
                     curtain::navigated(&shell, &tab);
                     panels::page_moved(&shell, &tab);
                     asx_dark_reader::on_navigated(&shell, &tab);
+                    asx_a11y::on_navigated(&shell, &tab);
                     // Known WAF-blocked domains: offer system browser early.
                     asx_waf::on_navigated(&shell, &tab);
                     // Ordinary navigation success must NOT force CheckConnectivity.
                 }
                 PageEvent::Load(LoadState::Finished { .. }) => {
                     asx_speculative::record_visit(&shell, &tab);
+                    crate::window::tabs::restore_scroll_if_waking(&shell, &tab);
                     if let Some(page) = shell.ensure_page(&tab) {
                         asx_waf::on_load_finished(&shell, &tab, &page);
                         asx_session_stats::on_load_finished(&shell, &tab, &page);
@@ -270,6 +324,7 @@ fn wire_page_context_menu(shell: &Shell, page: &WebKitPage) {
             return false;
         };
         ensure_download_tab_and_save_as(&s, menu, hit);
+        asx_selection_menu::append_context_items(&s, menu, hit);
         ensure_page_context_items(&s, menu);
         false
     });
@@ -319,7 +374,7 @@ fn ensure_download_tab_and_save_as(
     if let Some(url) = image.filter(|u| !u.is_empty()) {
         let item = webkit6::ContextMenuItem::from_gaction(
             &ensure_save_as_action(shell, "save-image-as", url),
-            "Save Image As…",
+            "Save Image As",
             None,
         );
         menu.append(&item);

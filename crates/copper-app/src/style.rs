@@ -11,6 +11,69 @@ use crate::spaces::colour::{Palette, Rgb, Theme, Tint};
 /// Style Guide v2 token sheet (Cosmic / Light / White). Loaded at startup.
 pub const ASX_PALETTE: &str = include_str!("style/asx-palette.css");
 
+/// GTK4 Client-Side Decorations (CSD) titlebar styling. Pure GTK4 CSS, no variables.
+/// Loaded after ASX_PALETTE to override with valid GTK4 syntax.
+/// Neutrals match canvas CSS (light paper / dark night); controls stay brand purple.
+pub const GTK_CSD_TITLEBAR: &str = r#"
+/* GTK4 Client-Side Decorations titlebar — canvas CSS + ASX purple */
+headerbar,
+headerbar.titlebar,
+.titlebar {
+  background-color: #19191B;
+  color: #F2F2EF;
+  border-bottom: 1px solid #39393C;
+}
+
+headerbar.titlebar button.titlebutton,
+.titlebar button.titlebutton {
+  color: #A78BFA;
+  background-color: transparent;
+  border: none;
+  padding: 4px 8px;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+headerbar.titlebar button.titlebutton:hover,
+.titlebar button.titlebutton:hover {
+  color: #C8A35A;
+  background-color: rgba(167, 139, 250, 0.1);
+}
+
+headerbar.titlebar button.titlebutton:active,
+.titlebar button.titlebutton:active {
+  color: #22D3EE;
+  background-color: rgba(167, 139, 250, 0.15);
+}
+
+@media (prefers-color-scheme: light) {
+  headerbar,
+  headerbar.titlebar,
+  .titlebar {
+    background-color: #F4F4F1;
+    color: #1D1D1F;
+    border-bottom: 1px solid #E9E9E5;
+  }
+
+  headerbar.titlebar button.titlebutton,
+  .titlebar button.titlebutton {
+    color: #6D28D9;
+  }
+
+  headerbar.titlebar button.titlebutton:hover,
+  .titlebar button.titlebutton:hover {
+    color: #5B21B6;
+    background-color: rgba(109, 40, 217, 0.1);
+  }
+
+  headerbar.titlebar button.titlebutton:active,
+  .titlebar button.titlebutton:active {
+    color: #0E7490;
+    background-color: rgba(109, 40, 217, 0.15);
+  }
+}
+"#;
+
 /// Load Alison Scorpion Production Style Guide v2 CSS for the display.
 pub fn load_asx_palette() {
     let Some(display) = gtk4::gdk::Display::default() else {
@@ -23,6 +86,21 @@ pub fn load_asx_palette() {
         &display,
         &provider,
         gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 10,
+    );
+}
+
+/// Load GTK4 CSD titlebar CSS (pure GTK4 syntax, overrides web CSS issues).
+pub fn load_gtk_csd_titlebar_css() {
+    let Some(display) = gtk4::gdk::Display::default() else {
+        tracing::warn!("CSD titlebar CSS: no display yet");
+        return;
+    };
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string(GTK_CSD_TITLEBAR);
+    gtk4::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 20,
     );
 }
 
@@ -50,6 +128,14 @@ window.copper { background: transparent; }
   transition: background-color 120ms ease-out, opacity 120ms ease-out;
 }
 .nav button:disabled { opacity: .35; }
+.nav .nav-uptime, .copper-topbar .nav .nav-uptime {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-family: monospace;
+  opacity: 0.72;
+  min-width: 4.6em;
+  padding: 0 4px;
+}
 
 .copper-row {
   min-height: 34px; padding: 0 6px 0 9px; border-radius: 9px;
@@ -67,6 +153,19 @@ window.copper { background: transparent; }
 .copper-row:hover .close, .copper-row:focus-visible .close { opacity: .75; }
 .copper-row .close:hover { opacity: 1; }
 .copper-row .badge { opacity: .6; }
+/* Pin: strip (left of Star) + favourites-square unpin. */
+.pin-btn {
+  min-width: 24px; min-height: 24px; padding: 4px; border-radius: 4px;
+  background: transparent; box-shadow: none; opacity: .75;
+  transition: opacity 100ms ease-out, background-color 100ms ease-out, color 100ms ease-out;
+}
+.pin-btn:hover { opacity: 1; background: alpha(@accent_bg_color, 0.12); }
+.pin-btn.asx-pin-on { opacity: 1; color: #a78bfa; }
+.pin-square-btn {
+  min-width: 18px; min-height: 18px; padding: 2px; margin: 1px;
+  opacity: .7;
+}
+.pin-square-btn:hover { opacity: 1; }
 .copper-row.crashed .title { opacity: .6; }
 .copper-row:focus-visible { outline: 2px solid alpha(@accent_color, .6); outline-offset: -2px; }
 
@@ -256,9 +355,9 @@ pub fn tint_css(column: &Tint, private: &Tint, bar: &Tint, accent: Rgb, dark: bo
     css.push_str(&surface(".copper-topbar", bar));
     css.push_str(&surface(".copper-topbar.private", private));
 
-    // Header / stage / card: Style Guide panel (Cosmic #13111A / Light white).
+    // Header / stage / card: canvas CSS --surface (#fff / #252527).
     let card_bg = if dark {
-        Rgb::new(0.0745, 0.0667, 0.1020) // #13111A
+        Rgb::new(0.1451, 0.1451, 0.1529) // #252527
     } else {
         Rgb::WHITE
     };
@@ -283,6 +382,7 @@ pub fn tint_css(column: &Tint, private: &Tint, bar: &Tint, accent: Rgb, dark: bo
 .private-tag {{ background-color: {ptag}; color: {ptag_ink}; }}
 .copper-header .nav button {{ color: {muted}; }}
 .copper-header .nav button:hover {{ background-color: {hover}; color: {ink}; }}
+.copper-header .nav .nav-uptime, .copper-topbar .nav .nav-uptime {{ color: {muted}; }}
 .copper-stage .muted {{ color: {muted}; }}
 .copper-empty .line {{ color: {muted}; }}
 .copper-hover {{ background-color: {card}; color: {muted}; box-shadow: 0 0 0 1px {hair}, 0 2px 6px {shadow}; }}
@@ -334,6 +434,7 @@ fn surface(scope: &str, t: &Tint) -> String {
 {scope} .hairline {{ background-color: {hair}; }}
 {scope} .chip {{ background-color: {chip}; color: {muted}; }}
 {scope} .nav button {{ color: {muted}; }}
+{scope} .nav .nav-uptime {{ color: {muted}; }}
 {scope} .nav button:hover, {scope} .foot-button:hover, {scope} .space-chip:hover, {scope} .space-head:hover, {scope} .top-space:hover, {scope} .overflow-count:hover {{ background-color: {hover}; color: {ink}; }}
 {scope} .nav button:active, {scope} .foot-button:active, {scope} .space-chip:active {{ background-color: {press}; }}
 {scope} .foot-button, {scope} .space-chip, {scope} .overflow-count {{ color: {muted}; }}
@@ -412,7 +513,7 @@ mod tests {
     #[test]
     fn tint_css_has_every_surface_for_both_looks() {
         for dark in [false, true] {
-            let col = Tint::of(&Space::new("Home"), dark);
+            let col = Tint::of(&Space::new("Construct"), dark);
             let css = tint_css(
                 &col,
                 &crate::private::tint(dark),
@@ -443,5 +544,37 @@ mod tests {
             "{light:?}"
         );
         assert!(bar_tint(true).ground().luminance() < 0.05);
+    }
+
+    #[test]
+    fn chrome_css_matches_canvas_tokens() {
+        assert!(
+            !ASX_PALETTE.contains("background-color: #FFFFFF !important"),
+            "FORCE * paint must not override canvas/theme"
+        );
+        assert!(!BASE.contains("!important"));
+        assert!(ASX_PALETTE.contains("--asx-canvas: #F4F4F1"));
+        assert!(ASX_PALETTE.contains("--asx-canvas: #19191B"));
+        assert!(ASX_PALETTE.contains("--asx-panel: #FFFFFF"));
+        assert!(ASX_PALETTE.contains("--asx-panel: #252527"));
+        assert!(GTK_CSD_TITLEBAR.contains("background-color: #F4F4F1"));
+        assert!(GTK_CSD_TITLEBAR.contains("background-color: #19191B"));
+        let light = tint_css(
+            &Tint::of(&Space::new("Construct"), false),
+            &crate::private::tint(false),
+            &bar_tint(false),
+            brand_accent(false),
+            false,
+        );
+        let dark = tint_css(
+            &Tint::of(&Space::new("Construct"), true),
+            &crate::private::tint(true),
+            &bar_tint(true),
+            brand_accent(true),
+            true,
+        );
+        assert!(light.contains("#f4f4f1"), "light copper_ground: {light}");
+        assert!(dark.contains("#19191b"), "dark copper_ground: {dark}");
+        assert!(dark.contains("#252527"), "dark card surface: {dark}");
     }
 }

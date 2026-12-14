@@ -1,9 +1,12 @@
 //! Privacy-preserving panic crash reports for ASX Satellite.
 //!
-//! Local capture is always on (disk only). Nothing is sent unless the user
-//! clicks Submit (or Settings → Privacy → Crash reports = Always) **and** a
-//! maintainer GitHub App token exists at
-//! `$XDG_CONFIG_HOME/asx-satellite/github-token`.
+//! Local capture is always on: a pretty JSON file plus one line in
+//! `~/.local/share/asx-satellite/crash-reports/crashes.jsonl`. Nothing is
+//! copied into the git checkout unless the user clicks **Submit**, or
+//! Settings → Privacy → Crash debug reports is **Automatically submit**.
+//!
+//! Submit appends the scrubbed record to `bugreports/crashes.jsonl` in the
+//! Satellite repo. It does **not** open GitHub Issues.
 //!
 //! Distinct from [`copper_shell_core::crash`] (tab/page crash records).
 
@@ -14,15 +17,15 @@ mod ui;
 
 pub use scrub::{scrub_report_strings, scrub_text};
 pub use store::{Mode, delete_all_reports, list_pending_reports, mode, set_mode};
-pub use submit::token_available;
+pub use submit::{can_submit, repo_bugreports_path, repo_root};
 
 use store::{Report, write_report};
 use std::panic;
 use std::sync::Once;
 
-/// GitHub destination for submitted crash issues (product face).
+/// Product repo (provenance on each JSON record — not an Issues tracker).
 pub const GITHUB_OWNER: &str = "aliceinailand";
-pub const GITHUB_REPO: &str = "asx-satellite";
+pub const GITHUB_REPO: &str = "asx-satellite-rust";
 
 static HOOK: Once = Once::new();
 
@@ -65,6 +68,7 @@ fn capture_panic(info: &panic::PanicHookInfo<'_>) -> std::io::Result<()> {
         location,
         thread,
         backtrace,
+        github_repo: format!("{GITHUB_OWNER}/{GITHUB_REPO}"),
     };
     scrub::scrub_report_strings(&mut report);
     scrub::enforce_size_cap(&mut report);
@@ -236,6 +240,7 @@ mod tests {
             location: "test.rs:1:1".into(),
             thread: "test".into(),
             backtrace: "bt".into(),
+            github_repo: "aliceinailand/asx-satellite-rust".into(),
         }
     }
 }

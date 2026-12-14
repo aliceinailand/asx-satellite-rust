@@ -13,6 +13,7 @@
 
 pub mod backstage;
 pub mod mark;
+pub mod native_chat;
 pub mod qa;
 pub mod settings;
 
@@ -59,6 +60,8 @@ pub fn register(shell: &Shell) {
             stage,
         }))
     });
+    // Alison Scorpion: native Chat + MCP on by default (non-removable face).
+    native_chat::start(shell);
     actions::register_settings_page(
         shell,
         SettingsPage {
@@ -103,6 +106,7 @@ pub fn register(shell: &Shell) {
     );
     // Quitting closes the port at once rather than at process exit.
     shell.app().connect_shutdown(|_| {
+        native_chat::shutdown();
         AGENTS.with(|a| a.borrow_mut().take());
         copper_shell_core::agents::shutdown::<Gtk>();
     });

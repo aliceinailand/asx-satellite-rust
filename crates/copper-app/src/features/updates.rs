@@ -1,4 +1,4 @@
-//! Knowing when there is a newer Copper, in the GTK window: GIO's sockets
+//! Knowing when there is a newer ASX Satellite, in the GTK window: GIO's sockets
 //! for the check, its toast and Settings › About (its Updates group; the Mac
 //! folded the Updates page into About, Copper#115). The check itself — the
 //! feed, its cadence, what was seen — is copper-shell-core's

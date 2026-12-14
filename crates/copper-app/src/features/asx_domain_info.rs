@@ -282,6 +282,33 @@ pub async fn probe_sitemap(domain: &str, try_wordpress: bool) -> Option<String> 
     None
 }
 
+/// Fetch a URL as text (sitemap XML/HTML). Caps body at `max_bytes`.
+pub async fn fetch_text(url: &str, max_bytes: usize) -> Result<String, String> {
+    let client = http_client()?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let slice = if bytes.len() > max_bytes {
+        &bytes[..max_bytes]
+    } else {
+        &bytes[..]
+    };
+    let mut text = String::from_utf8_lossy(slice).into_owned();
+    if bytes.len() > max_bytes {
+        text.push_str(&format!(
+            "\n\n… truncated ({max_bytes} of {} bytes)",
+            bytes.len()
+        ));
+    }
+    Ok(text)
+}
+
 /// Whether cached RDAP is still fresh (within TTL).
 pub fn is_fresh(last_rdap_at_unix: Option<u64>, now_unix: u64) -> bool {
     match last_rdap_at_unix {

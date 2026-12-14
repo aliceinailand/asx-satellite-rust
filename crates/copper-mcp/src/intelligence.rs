@@ -72,7 +72,10 @@ impl Tier {
 
 pub const DEFAULT_JEV_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub const DEFAULT_JEV_MODEL: &str = "jev-latest";
-pub const DEFAULT_ROUTER_URL: &str = "https://llm.dev.exowatt.com";
+/// Local Ollama OpenAI-compatible base (client appends `/v1/chat/completions`).
+pub const DEFAULT_ROUTER_URL: &str = "http://127.0.0.1:11434";
+/// Default model when nothing is configured (installed on Alice's host).
+pub const DEFAULT_ROUTER_MODEL: &str = "qwen3:8b";
 
 fn default_claude_models() -> BTreeMap<String, String> {
     [
@@ -88,8 +91,16 @@ fn default_claude_models() -> BTreeMap<String, String> {
 fn default_router_models() -> BTreeMap<String, String> {
     ["haiku", "sonnet", "opus"]
         .into_iter()
-        .map(|t| (t.to_string(), t.to_string()))
+        .map(|t| (t.to_string(), DEFAULT_ROUTER_MODEL.to_string()))
         .collect()
+}
+
+/// Loopback / private gateway that does not need an API key (Ollama, etc.).
+pub fn is_local_router(url: &str) -> bool {
+    let Ok(u) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    matches!(u.host_str(), Some("localhost") | Some("127.0.0.1") | Some("::1"))
 }
 
 /// `Intelligence.Keys`, decoded and defaulted.
@@ -119,7 +130,7 @@ impl Default for Keys {
             jev_endpoint: DEFAULT_JEV_ENDPOINT.into(),
             router_key: String::new(),
             router_url: DEFAULT_ROUTER_URL.into(),
-            router_model: "sonnet".into(),
+            router_model: DEFAULT_ROUTER_MODEL.into(),
             lane: Lane::Key,
             tier: Tier::Sonnet,
             claude_models: default_claude_models(),
@@ -483,8 +494,12 @@ impl Effective {
     }
 
     /// The gateway can be asked at all.
+    /// Local routers (Ollama on loopback) need a URL only — no API key.
     pub fn router_ready(&self) -> bool {
-        !self.keys.router_key.trim().is_empty() && url::Url::parse(&self.keys.router_url).is_ok()
+        if url::Url::parse(&self.keys.router_url).is_err() {
+            return false;
+        }
+        !self.keys.router_key.trim().is_empty() || is_local_router(&self.keys.router_url)
     }
 
     /// The active model lane can be asked.
@@ -1142,7 +1157,7 @@ mod tests {
         assert_eq!(m.jev_key, "ts-mine");
         assert_eq!(s["jevEndpoint"], "default");
         assert_eq!(m.lane, Lane::Key);
-        local.router_url = "https://llm.dev.exowatt.com/".into();
+        local.router_url = format!("{}/", DEFAULT_ROUTER_URL);
         let (_, s) = merge(&local, None);
         assert_eq!(s["routerURL"], "default");
         assert_eq!(s["jevKey"], "local");
@@ -1199,7 +1214,7 @@ mod tests {
         assert!(!e.sources.contains_key("routerModel"));
         assert_eq!(e.keys.jev_key, "ts-cloud");
         assert_eq!(e.sources["jevKey"], "cloud");
-        assert_eq!(model(&e.keys, Some("opus")), "opus");
+        assert_eq!(model(&e.keys, Some("opus")), DEFAULT_ROUTER_MODEL);
         assert!(e.router_ready() && e.model_ready());
         // A model for every tier, and for the text writer.
         let env = RouterOverride::from_vars(vars(&[

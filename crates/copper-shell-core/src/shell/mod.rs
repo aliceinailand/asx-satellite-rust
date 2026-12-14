@@ -1390,7 +1390,17 @@ impl<P: Platform> Shell<P> {
             return;
         }
         let generation = self.browser().generation();
-        if generation != self.0.saved_generation.get() {
+        // ASX: Remember Containers off → empty session.json so next launch
+        // starts clean. Crash Recovery uses a separate working-session file.
+        let remember = self
+            .settings()
+            .bool_or(copper_core::settings::keys::FEATURE_REMEMBER_CONTAINERS, true);
+        if !remember {
+            self.0.saved_generation.set(generation);
+            self.0
+                .saver
+                .schedule_session(copper_core::session::SessionShape::default(), true);
+        } else if generation != self.0.saved_generation.get() {
             self.0.saved_generation.set(generation);
             let shape = self.browser().to_session();
             self.0.saver.schedule_session(shape, true);

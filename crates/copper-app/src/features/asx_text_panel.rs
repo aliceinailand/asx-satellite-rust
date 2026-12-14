@@ -18,6 +18,8 @@ struct Payload {
     subtitle: String,
     body: String,
     monospace: bool,
+    /// When false, hide the foot Copy pill (crash Submit must not offer copy).
+    show_copy: bool,
     action_label: Option<String>,
 }
 
@@ -29,8 +31,9 @@ thread_local! {
 }
 
 /// Show a large read-only text side panel (replaces modal text dialogs).
+/// Same title+subtitle again while Viewer is open closes it.
 pub fn show(shell: &Shell, title: &str, subtitle: &str, body: &str) {
-    show_with(shell, title, subtitle, body, true, None);
+    show_with(shell, title, subtitle, body, true, true, None);
 }
 
 pub fn show_with(
@@ -39,8 +42,10 @@ pub fn show_with(
     subtitle: &str,
     body: &str,
     monospace: bool,
+    show_copy: bool,
     action: Option<(&str, ActionFn)>,
 ) {
+    let key = format!("{title}\n{subtitle}");
     let action_label = action.as_ref().map(|(l, _)| (*l).to_string());
     ACTION.with(|a| {
         *a.borrow_mut() = action.map(|(_, f)| f);
@@ -51,10 +56,11 @@ pub fn show_with(
             subtitle: subtitle.to_string(),
             body: body.to_string(),
             monospace,
+            show_copy,
             action_label,
         };
     });
-    panels::show(shell, PANEL_ID);
+    let _ = panels::present_keyed(shell, PANEL_ID, &key);
 }
 
 pub fn register(shell: &Shell) {
@@ -84,6 +90,7 @@ struct TextPanel {
     view: gtk::TextView,
     status: gtk::Label,
     action_btn: gtk::Button,
+    copy_btn: gtk::Button,
     body: RefCell<String>,
 }
 
@@ -122,8 +129,8 @@ impl TextPanel {
         action_btn.set_visible(false);
         frame.foot.append(&action_btn);
 
-        let copy = ui::pill("Copy", false);
-        frame.foot.append(&copy);
+        let copy_btn = ui::pill("Copy", false);
+        frame.foot.append(&copy_btn);
         panels::escape_closes(shell, &frame.root);
 
         let panel = Rc::new(TextPanel {
@@ -131,12 +138,13 @@ impl TextPanel {
             view,
             status,
             action_btn,
+            copy_btn,
             body: RefCell::new(String::new()),
         });
 
         let weak = shell.downgrade();
         let p = panel.clone();
-        copy.connect_clicked(move |_| {
+        panel.copy_btn.connect_clicked(move |_| {
             let text = p.body.borrow().clone();
             if let Some(s) = weak.upgrade() {
                 s.window().clipboard().set_text(&text);
@@ -189,5 +197,6 @@ impl TextPanel {
             }
             None => self.action_btn.set_visible(false),
         }
+        self.copy_btn.set_visible(payload.show_copy);
     }
 }

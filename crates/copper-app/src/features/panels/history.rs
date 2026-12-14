@@ -41,7 +41,7 @@ pub fn build(shell: &Shell) -> (gtk::Widget, Refresh) {
     let count = ui::count("");
     count.set_hexpand(true);
     frame.foot.append(&count);
-    let clear = ui::pill("Clear", false);
+    let clear = ui::pill_danger("Clear");
     frame.foot.append(&clear);
     escape_closes(shell, &frame.root);
 
@@ -196,7 +196,8 @@ impl HistoryPanel {
                 "Everywhere you have been",
                 "Clear",
                 Rc::new(move |s: &Shell| {
-                    privacy::clear_history(s);
+                    // Confirm states exactly what is deleted.
+                    privacy::ask_clear_history(s);
                     p.clearing.set(false);
                     p.draw(s);
                 }),
@@ -205,13 +206,13 @@ impl HistoryPanel {
                 "Cookies and sign-ins",
                 "Signs you out of every site",
                 "Sign out of everything",
-                Rc::new(privacy::clear_sites),
+                Rc::new(privacy::ask_clear_sites),
             ),
             (
                 "Cache",
                 "Only what was fetched to draw pages",
                 "Clear",
-                Rc::new(privacy::clear_cache),
+                Rc::new(privacy::ask_clear_cache),
             ),
         ];
         for (title, detail, act, f) in sweeps {

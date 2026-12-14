@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.4"
+version = "0.8.45"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/copper-browser/copper-linux"
@@ -50,7 +50,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 directories = "6"
 chrono = { version = "0.4", features = ["serde"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"] }
 url = { version = "2", features = ["serde"] }
 
 # Workspace crates.
@@ -96,3 +96,18 @@ opt-level = 3
 opt-level = 3
 [profile.release.package."aes"]
 opt-level = 3
+[profile.release.package."aes-gcm"]
+opt-level = 3
+[profile.release.package."ghash"]
+opt-level = 3
+[profile.release.package."polyval"]
+opt-level = 3
+
+# Shipping builds only: fat LTO, line-tables debug info, full symbol table
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = "none"
+debug = "line-tables-only"
+

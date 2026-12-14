@@ -833,6 +833,8 @@ fn build_never(ui: &Rc<Ui>) {
     for host in list {
         let r = row(&host, "");
         let b = pill("Remove", false);
+        b.add_css_class("destructive-action");
+        b.add_css_class("asx-danger");
         let weak = Rc::downgrade(ui);
         let h = host.clone();
         b.connect_clicked(move |_| {

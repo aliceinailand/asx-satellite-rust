@@ -17,6 +17,11 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let mut pref_group: Option<adw::PreferencesGroup> = None;
 
     for (key, default, group_name, desc) in asx_safety::features::ALL {
+        // Reading List merged into Star System (0.8.0) — keep key for migration, hide row.
+        if *key == keys::FEATURE_READING_LIST {
+            let _ = default;
+            continue;
+        }
         if current_group != Some(*group_name) {
             if let Some(g) = pref_group.take() {
                 page.add(&g);
@@ -34,7 +39,11 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
                 if key == keys::FEATURE_AUTO_SAVE && on {
                     asx_safety::snapshot_now(s);
                 }
-                // Keep default around so the closure type-checks if unused.
+                // Turning Remember off: flush an empty session so the next
+                // launch starts clean (Crash Recovery file is separate).
+                if key == keys::FEATURE_REMEMBER_CONTAINERS && !on {
+                    s.save_now();
+                }
                 let _ = default;
             }
         });
@@ -46,7 +55,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
         page.add(&g);
     }
 
-    // Auto-save interval.
+    // Crash Recovery interval + On restore load policy.
     let interval = group(Some("Crash Recovery"));
     let row = adw::ComboRow::new();
     row.set_title("Auto-save interval");
@@ -76,6 +85,64 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
         s.update_settings(|set| set.set(keys::AUTO_SAVE_INTERVAL, v));
     });
     interval.add(&row);
+
+    let restore = adw::ComboRow::new();
+    restore.set_title("On restore load");
+    restore.set_subtitle(
+        "When Startup Hibernation is on: how many tabs get a WebView after restore / Open Container. Off hibernation always loads All.",
+    );
+    restore.set_model(Some(&gtk::StringList::new(&[
+        "Active only",
+        "Adjacent (±1)",
+        "All",
+        "First N",
+    ])));
+    let restore_idx = match shell
+        .settings()
+        .string(keys::RESTORE_LOAD)
+        .unwrap_or("active")
+    {
+        "adjacent" => 1,
+        "all" => 2,
+        "first_n" => 3,
+        _ => 0,
+    };
+    restore.set_selected(restore_idx);
+    let first_n = adw::SpinRow::with_range(1.0, 50.0, 1.0);
+    first_n.set_title("First N tabs");
+    first_n.set_subtitle("Used when On restore load is First N");
+    first_n.set_digits(0);
+    first_n.set_numeric(true);
+    let n = shell
+        .settings()
+        .number(keys::RESTORE_LOAD_N)
+        .unwrap_or(3.0)
+        .clamp(1.0, 50.0);
+    first_n.set_value(n);
+    first_n.set_sensitive(restore_idx == 3);
+    let first_n_weak = first_n.downgrade();
+    let weak = shell.downgrade();
+    restore.connect_selected_notify(move |r| {
+        let Some(s) = weak.upgrade() else { return };
+        let (key, enable_n) = match r.selected() {
+            1 => ("adjacent", false),
+            2 => ("all", false),
+            3 => ("first_n", true),
+            _ => ("active", false),
+        };
+        s.update_settings(|set| set.set(keys::RESTORE_LOAD, key));
+        if let Some(spin) = first_n_weak.upgrade() {
+            spin.set_sensitive(enable_n);
+        }
+    });
+    let weak = shell.downgrade();
+    first_n.connect_value_notify(move |r| {
+        let Some(s) = weak.upgrade() else { return };
+        let v = r.value().round().clamp(1.0, 50.0);
+        s.update_settings(|set| set.set(keys::RESTORE_LOAD_N, v));
+    });
+    interval.add(&restore);
+    interval.add(&first_n);
     page.add(&interval);
 
     page
@@ -84,6 +151,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
 fn short_title(key: &str) -> &str {
     match key {
         keys::FEATURE_SESSIONS => "Saved Containers",
+        keys::FEATURE_REMEMBER_CONTAINERS => "Remember Containers",
         keys::FEATURE_AUTO_SAVE => "Crash Recovery",
         keys::FEATURE_INCOGNITO => "Incognito",
         keys::FEATURE_VIEW_SOURCE => "View Source",
@@ -100,6 +168,7 @@ fn short_title(key: &str) -> &str {
         keys::FEATURE_SPECULATIVE_WARMUP => "Speculative Warm-Up",
         keys::FEATURE_DARK_READER => "Dark Reader",
         keys::FEATURE_NEWTAB => "New Tab Page",
+        keys::FEATURE_HOME_BUTTON => "Home Button",
         keys::FEATURE_VIMIUM => "Vimium Keys",
         keys::FEATURE_WARP => "VPN (WARP / Proton / GuardWire)",
         keys::FEATURE_PROPERTIES => "Website Properties",

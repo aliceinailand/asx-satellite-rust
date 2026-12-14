@@ -1,4 +1,4 @@
-//! ASX new-tab page: Cosmic blank with clock + open-session hint.
+//! ASX new-tab page: canvas-CSS blank with clock + open-session hint.
 //! Replaces about:blank when FEATURE_NEWTAB is on.
 //! Empty Cosmic whitespace posts `asxWindowDrag` so the shell can
 //! `gdk_toplevel_begin_move` — same drag affordance as the header.
@@ -116,11 +116,31 @@ fn html() -> String {
 <meta charset="utf-8"/>
 <title>New Tab — ASX Satellite</title>
 <style>
-  :root {{ color-scheme: dark; }}
+  :root {{
+    color-scheme: light dark;
+    --bg: #F4F4F1;
+    --ink: #1D1D1F;
+    --surface: #FFFFFF;
+    --line: #E9E9E5;
+    --muted: #7B7B80;
+    --brand: #6D28D9;
+    --gold: #A8863F;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{
+      --bg: #19191B;
+      --ink: #F2F2EF;
+      --surface: #252527;
+      --line: #39393C;
+      --muted: #96969B;
+      --brand: #A78BFA;
+      --gold: #C8A35A;
+    }}
+  }}
   html, body {{
     margin: 0; height: 100%;
-    background: #0A0809;
-    color: #F5F0FF;
+    background: var(--bg);
+    color: var(--ink);
     font: 16px/1.45 "IBM Plex Sans", system-ui, sans-serif;
     /* Chromium-class drag; WebKitGTK may ignore — JS bridge is the real path */
     -webkit-app-region: drag;
@@ -133,22 +153,22 @@ fn html() -> String {
   }}
   .mark {{ font-size: 42px; margin-bottom: 8px; }}
   h1 {{ font-size: 1.1rem; font-weight: 500; letter-spacing: 0.04em;
-        color: #A78BFA; margin: 0 0 4px; }}
+        color: var(--brand); margin: 0 0 4px; }}
   #clock {{ font-size: 2.6rem; font-weight: 300; margin: 18px 0 6px;
             font-variant-numeric: tabular-nums; }}
-  #date {{ color: #C8A35A; font-size: 0.9rem; margin-bottom: 28px; }}
-  .dim {{ color: #8B7FA8; font-size: 0.9rem; }}
+  #date {{ color: var(--gold); font-size: 0.9rem; margin-bottom: 28px; }}
+  .dim {{ color: var(--muted); font-size: 0.9rem; }}
   ul.sessions {{ list-style: none; padding: 0; margin: 16px 0 0; text-align: left; }}
   ul.sessions .row {{
     display: flex; justify-content: space-between; gap: 12px;
-    background: #13111A; color: #F5F0FF; border: 1px solid #2A2438;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line);
     border-radius: 10px; padding: 10px 14px; margin: 6px 0;
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }}
-  ul.sessions span {{ color: #8B7FA8; font-size: 0.85rem; }}
-  kbd {{ background: #1C1726; border-radius: 4px; padding: 1px 6px;
-         font-size: 0.8rem; color: #C8A35A;
+  ul.sessions span {{ color: var(--muted); font-size: 0.85rem; }}
+  kbd {{ background: var(--surface); border-radius: 4px; padding: 1px 6px;
+         font-size: 0.8rem; color: var(--gold); border: 1px solid var(--line);
          -webkit-app-region: no-drag; app-region: no-drag; }}
 </style>
 </head>

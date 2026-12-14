@@ -121,12 +121,21 @@ pub fn build(shell: &Shell) -> (gtk::Widget, Refresh) {
         }
     });
     frame.foot.append(&folder);
-    let clear = ui::pill("Clear list", false);
-    clear.set_tooltip_text(Some("The files stay where they are"));
+    let clear = ui::pill_danger("Clear list");
+    clear.set_tooltip_text(Some("Removes rows from this list; files stay on disk"));
     let weak = shell.downgrade();
     clear.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            s.downloads().clear(&s);
+            crate::features::settings::confirm(
+                &s,
+                "Clear the downloads list?",
+                "Removes every row from the Downloads panel. Files already saved on disk are not deleted. In-progress downloads stay until you cancel them separately.",
+                "Clear List",
+                |shell| {
+                    shell.downloads().clear(shell);
+                    shell.toast("Downloads list cleared");
+                },
+            );
         }
     });
     frame.foot.append(&clear);

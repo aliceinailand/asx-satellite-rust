@@ -11,12 +11,14 @@
 //! ([`copper_mcp::intelligence::merge`]). The Claude account lane is not on
 //! Linux: there is no Use chooser, only the API key.
 
-use super::{button, group, line, segmented};
+use super::{button, group, line};
 use crate::shell::GtkShell;
 use crate::shell::Shell;
 use copper_core::intelligence::IntelligenceKeys;
 use copper_mcp::intelligence::check::{self, Check, JEV_KEY_PAGE, is_web_address};
-use copper_mcp::intelligence::{self as brain, Effective, Keys, Lane, Tier};
+use copper_mcp::intelligence::{
+    self as brain, DEFAULT_ROUTER_MODEL, DEFAULT_ROUTER_URL, Effective, Keys, Lane,
+};
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -24,14 +26,8 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The page's name in the dialog (`window/settings.rs ORDER`).
+/// The page's name in the Settings dialog (sorted A–Z by title).
 pub const ID: &str = "intelligence";
-
-const TIERS: [(Tier, &str, &str); 3] = [
-    (Tier::Haiku, "Haiku", "quick"),
-    (Tier::Sonnet, "Sonnet", "the balance"),
-    (Tier::Opus, "Opus", "thinks hardest"),
-];
 
 thread_local! {
     /// The last check outlives the page, as on the Mac.
@@ -151,6 +147,7 @@ struct Rows {
     gateway: adw::ActionRow,
     gateway_field: gtk::Widget,
     model: adw::ActionRow,
+    model_field: gtk::Widget,
     check: adw::ActionRow,
     test: gtk::Button,
     jev: adw::ActionRow,
@@ -169,12 +166,12 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     // While ASX Cloud decides the lane its key is used: the boxes read empty.
     let cloud_lane = eff.sources.get("lane").map(String::as_str) == Some("cloud");
 
-    // — Model access —
+    // — Model access (Alison Scorpion / Ollama-first; no Claude tier UI) —
     let access = group(Some("Model access"));
     // Only when this computer's file chose the Mac's Claude account lane.
     let lane = line(
         "Use",
-        "This computer is set to a Claude account, which can't sign in on Linux yet — use an API key for a model gateway",
+        "This computer is set to a Claude account, which can't sign in on Linux yet — use an API key gateway or local Ollama",
     );
     let use_key = button("Use an API key", true);
     lane.add_suffix(&use_key);
@@ -182,7 +179,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let key = line("API key", "");
     let key_dot = dot();
     let key_field = field(
-        "sk-…",
+        "sk-… (empty for Ollama)",
         if cloud_lane { "" } else { &mine.router_key },
         true,
         24,
@@ -197,24 +194,19 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
         (None, Some(s)) if s == "cloud" => "",
         _ => mine.router_url.as_str(),
     };
-    let gateway_field = field("https://…", typed_url, false, 24);
+    let gateway_field = field(DEFAULT_ROUTER_URL, typed_url, false, 28);
     gateway_field.update_property(&[gtk::accessible::Property::Label("Gateway address")]);
     gateway.add_suffix(&gateway_field);
     access.add(&gateway);
     let model = line("Model", "");
-    let at = TIERS
-        .iter()
-        .position(|(t, ..)| *t == mine.tier)
-        .unwrap_or(1);
-    let names: Vec<&str> = TIERS.iter().map(|(_, n, _)| *n).collect();
-    let rows_cell: Rc<RefCell<Option<std::rc::Weak<Rows>>>> = Rc::default();
-    let picked = rows_cell.clone();
-    model.add_suffix(&segmented(shell, &names, at, move |s, i| {
-        edit(s, |k| k.tier = Some(TIERS[i].0.name().into()));
-        if let Some(rows) = picked.borrow().as_ref().and_then(|w| w.upgrade()) {
-            sync(&rows, s);
-        }
-    }));
+    let typed_model = file
+        .router_model
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(mine.router_model.as_str());
+    let model_field = field(DEFAULT_ROUTER_MODEL, typed_model, false, 24);
+    model_field.update_property(&[gtk::accessible::Property::Label("Model name")]);
+    model.add_suffix(&model_field);
     access.add(&model);
     
     // Open Cloud button
@@ -234,34 +226,8 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let test = button("Test", false);
     check_row.add_suffix(&test);
     access.add(&check_row);
-    // Model names are for gateways that call them something else: folded
-    // under Advanced (Copper#118).
-    let advanced = adw::ExpanderRow::new();
-    advanced.set_title("Advanced");
-    advanced.set_subtitle("1 more setting");
-    advanced.add_row(&line(
-        "Model names",
-        "What Haiku, Sonnet and Opus are called on your gateway. Leave one empty for the plain name.",
-    ));
-    let mut name_fields = Vec::new();
-    for (t, title, _) in TIERS {
-        let typed = file
-            .router_models
-            .as_ref()
-            .and_then(|m| m.get(t.name()))
-            .cloned()
-            .unwrap_or_default();
-        let r = line(title, "");
-        let e = field(t.name(), &typed, false, 18);
-        e.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{title} model name"
-        ))]);
-        r.add_suffix(&e);
-        advanced.add_row(&r);
-        name_fields.push((t, e));
-    }
-    access.add(&advanced);
     page.add(&access);
+    let rows_cell: Rc<RefCell<Option<std::rc::Weak<Rows>>>> = Rc::default();
 
     // — Jev —
     let jev_group = group(Some("Jev"));
@@ -291,6 +257,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
         gateway,
         gateway_field,
         model,
+        model_field,
         check: check_row,
         test,
         jev,
@@ -303,18 +270,20 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     on_change(&rows, shell, &rows.key_field, |k, v| k.router_key = v);
     on_change(&rows, shell, &rows.gateway_field, |k, v| k.router_url = v);
     on_change(&rows, shell, &rows.jev_field, |k, v| k.jev_key = v);
-    for (t, e) in name_fields {
-        on_change(&rows, shell, &e, move |k, v| {
-            // The whole map, as the Mac writes it, so a lone routerModel
-            // that named Sonnet's model keeps doing so.
-            let mut map = Keys::from_file(k).router_models;
-            match v {
-                Some(n) => map.insert(t.name().into(), n),
-                None => map.remove(t.name()),
-            };
+    on_change(&rows, shell, &rows.model_field, |k, v| {
+        let name = v.unwrap_or_default();
+        k.router_model = (!name.is_empty()).then_some(name.clone());
+        // Keep legacy size slots pointing at the same free model name.
+        let mut map = Keys::from_file(k).router_models;
+        if name.is_empty() {
+            k.router_models = None;
+        } else {
+            for t in ["haiku", "sonnet", "opus"] {
+                map.insert(t.into(), name.clone());
+            }
             k.router_models = Some(map);
-        });
-    }
+        }
+    });
     let (weak, w) = (shell.downgrade(), Rc::downgrade(&rows));
     use_key.connect_clicked(move |_| {
         if let (Some(s), Some(rows)) = (weak.upgrade(), w.upgrade()) {
@@ -388,7 +357,7 @@ fn sync(rows: &Rows, shell: &Shell) {
 
     rows.key
         .set_subtitle(&elsewhere(shell, &eff, "routerKey").unwrap_or_else(|| {
-            "From your gateway — anything that speaks /v1/chat/completions.".into()
+            "Optional for local Ollama. Required for cloud OpenAI-compatible gateways.".into()
         }));
     let key_from_cloud = eff.sources.get("routerKey").map(String::as_str) == Some("cloud");
     let key = rows.key_field.downcast_ref::<gtk::PasswordEntry>();
@@ -396,7 +365,7 @@ fn sync(rows: &Rows, shell: &Shell) {
         k.set_placeholder_text(Some(&if key_from_cloud {
             copper_cloud::intelligence::masked(Some(&eff.keys.router_key))
         } else {
-            "sk-…".into()
+            "sk-… (empty for Ollama)".into()
         }));
     }
     rows.key_field.set_sensitive(!cloud_lane);
@@ -405,9 +374,9 @@ fn sync(rows: &Rows, shell: &Shell) {
     rows.gateway
         .set_subtitle(&elsewhere(shell, &eff, "routerURL").unwrap_or_else(|| {
             if is_web_address(&eff.keys.router_url) {
-                "Where the gateway lives".into()
+                "OpenAI-compatible base URL (Ollama default http://127.0.0.1:11434)".into()
             } else {
-                "That isn't a web address — it should start with https://".into()
+                "That isn't a web address — it should start with http:// or https://".into()
             }
         }));
     if let Some(g) = rows.gateway_field.downcast_ref::<gtk::Entry>() {
@@ -415,20 +384,16 @@ fn sync(rows: &Rows, shell: &Shell) {
         g.set_placeholder_text(Some(if from_cloud || cloud_lane {
             eff.keys.router_url.as_str()
         } else {
-            "https://…"
+            DEFAULT_ROUTER_URL
         }));
     }
     rows.gateway_field.set_sensitive(!cloud_lane);
 
-    let (_, title, blurb) = TIERS
-        .iter()
-        .find(|(t, ..)| *t == eff.keys.tier)
-        .copied()
-        .unwrap_or(TIERS[1]);
+    let asked = brain::model(&eff.keys, None);
     rows.model.set_subtitle(&format!(
-        "{title} — {blurb}. Asks for “{}”.",
-        brain::model(&eff.keys, None)
+        "Alison Scorpion asks for “{asked}”. Change freely — no Claude tier names."
     ));
+    rows.model_field.set_sensitive(!cloud_lane);
 
     rows.check.set_subtitle(
         line.as_deref()

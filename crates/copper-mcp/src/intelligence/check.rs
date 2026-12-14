@@ -165,10 +165,12 @@ pub async fn run(net: &Net, eff: &Effective, claude: Option<&Arc<Account>>) -> C
             },
             Err(e) => gateway_failure(&e, &asked_model),
         }
-    } else if keys.router_key.trim().is_empty() {
+    } else if keys.router_key.trim().is_empty()
+        && !crate::intelligence::is_local_router(&keys.router_url)
+    {
         Verdict::bad(
             "router",
-            "The gateway has no key yet — paste one above.",
+            "The gateway has no key yet — paste one above (Ollama on this machine needs none).",
             false,
         )
     } else {
@@ -400,13 +402,16 @@ mod tests {
 
     #[test]
     fn unready_lanes_are_not_asked() {
-        // No keys: nothing goes on the network.
+        // Remote gateway with no key: nothing goes on the network.
+        // (Local Ollama default needs no key and would be considered ready.)
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         let net = Net::new(rt.handle().clone(), "test");
-        let eff = Effective::with_router(&IntelligenceSource::default(), false, None);
+        let mut source = IntelligenceSource::default();
+        source.local.router_url = Some("https://api.openai.com".into());
+        let eff = Effective::with_router(&source, false, None);
         let c = rt.block_on(run(&net, &eff, None));
         assert!(c.verdicts[0].text.contains(JEV_KEY_PAGE));
         assert!(c.verdicts[1].text.contains("no key yet"));

@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::brave_search;
+
 /// The macOS catalogue, as captured (sorted by name).
 pub const MAC_TOOLS_LIST: &str = include_str!("../../../fixtures/mac/tools-list.json");
 
@@ -91,6 +93,10 @@ fn mac_tools() -> &'static HashMap<String, Value> {
 
 /// One tool's definition (`name`, `description`, `inputSchema`).
 pub fn tool(name: &str) -> Option<&'static Value> {
+    if name == "brave_search" {
+        static BRAVE: OnceLock<Value> = OnceLock::new();
+        return Some(BRAVE.get_or_init(brave_search::schema));
+    }
     mac_tools().get(name)
 }
 
@@ -111,7 +117,10 @@ pub fn catalogue(jev: bool, loopback: bool) -> Vec<Value> {
     if loopback {
         names.push(CLOUD_HISTORY);
     }
-    names.into_iter().filter_map(|n| tool(n).cloned()).collect()
+    let mut out: Vec<Value> = names.into_iter().filter_map(|n| tool(n).cloned()).collect();
+    // ASX Satellite: Brave Search API (not in the Mac catalogue capture).
+    out.push(brave_search::schema());
+    out
 }
 
 /// What every tool tells the agent about its own tab (`Tools.tabNote`).

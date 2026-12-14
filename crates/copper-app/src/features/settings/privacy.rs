@@ -218,12 +218,12 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     net.add(&allowed);
     page.add(&net);
 
-    // Panic crash reports: local-only by default; submit only with consent + token.
+    // Panic crash reports: local capture always; submit only with consent (or auto).
     let crash = group(Some("Crash reports"));
     let mode_row = adw::ComboRow::new();
-    mode_row.set_title("Crash reports");
+    mode_row.set_title("Crash debug reports");
     mode_row.set_subtitle(
-        "Saved on this computer only. Submit to GitHub only when you choose Ask→Submit or Always, and only if a token file exists.",
+        "Logged on this computer. Submit appends a line to bugreports/crashes.jsonl in the Satellite repo — not GitHub Issues.",
     );
     let mode_labels: Vec<&str> = asx_crash_report::Mode::ALL
         .iter()
@@ -251,18 +251,18 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     });
     crash.add(&mode_row);
 
-    let token_note = if asx_crash_report::token_available() {
+    let submit_note = if let Some(path) = asx_crash_report::repo_bugreports_path() {
         line(
-            "Submit available",
-            "Token found at ~/.config/asx-satellite/github-token",
+            "Submit ready",
+            &format!("Writes {}", path.display()),
         )
     } else {
         line(
-            "Submit unavailable",
-            "Place a GitHub App installation token at ~/.config/asx-satellite/github-token to enable Submit",
+            "Checkout not found",
+            "Set ASX_SATELLITE_REPO to the asx-satellite-rust tree. Crashes still log locally.",
         )
     };
-    crash.add(&token_note);
+    crash.add(&submit_note);
 
     let pending_n = asx_crash_report::list_pending_reports().len();
     let del = line(
@@ -298,7 +298,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let weak = shell.downgrade();
     b.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            s.forget_capture_choices();
+            ask_forget_capture(&s);
         }
     });
     capture.add_suffix(&b);
@@ -312,17 +312,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let weak = shell.downgrade();
     b.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            confirm(
-                &s,
-                "Clear all history?",
-                if history_syncs() {
-                    "Every address you have been to goes from this computer and from ASX Cloud, for every computer signed in as you. This can't be undone."
-                } else {
-                    "Every address you have been to goes from this computer. Tabs, bookmarks and passwords stay. This can’t be undone."
-                },
-                "Clear History",
-                clear_history,
-            );
+            ask_clear_history(&s);
         }
     });
     history.add_suffix(&b);
@@ -336,20 +326,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let weak = shell.downgrade();
     b.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            let spaces = if s.browser().profiles().is_empty() {
-                ""
-            } else {
-                " — in every container and profile"
-            };
-            confirm(
-                &s,
-                "Sign out of every site?",
-                &format!(
-                    "Cookies and site data are deleted{spaces}, so every site asks you to sign in again. Saved passwords stay."
-                ),
-                "Sign Out of Everything",
-                clear_sites,
-            );
+            ask_clear_sites(&s);
         }
     });
     cookies.add_suffix(&b);
@@ -361,7 +338,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     let weak = shell.downgrade();
     b.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            clear_cache(&s);
+            ask_clear_cache(&s);
         }
     });
     cache.add_suffix(&b);
@@ -373,6 +350,64 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
 /// History syncs to ASX Cloud now: clearing it here clears it there.
 fn history_syncs() -> bool {
     crate::cloud::get().is_some_and(|c| c.sync.active(copper_cloud::Domain::History))
+}
+
+/// Confirm, then clear history. Every Clear History entry point must use this.
+pub fn ask_clear_history(shell: &Shell) {
+    confirm(
+        shell,
+        "Clear all history?",
+        if history_syncs() {
+            "Deletes every visited address from this computer and from ASX Cloud (every device signed in as you). Tabs, bookmarks, and passwords stay. This can’t be undone."
+        } else {
+            "Deletes every visited address from this computer. Tabs, bookmarks, and passwords stay. This can’t be undone."
+        },
+        "Clear History",
+        clear_history,
+    );
+}
+
+/// Confirm, then clear cookies / site data.
+pub fn ask_clear_sites(shell: &Shell) {
+    let spaces = if shell.browser().profiles().is_empty() {
+        String::new()
+    } else {
+        " — in every container and profile".into()
+    };
+    confirm(
+        shell,
+        "Sign out of every site?",
+        &format!(
+            "Deletes cookies and site data{spaces}, so every site asks you to sign in again. Saved passwords stay. This can’t be undone."
+        ),
+        "Sign Out of Everything",
+        clear_sites,
+    );
+}
+
+/// Confirm, then clear HTTP caches.
+pub fn ask_clear_cache(shell: &Shell) {
+    confirm(
+        shell,
+        "Clear cache?",
+        "Deletes temporary page files used to draw sites faster. History, cookies, passwords, and bookmarks stay. Pages may load a bit slower until they are fetched again.",
+        "Clear Cache",
+        clear_cache,
+    );
+}
+
+/// Confirm, then forget camera/mic allow/deny choices.
+pub fn ask_forget_capture(shell: &Shell) {
+    confirm(
+        shell,
+        "Forget camera and microphone choices?",
+        "Removes every site’s saved allow or refuse answer for camera and microphone. Sites will ask again the next time they need access. History and passwords stay.",
+        "Forget Choices",
+        |s| {
+            s.forget_capture_choices();
+            s.toast("Camera and microphone choices forgotten");
+        },
+    );
 }
 
 /// Every address, here and — while history syncs — on ASX Cloud.

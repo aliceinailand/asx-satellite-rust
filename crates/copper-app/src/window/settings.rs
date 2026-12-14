@@ -1,7 +1,7 @@
-//! Settings: the shell's own page (appearance, tabs, search), then every
-//! page a lane registered ([`crate::actions::register_settings_page`]), in
-//! the Mac's rail order ([`ORDER`]). It opens at the page it was last on
-//! (`settings.page`, the Mac's page ids); adw's search finds rows by title.
+//! Settings: every page a lane registered
+//! ([`crate::actions::register_settings_page`]), in **A–Z title order**
+//! (Alice: all menu items ABC). It opens at the page it was last on
+//! (`settings.page`); adw's search finds rows by title.
 
 use crate::shell::GtkShell;
 use crate::shell::Shell;
@@ -37,7 +37,13 @@ pub fn dialog(shell: &Shell) -> adw::PreferencesDialog {
         .string(keys::SETTINGS_PAGE)
         .map(str::to_string);
     let mut pages = shell.registry().borrow().settings_pages.clone();
-    pages.sort_by_key(|p| rank(&p.id));
+    // Bottom rail / tab labels: alphabetical by visible title.
+    pages.sort_by(|a, b| {
+        a.title
+            .to_ascii_lowercase()
+            .cmp(&b.title.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
     let names: Vec<&str> = pages.iter().map(|p| p.id.as_str()).collect();
     let open_at = opening(last.as_deref(), &names).to_string();
     for p in pages {
@@ -68,26 +74,6 @@ fn opening<'a>(stored: Option<&'a str>, names: &[&str]) -> &'a str {
         Some(n) if names.contains(&n) => n,
         _ => "general",
     }
-}
-
-/// The Mac's rail (`SettingsPanel.Page`, Copper#115): Browsing, AI & agents,
-/// Data & privacy, Copper. Pages Linux lacks are simply not registered.
-pub const ORDER: [&str; 10] = [
-    "general",
-    "tabs",
-    "spaces",
-    "extensions",
-    "intelligence",
-    "agents",
-    "passwords",
-    "privacy",
-    "cloud",
-    "about",
-];
-
-/// Where page `id` sits in [`ORDER`]; an unknown page goes last.
-fn rank(id: &str) -> usize {
-    ORDER.iter().position(|o| *o == id).unwrap_or(ORDER.len())
 }
 
 fn combo(title: &str, items: &[&str], selected: usize) -> adw::ComboRow {
@@ -237,27 +223,35 @@ mod tests {
     }
 
     #[test]
-    fn pages_follow_the_mac_rail() {
-        let mut ids = [
-            "about",
-            "cloud",
-            "x",
-            "privacy",
-            "agents",
-            "general",
-            "extensions",
+    fn pages_sort_alphabetically_by_title() {
+        let mut pages = [
+            ("about", "About"),
+            ("cloud", "Cloud"),
+            ("privacy", "Privacy"),
+            ("agents", "Agents"),
+            ("general", "General"),
+            ("extensions", "Extensions"),
+            ("features", "Features"),
+            ("tabs", "Tabs"),
+            ("intelligence", "Intelligence"),
         ];
-        ids.sort_by_key(|id| rank(id));
+        pages.sort_by(|a, b| {
+            a.1.to_ascii_lowercase()
+                .cmp(&b.1.to_ascii_lowercase())
+                .then_with(|| a.0.cmp(b.0))
+        });
         assert_eq!(
-            ids,
+            pages.map(|(_, t)| t),
             [
-                "general",
-                "extensions",
-                "agents",
-                "privacy",
-                "cloud",
-                "about",
-                "x"
+                "About",
+                "Agents",
+                "Cloud",
+                "Extensions",
+                "Features",
+                "General",
+                "Intelligence",
+                "Privacy",
+                "Tabs",
             ]
         );
     }

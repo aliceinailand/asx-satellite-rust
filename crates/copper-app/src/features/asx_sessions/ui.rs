@@ -4,7 +4,6 @@ use super::store::{self, NamedSession};
 use crate::features::asx_safety;
 use crate::shell::{GtkShell, Shell};
 use copper_core::OpenOptions;
-use copper_core::settings::keys;
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -23,10 +22,7 @@ pub enum LoadTarget {
     AppendCurrent,
 }
 
-/// When FEATURE_HIBERNATION is on, background tabs stay sleeping (no WebView).
-fn hibernate_background(shell: &Shell) -> bool {
-    asx_safety::feature_on(shell, keys::FEATURE_HIBERNATION)
-}
+
 
 /// Ask for a container name, then save the current Form (properties + tabs).
 pub fn prompt_save(shell: &Shell, close_after: bool) {
@@ -188,7 +184,7 @@ pub fn load_session_at(shell: &Shell, session: &NamedSession, target: LoadTarget
         std::collections::HashSet::new()
     };
 
-    let sleep_bg = hibernate_background(shell);
+    let restore_mode = crate::features::asx_restore_load::mode(shell);
     let mut to_open: Vec<&store::SessionTab> = Vec::new();
     let mut skipped = 0usize;
     for tab in &session.tabs {
@@ -222,10 +218,12 @@ pub fn load_session_at(shell: &Shell, session: &NamedSession, target: LoadTarget
     }
 
     // Open inside one with_browser so set_sleeping runs before flush/ensure_page.
-    let (added, first_id) = shell.with_browser(|b| {
+    let (added, first_id, hibernated) = shell.with_browser(|b| {
         let space = space_id.clone().or_else(|| Some(b.current_space_id().to_string()));
         let mut first: Option<copper_core::TabId> = None;
         let mut n = 0usize;
+        let mut hib_n = 0usize;
+        let active_i = 0usize; // first opened is selected
         for (i, tab) in to_open.iter().enumerate() {
             let id = b.open_tab(
                 &tab.url,
@@ -244,16 +242,16 @@ pub fn load_session_at(shell: &Shell, session: &NamedSession, target: LoadTarget
             if tab.pinned {
                 let _ = b.pin(&id, None);
             }
-            // Hibernate every non-active tab when Startup Hibernation is on.
-            if sleep_bg && i > 0 {
+            if crate::features::asx_restore_load::should_hibernate(restore_mode, i, active_i) {
                 let _ = b.set_sleeping(&id, true);
+                hib_n += 1;
             }
             if i == 0 {
                 first = Some(id);
             }
             n += 1;
         }
-        (n, first)
+        (n, first, hib_n)
     });
 
     // Ensure the first tab is on stage (with_browser already flushed).
@@ -261,8 +259,8 @@ pub fn load_session_at(shell: &Shell, session: &NamedSession, target: LoadTarget
         let _ = shell.select(&id);
     }
 
-    let hib = if sleep_bg && added > 1 {
-        format!(", {} hibernated", added.saturating_sub(1))
+    let hib = if hibernated > 0 {
+        format!(", {hibernated} hibernated")
     } else {
         String::new()
     };

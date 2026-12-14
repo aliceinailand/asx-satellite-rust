@@ -3,7 +3,7 @@ name = "copper-app"
 description = "ASX Satellite — Alison Scorpion research browser (GTK4 / libadwaita / WebKitGTK)."
 # ASX Satellite face version — intentional semver, independent of Copper engine
 # crates and of Git commit counts. Baseline: changelogs/0.7.3.md; deltas after.
-version = "0.8.5"
+version = "0.8.57"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -52,12 +52,34 @@ directories.workspace = true
 mimalloc.workspace = true
 # Crash-report backtrace fingerprint (dedup).
 sha2 = "0.10"
+# Offline English dictionary fallback for page context-menu Define.
+webster = "0.3"
 # Only the runtime-agnostic channels (`tokio::sync`): the control API is
 # driven from the GTK main loop and called from any thread.
 tokio.workspace = true
 # Screenshot encode (PNG already from WebKit; JPG/PDF via these).
 png = "0.17"
 jpeg-encoder = "0.6"
+# Per-tab memory monitor: read /proc/PID/status and kill processes
+procfs = "0.16"
+nix = { version = "0.29", features = ["signal"] }
+# Hexadecimal encoding for FMS file hashes.
+hex = "0.4"
+# Compression for telemetry sharing
+zstd = "0.14"
+# Base64 encoding for FMS export dialect
+base64 = "0.23"
+unpdf = "0.57.0"
+infer = "0.22.0"
+csv = "1.4.0"
+# Clipboard (copy URL, copy file path) - for arboard
+arboard = "3.7.0"
+# Audio playback for reminder chimes - requires ALSA dev headers, deferred to v1.1
+# rodio = "0.23.0"
+# symphonia = "0.6.1"
+
+[dev-dependencies]
+tempfile = "3.14"
 
 [lints]
 workspace = true

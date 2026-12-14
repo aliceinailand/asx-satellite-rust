@@ -3,12 +3,101 @@
 
 use crate::shell::GtkShell;
 use crate::shell::{Shell, TabView};
+use crate::features::auto_optimize;
+use crate::features::power_state;
 use copper_core::TabId;
 use copper_core::settings::Glyph;
 use copper_core::settings::keys;
+use copper_engine::{PageView, World};
 use gio::prelude::*;
 use gtk4 as gtk;
+use gtk4::gdk;
+use gtk4::glib;
 use gtk4::prelude::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::Duration;
+use webkit6::prelude::*;
+
+/// Pin toggle icon. Adwaita has `view-pin-symbolic` only (no outline/filled
+/// pair); pinned state is styled via CSS class `asx-pin-on`.
+pub fn pin_icon_name(_pinned: bool) -> &'static str {
+    "view-pin-symbolic"
+}
+
+thread_local! {
+    static STRIP_PIN: RefCell<Vec<glib::WeakRef<gtk::Button>>> =
+        const { RefCell::new(Vec::new()) };
+    static THROTTLE: RefCell<HashMap<String, glib::SourceId>> = RefCell::new(HashMap::new());
+    static HIBERNATE: RefCell<HashMap<String, glib::SourceId>> = RefCell::new(HashMap::new());
+    static LAST_ACTIVE: RefCell<Option<TabId>> = const { RefCell::new(None) };
+}
+
+/// Top-strip / workspace-strip Pin for the **active** tab (Copper pin →
+/// favourites up top). Left of Star. Right-click Pin/Unpin stays secondary.
+pub fn active_pin_button(shell: &Shell) -> gtk::Button {
+    let btn = gtk::Button::from_icon_name(pin_icon_name(false));
+    btn.add_css_class("foot-button");
+    btn.add_css_class("flat");
+    btn.add_css_class("pin-btn");
+    btn.set_valign(gtk::Align::Center);
+    btn.set_action_name(Some("win.pin-tab"));
+    btn.update_property(&[gtk::accessible::Property::Label("Pin")]);
+    STRIP_PIN.with(|b| {
+        b.borrow_mut().retain(|w| w.upgrade().is_some());
+        b.borrow_mut().push(btn.downgrade());
+    });
+    refresh_active_pin(shell);
+    btn
+}
+
+/// Sync strip Pin icon / tooltip with the active tab (pinned → Unpin).
+pub fn refresh_active_pin(shell: &Shell) {
+    let state = shell.active_id().and_then(|id| {
+        shell.browser().tab(&id).map(|t| (t.is_pinned(), t.private))
+    });
+    let (pinned, private, has) = match state {
+        Some((pinned, private)) => (pinned, private, true),
+        None => (false, false, false),
+    };
+    let tip = if pinned { "Unpin" } else { "Pin" };
+    STRIP_PIN.with(|b| {
+        b.borrow_mut().retain(|w| w.upgrade().is_some());
+        for w in b.borrow().iter() {
+            let Some(btn) = w.upgrade() else { continue };
+            btn.set_icon_name(pin_icon_name(pinned));
+            btn.set_tooltip_text(Some(tip));
+            btn.update_property(&[gtk::accessible::Property::Label(tip)]);
+            btn.set_sensitive(has && !private);
+            if pinned {
+                btn.add_css_class("asx-pin-on");
+            } else {
+                btn.remove_css_class("asx-pin-on");
+            }
+        }
+    });
+}
+
+/// Unpin control on a favourites square / top-pin (tab already pinned).
+pub fn pin_toggle_button(id: &TabId, pinned: bool) -> gtk::Button {
+    let btn = gtk::Button::from_icon_name(pin_icon_name(pinned));
+    btn.add_css_class("flat");
+    btn.add_css_class("pin-btn");
+    if pinned {
+        btn.add_css_class("asx-pin-on");
+    }
+    btn.set_valign(gtk::Align::Center);
+    btn.set_focusable(false);
+    let (tip, label) = if pinned {
+        ("Unpin", "Unpin")
+    } else {
+        ("Pin", "Pin")
+    };
+    btn.set_tooltip_text(Some(tip));
+    btn.update_property(&[gtk::accessible::Property::Label(label)]);
+    btn.set_action_name(Some(&format!("win.tab-pin::{id}")));
+    btn
+}
 
 /// Symbolic icon for the group-parent **Ungroup All** menu item.
 pub fn ungroup_menu_icon_name() -> &'static str {
@@ -167,6 +256,7 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
         Some("Copy Address"),
         Some(&format!("win.tab-copy-address::{id}")),
     );
+    page.append(Some("Edit Title"), Some(&format!("win.tab-rename::{id}")));
     // Inspect Tab / View Tab Source pinned at the absolute bottom (below Close).
     menu.append_section(None, &page);
 
@@ -205,7 +295,7 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
                     Some(&format!("win.tab-to-window::{id}|{bus}")),
                 );
             }
-            place.append_submenu(Some("Move to window…"), &windows);
+            place.append_submenu(Some("Move to window"), &windows);
         }
     }
     // Folders / 1-level groups on `Tab.group` (leader = first member in row).
@@ -303,7 +393,7 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
         tools.append_submenu(Some("Download Tab"), &export);
     }
     if crate::features::asx_safety::feature_on(shell, keys::FEATURE_NOTES) {
-        tools.append(Some("Notes"), Some(&format!("win.tab-note::{id}")));
+        tools.append(Some("Tab Note"), Some(&format!("win.tab-note::{id}")));
     }
     if crate::features::asx_safety::feature_on(shell, keys::FEATURE_STAR_SYSTEM) {
         let star_label = crate::features::asx_star_system::tab_menu_label(shell, &t.id);
@@ -396,8 +486,8 @@ pub fn wire_activation(shell: &Shell, widget: &gtk::Widget, id: &TabId) {
         
         match button {
             1 => {
-                // Left click: select tab
                 s.select(&tab);
+                on_tab_focus_changed(&s, &tab);
                 if let Some(p) = s.active_page() {
                     crate::palette::p_focus(&p);
                 }
@@ -429,6 +519,11 @@ pub fn wire_activation(shell: &Shell, widget: &gtk::Widget, id: &TabId) {
         match key {
             Key::Return | Key::KP_Enter | Key::space => {
                 s.select(&tab);
+                on_tab_focus_changed(&s, &tab);
+                glib::Propagation::Stop
+            }
+            Key::z if state.contains(gtk::gdk::ModifierType::CONTROL_MASK) => {
+                crate::features::tab_rename::undo_title(&s, &tab);
                 glib::Propagation::Stop
             }
             Key::Delete | Key::BackSpace => {
@@ -592,6 +687,164 @@ pub fn wire_drag(shell: &Shell, widget: &gtk::Widget, id: &TabId, vertical: bool
 }
 
 /// A widget as a focusable, named button for assistive technology.
+fn cancel_idle_timers(tab_id: &str) {
+    THROTTLE.with(|m| {
+        if let Some(src) = m.borrow_mut().remove(tab_id) {
+            src.remove();
+        }
+    });
+    HIBERNATE.with(|m| {
+        if let Some(src) = m.borrow_mut().remove(tab_id) {
+            src.remove();
+        }
+    });
+}
+
+fn skip_power(shell: &Shell, id: &TabId) -> bool {
+    let pinned = shell.browser().tab(id).is_some_and(|t| t.is_pinned());
+    let slot = shell.slot(id);
+    let audio = slot.as_ref().is_some_and(|s| s.audio.get());
+    let loading = slot.as_ref().is_some_and(|s| s.loading.get());
+    power_state::should_skip_hibernate(pinned, audio, loading)
+}
+
+fn start_idle_timers(shell: &Shell, id: &TabId) {
+    if skip_power(shell, id) {
+        return;
+    }
+    let (throttle_ms, hibernate_ms) = auto_optimize::auto_thresholds_ms();
+    let _ = power_state::start_throttle_timer(&id.0, throttle_ms);
+    let _ = power_state::start_hibernate_timer(&id.0, hibernate_ms);
+    cancel_idle_timers(&id.0);
+
+    let weak = shell.downgrade();
+    let tid = id.clone();
+    let src = glib::timeout_add_local_once(Duration::from_millis(throttle_ms), move || {
+        THROTTLE.with(|m| {
+            m.borrow_mut().remove(&tid.0);
+        });
+        if let Some(s) = weak.upgrade() {
+            throttle_background(&s, &tid);
+        }
+    });
+    THROTTLE.with(|m| {
+        m.borrow_mut().insert(id.0.clone(), src);
+    });
+
+    let weak = shell.downgrade();
+    let tid = id.clone();
+    let src = glib::timeout_add_local_once(Duration::from_millis(hibernate_ms), move || {
+        HIBERNATE.with(|m| {
+            m.borrow_mut().remove(&tid.0);
+        });
+        if let Some(s) = weak.upgrade() {
+            hibernate_background(&s, &tid);
+        }
+    });
+    HIBERNATE.with(|m| {
+        m.borrow_mut().insert(id.0.clone(), src);
+    });
+}
+
+pub fn on_tab_focus_changed(shell: &Shell, new_id: &TabId) {
+    cancel_idle_timers(&new_id.0);
+    let prev = LAST_ACTIVE.with(|l| l.replace(Some(new_id.clone())));
+    if let Some(old) = prev {
+        if old != *new_id {
+            start_idle_timers(shell, &old);
+        }
+    }
+}
+
+/// Watch active-tab changes from every select path (keyboard, palette, etc.).
+pub fn watch_focus(shell: &Shell) {
+    let weak = shell.downgrade();
+    glib::timeout_add_local(Duration::from_millis(400), move || {
+        let Some(s) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if let Some(id) = s.active_id() {
+            let last = LAST_ACTIVE.with(|l| l.borrow().clone());
+            if last.as_ref() != Some(&id) {
+                on_tab_focus_changed(&s, &id);
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+fn throttle_background(shell: &Shell, id: &TabId) {
+    if skip_power(shell, id) {
+        return;
+    }
+    if shell.active_id().as_ref() == Some(id) {
+        return;
+    }
+    let Some(page) = shell.page(id) else { return };
+    let widget = page.widget();
+    if let Ok(view) = widget.downcast::<webkit6::WebView>() {
+        view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 1.0));
+    }
+    glib::spawn_future_local(async move {
+        let _ = page.eval(power_state::throttle_js(), &World::Page).await;
+    });
+}
+
+/// Hibernate a background tab: capture URI/title/scroll, drop the WebView.
+pub fn hibernate_background(shell: &Shell, id: &TabId) {
+    if skip_power(shell, id) {
+        return;
+    }
+    if shell.active_id().as_ref() == Some(id) {
+        return;
+    }
+    let (url, title) = match shell.browser().tab(id) {
+        Some(t) => (t.url.clone(), t.title.clone()),
+        None => return,
+    };
+    let Some(page) = shell.page(id) else {
+        shell.with_browser(|b| {
+            let _ = b.set_sleeping(id, true);
+        });
+        return;
+    };
+    let weak = shell.downgrade();
+    let tid = id.clone();
+    glib::spawn_future_local(async move {
+        let scroll_y = match page.eval("window.scrollY||0", &World::Page).await {
+            Ok(v) => v
+                .as_f64()
+                .or_else(|| v.as_i64().map(|n| n as f64))
+                .unwrap_or(0.0) as i32,
+            Err(_) => 0,
+        };
+        let Ok(session) = power_state::hibernate_tab(&url, &title, scroll_y) else {
+            return;
+        };
+        power_state::store_session(&tid.0, session);
+        let Some(s) = weak.upgrade() else { return };
+        if s.active_id().as_ref() == Some(&tid) || skip_power(&s, &tid) {
+            return;
+        }
+        s.with_browser(|b| {
+            let _ = b.set_sleeping(&tid, true);
+        });
+    });
+}
+
+/// After a hibernated tab is selected and finishes loading, restore scroll.
+pub fn restore_scroll_if_waking(shell: &Shell, id: &TabId) {
+    let Some(session) = power_state::take_session(&id.0) else {
+        return;
+    };
+    let y = session.scroll_position.1;
+    let Some(page) = shell.page(id) else { return };
+    glib::spawn_future_local(async move {
+        let js = format!("window.scrollTo(0, {y})");
+        let _ = page.eval(&js, &World::Page).await;
+    });
+}
+
 pub fn focusable_button(orientation: gtk::Orientation, spacing: i32) -> gtk::Box {
     let b: gtk::Box = glib::Object::builder()
         .property("orientation", orientation)

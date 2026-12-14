@@ -7,6 +7,7 @@ pub mod downloads;
 pub mod history;
 
 use crate::actions::{Command, Panel, register_action, register_command, register_panel};
+use crate::platform::Gtk;
 use crate::shell::GtkShell;
 use crate::shell::Shell;
 use copper_core::TabId;
@@ -120,9 +121,45 @@ fn panel(
     );
 }
 
-/// Show or hide a panel.
+/// Show or hide a panel. Same chrome icon / shortcut again closes it.
+/// Opening goes through [`show`] so the panel redraws (map may not re-fire).
 pub fn toggle(shell: &Shell, id: &str) {
-    shell.ui().stage.toggle_panel(shell, id);
+    if shell.ui().stage.is_panel_showing(id) {
+        clear_present_key(id);
+        close(shell);
+        return;
+    }
+    show(shell, id);
+}
+
+thread_local! {
+    /// Last content key per panel id — used by [`present_keyed`].
+    static PRESENT_KEY: RefCell<HashMap<String, String>> = RefCell::default();
+}
+
+fn clear_present_key(id: &str) {
+    PRESENT_KEY.with(|m| {
+        m.borrow_mut().remove(id);
+    });
+}
+
+/// Present panel `id` with content `key`. If that panel is already open on the
+/// **same** key, close it (second click of the same tab/Construct action).
+/// A different key replaces content and keeps the panel open.
+/// Returns `false` when it closed, `true` when it opened or refreshed.
+pub fn present_keyed(shell: &Shell, id: &str, key: &str) -> bool {
+    let same = shell.ui().stage.is_panel_showing(id)
+        && PRESENT_KEY.with(|m| m.borrow().get(id).map(String::as_str) == Some(key));
+    if same {
+        clear_present_key(id);
+        close(shell);
+        return false;
+    }
+    PRESENT_KEY.with(|m| {
+        m.borrow_mut().insert(id.to_string(), key.to_string());
+    });
+    show(shell, id);
+    true
 }
 
 /// Show a panel (and redraw it).
@@ -133,11 +170,21 @@ pub fn show(shell: &Shell, id: &str) {
 
 /// Put a panel away.
 pub fn close(shell: &Shell) {
+    if let Some(id) = shell.ui().stage.visible_panel_id() {
+        clear_present_key(&id);
+    }
     shell.ui().stage.hide_panel();
 }
 
 /// Whether panel `id` is on screen.
+///
+/// Uses the Stage revealer (works for Notes, Construct, Summarize, …).
+/// Falls back to the History/Bookmarks/Downloads `BUILT` map only when no
+/// live shell is available (early init / some tests).
 pub fn showing(id: &str) -> bool {
+    if let Some(shell) = copper_shell_core::shell::current::<Gtk>() {
+        return shell.ui().stage.is_panel_showing(id);
+    }
     BUILT.with(|b| {
         b.borrow()
             .get(id)

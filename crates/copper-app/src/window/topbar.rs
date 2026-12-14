@@ -1,6 +1,7 @@
 //! Tabs across the top: the title bar *is* the row of tabs (Mac:
-//! `TabBar.swift`) — back / forward / reload, the space, the pins as small
-//! squares, then the tabs sharing the width, the live one on a paper pill.
+//! `TabBar.swift`) — Home / back / forward / reload / Print / uptime, the
+//! space, the pins as small squares, then the tabs sharing the width, the
+//! live one on a paper pill.
 //!
 //! No horizontal scrollbar, ever: tabs shrink to their mark when the row is
 //! crowded, and when even marks do not fit, the ones furthest from the
@@ -83,19 +84,22 @@ impl TopBar {
         // Top strip = tab tools. Container Note + Search live on the column foot.
         bar.append(&crate::features::asx_workspace::action_icon(
             "folder-new-symbolic",
-            "Establish Group",
-            "win.establish-group-active",
+            "Group Tabs",
+            "win.group-modal-active",
         ));
-        bar.append(&crate::features::asx_workspace::action_icon(
-            crate::window::tabs::ungroup_menu_icon_name(),
-            "Ungroup All",
-            "win.ungroup-all-active",
-        ));
-        bar.append(&crate::features::asx_workspace::action_icon(
-            "document-edit-symbolic",
-            "Notes",
-            "win.notes-active",
-        ));
+        // Tab tools live here; Container Note stays on the column foot.
+        if crate::features::asx_safety::feature_on(
+            shell,
+            copper_core::settings::keys::FEATURE_NOTES,
+        ) {
+            bar.append(&crate::features::asx_workspace::action_icon(
+                "accessories-text-editor-symbolic",
+                "Tab Note",
+                "win.notes-active",
+            ));
+        }
+        // Pin = Copper favourites strip (active tab). Left of Star.
+        bar.append(&crate::window::tabs::active_pin_button(shell));
         if crate::features::asx_safety::feature_on(
             shell,
             copper_core::settings::keys::FEATURE_STAR_SYSTEM,
@@ -106,6 +110,8 @@ impl TopBar {
                 "win.toggle-star",
             ));
         }
+        // YouTube transport lives in the audio modal (long-press the foot speaker).
+        // Do not pack media_strip here — grey Back/Skip/Next ghosts on the rail.
         bar.append(&crate::features::asx_workspace::action_icon(
             "zoom-out-symbolic",
             "Zoom Out",
@@ -116,11 +122,8 @@ impl TopBar {
             "Zoom In",
             "win.zoom-in",
         ));
-        bar.append(&crate::features::asx_workspace::action_icon(
-            "audio-volume-high-symbolic",
-            "Read to Me",
-            "win.read-to-me",
-        ));
+        // Aa lives once on the front face: left of New Container + in the column foot.
+        // TTS button moved to footer only
         if crate::features::asx_safety::feature_on(
             shell,
             copper_core::settings::keys::FEATURE_INCOGNITO,
@@ -547,7 +550,15 @@ fn pin(shell: &Shell, t: &TabView) -> Pill {
     mark.set_halign(gtk::Align::Center);
     mark.set_valign(gtk::Align::Center);
     mark.set_hexpand(true);
-    root.append(&mark);
+    let overlay = gtk::Overlay::new();
+    overlay.set_hexpand(true);
+    overlay.set_child(Some(&mark));
+    let unpin = tabs::pin_toggle_button(&t.id, true);
+    unpin.add_css_class("pin-square-btn");
+    unpin.set_halign(gtk::Align::End);
+    unpin.set_valign(gtk::Align::Start);
+    overlay.add_overlay(&unpin);
+    root.append(&overlay);
     root.set_hexpand(false);
     root.set_tooltip_text(Some(&t.label));
     tabs::wire_activation(shell, root.upcast_ref(), &t.id);

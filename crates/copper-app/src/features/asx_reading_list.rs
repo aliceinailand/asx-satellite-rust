@@ -469,9 +469,9 @@ pub fn save_tab(shell: &Shell, id: &TabId) {
         return;
     }
 
-    // Already saved in this container → open the list only (no duplicate).
+    // Already saved in this container → toggle the list (no duplicate).
     if already_saved(&container_id, &url) {
-        panels::show(shell, PANEL_ID);
+        panels::toggle(shell, PANEL_ID);
         return;
     }
 
@@ -761,7 +761,7 @@ fn build_panel(shell: &Shell) -> (gtk::Widget, Rc<dyn Fn(&Shell)>) {
     });
     frame.foot.append(&export);
 
-    let clear = ui::pill("Remove All", false);
+    let clear = ui::pill_danger("Remove All");
     clear.add_css_class("danger");
     let weak = shell.downgrade();
     clear.connect_clicked(move |_| {

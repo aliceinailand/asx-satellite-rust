@@ -14,7 +14,6 @@ use super::{core_glue, shell};
 use crate::shell::{GtkShell, Shell};
 use gtk4 as gtk;
 use gtk4::prelude::*;
-use libadwaita as adw;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -250,50 +249,9 @@ fn build(shell: &Shell, p: &Rc<Pane>) {
     });
 }
 
-/// Copper's own face for the slot, when no addon fills it.
+/// Alison Scorpion native agent when no cloud addon fills the slot.
 fn placeholder(shell: &Shell) -> gtk::Widget {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let head = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    head.add_css_class("panel-head");
-    let title = gtk::Label::new(Some(super::SLOT_NAME));
-    title.add_css_class("panel-title");
-    title.set_xalign(0.0);
-    title.set_hexpand(true);
-    title.set_accessible_role(gtk::AccessibleRole::Heading);
-    head.append(&title);
-    let close = gtk::Button::from_icon_name("window-close-symbolic");
-    close.add_css_class("flat-icon");
-    close.set_valign(gtk::Align::Center);
-    close.set_tooltip_text(Some("Close (Ctrl+E)"));
-    close.update_property(&[gtk::accessible::Property::Label("Close")]);
-    let weak = shell.downgrade();
-    close.connect_clicked(move |_| {
-        if let Some(s) = weak.upgrade() {
-            hide(&s);
-        }
-    });
-    head.append(&close);
-    root.append(&head);
-
-    let status = adw::StatusPage::new();
-    status.set_icon_name(Some("sidebar-show-right-symbolic"));
-    status.set_title("No agent here yet.");
-    status.set_description(Some("Addons from your ASX Cloud can add one here."));
-    status.add_css_class("compact");
-    status.set_vexpand(true);
-    let open = gtk::Button::with_label("Open Addons Settings");
-    open.add_css_class("pill");
-    open.add_css_class("suggested-action");
-    open.set_halign(gtk::Align::Center);
-    let weak = shell.downgrade();
-    open.connect_clicked(move |_| {
-        if let Some(s) = weak.upgrade() {
-            super::open_settings(&s);
-        }
-    });
-    status.set_child(Some(&open));
-    root.append(&status);
-    root.upcast()
+    crate::agents::native_chat::widget(shell)
 }
 
 /// Dragging the leading edge: left is wider. The width is kept when the

@@ -194,8 +194,8 @@ pub fn show(parent: &impl IsA<gtk::Window>, _enabled: bool) {
             // Extract file path before spawning (RefCell can't cross await)
             let file_path = selected_file_clone.borrow().clone();
 
-            // Fire-and-forget async task
-            tokio::spawn(async move {
+            // Issue #2: never tokio::spawn on the GTK thread (no reactor).
+            crate::net::spawn(async move {
                 let _ = save_feedback(&entry, file_path.as_ref()).await;
             });
 

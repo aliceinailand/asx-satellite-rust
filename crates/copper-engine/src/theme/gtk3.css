@@ -8,12 +8,12 @@
   --copper-transition: 150ms ease-out;
 }
 
-/* Light Mode (default) */
+/* Light Mode (default) — canvas CSS paper */
 :root {
-  --copper-canvas: rgb(247, 244, 252);
+  --copper-canvas: rgb(244, 244, 241);
   --copper-panel: rgb(255, 255, 255);
-  --copper-border: rgb(212, 196, 239);
-  --copper-text-primary: rgb(26, 18, 40);
+  --copper-border: rgb(233, 233, 229);
+  --copper-text-primary: rgb(29, 29, 31);
   --copper-brand: rgb(109, 40, 217);
   --copper-action: rgb(109, 40, 217);
   --copper-action-text: rgb(245, 237, 216);
@@ -26,10 +26,10 @@
 /* Dark Mode */
 @media (prefers-color-scheme: dark) {
   :root {
-    --copper-canvas: rgb(10, 8, 9);
-    --copper-panel: rgb(19, 17, 26);
-    --copper-border: rgb(45, 27, 78);
-    --copper-text-primary: rgb(232, 230, 240);
+    --copper-canvas: rgb(25, 25, 27);
+    --copper-panel: rgb(37, 37, 39);
+    --copper-border: rgb(57, 57, 60);
+    --copper-text-primary: rgb(242, 242, 239);
     --copper-brand: rgb(167, 139, 250);
     --copper-action: rgb(124, 58, 237);
     --copper-action-text: rgb(245, 237, 216);

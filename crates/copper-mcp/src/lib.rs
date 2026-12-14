@@ -21,6 +21,7 @@
 //! from the captured Mac catalogue; result texts follow `Tools.swift`.
 
 pub mod agent_tabs;
+pub mod brave_search;
 pub mod bridge;
 pub mod catalogue;
 pub mod claude;

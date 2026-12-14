@@ -45,9 +45,7 @@ const CSS: &str = r#"
   background-color: alpha(@copper_ink, .07); color: @copper_ink; box-shadow: none; border: none;
 }
 .copper-panel button.pill:hover { background-color: alpha(@copper_ink, .11); }
-.copper-panel button.pill.filled { background-color: @copper_ink; color: @copper_ground; }
-.copper-panel button.pill.filled:hover { background-color: alpha(@copper_ink, .86); }
-.copper-panel button.pill.danger { color: #b3261e; }
+/* .pill.filled / .pill.danger fills: asx-palette.css (purple / red) */
 .copper-panel .panel-foot { min-height: 46px; padding: 0 10px 0 16px; box-shadow: inset 0 1px alpha(@copper_ink, .08); }
 .copper-panel .panel-foot .count { font-size: 12px; opacity: .58; font-feature-settings: "tnum"; }
 .copper-panel .panel-empty { font-size: 13.5px; opacity: .55; margin: 48px 28px; }
@@ -146,13 +144,34 @@ pub fn icon_button(icon: &str, tip: &str) -> gtk::Button {
     b
 }
 
-/// A rounded text button; `filled` for the one thing to do.
+/// A rounded text button; `filled` = primary (ASX purple). Use [`pill_danger`] for clear/delete.
 pub fn pill(label: &str, filled: bool) -> gtk::Button {
     let b = gtk::Button::with_label(label);
     b.add_css_class("pill");
     if filled {
         b.add_css_class("filled");
+        b.add_css_class("asx-action");
     }
+    b.set_valign(gtk::Align::Center);
+    b
+}
+
+/// Clear / Delete / Remove pill — red (Style Guide fail).
+pub fn pill_danger(label: &str) -> gtk::Button {
+    let b = gtk::Button::with_label(label);
+    b.add_css_class("pill");
+    b.add_css_class("danger");
+    b.add_css_class("asx-danger");
+    b.set_valign(gtk::Align::Center);
+    b
+}
+
+/// Cancel / dismiss pill — black charcoal.
+#[allow(dead_code)] // public helper for panels/dialogs that need an explicit cancel chrome
+pub fn pill_cancel(label: &str) -> gtk::Button {
+    let b = gtk::Button::with_label(label);
+    b.add_css_class("pill");
+    b.add_css_class("asx-cancel");
     b.set_valign(gtk::Align::Center);
     b
 }

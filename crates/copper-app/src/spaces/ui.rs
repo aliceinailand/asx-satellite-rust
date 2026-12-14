@@ -39,7 +39,7 @@ pub fn menu(shell: &Shell, space: &str) -> gio::Menu {
     }
     let edit = gio::Menu::new();
     edit.append(
-        Some("Edit Container…"),
+        Some("Edit Container"),
         Some(&format!("win.space-edit::{space}")),
     );
     edit.append(Some("New Container"), Some("win.new-space"));
@@ -103,7 +103,7 @@ pub fn menu(shell: &Shell, space: &str) -> gio::Menu {
             );
         }
         order.append(
-            Some("Remove Container…"),
+            Some("Remove Container"),
             Some(&format!("win.space-delete::{space}")),
         );
         menu.append_section(None, &order);
@@ -249,6 +249,8 @@ pub fn chips(shell: &Shell) -> gtk::Box {
             strip.append(&chip(shell, sp, sp.id == current, dark, ink));
         }
     }
+    // Aa immediately left of New Container + (front-face discoverability).
+    strip.append(&crate::features::asx_a11y::a11y_button(shell));
     let add = gtk::Button::from_icon_name("list-add-symbolic");
     add.add_css_class("foot-button");
     add.add_css_class("asx-new-container");

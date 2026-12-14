@@ -201,6 +201,7 @@ impl<H: Host> Mcp<H> {
             "browser_resize",
             "browser_groups",
             "browser_crashes",
+            "brave_search",
             catalogue::CLOUD_HISTORY,
         ];
         if !unstaged.contains(&name)
@@ -210,6 +211,7 @@ impl<H: Host> Mcp<H> {
             self.ready(ctx).await;
         }
         match name {
+            "brave_search" => return crate::brave_search::search(args).await,
             "browser_tabs" => return self.tabs_tool(args, ctx).await,
             "browser_close" => {
                 let tab = self.current(ctx)?;

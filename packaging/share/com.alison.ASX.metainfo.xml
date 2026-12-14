@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for ASX Satellite (Alison Scorpion). -->
+<component type="desktop-application">
+  <id>com.alison.ASX</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>ASX Satellite</name>
+  <summary>Alison Scorpion research browser on WebKitGTK</summary>
+  <developer id="com.alison">
+    <name>Alison Scorpion</name>
+  </developer>
+  <description>
+    <p>
+      ASX Satellite is Alison Scorpion’s research browser: Containers as
+      verification habitats, deterministic reason, local session stats, and a
+      WebKitGTK shell. Built for researchers, not chatters.
+    </p>
+    <ul>
+      <li>Containers with save/load, VPN, and Incognito</li>
+      <li>Deterministic FactSheet reason and Find in Container</li>
+      <li>Local session stats, Star System, and side panels</li>
+      <li>Privacy gates for RDAP and sitemap checks</li>
+      <li>Local MCP so coding agents can drive a tab</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.alison.ASX.desktop</launchable>
+  <url type="homepage">https://github.com/aliceinailand/asx-satellite</url>
+  <url type="bugtracker">https://github.com/aliceinailand/asx-satellite/issues</url>
+  <url type="vcs-browser">https://github.com/aliceinailand/asx-satellite</url>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <keywords>
+    <keyword>web</keyword>
+    <keyword>browser</keyword>
+    <keyword>asx</keyword>
+    <keyword>alison</keyword>
+    <keyword>scorpion</keyword>
+    <keyword>satellite</keyword>
+  </keywords>
+  <provides>
+    <binary>asx-satellite</binary>
+    <mediatype>text/html</mediatype>
+    <mediatype>application/xhtml+xml</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <recommends>
+    <control>touch</control>
+  </recommends>
+  <content_rating type="oars-1.1" />
+</component>

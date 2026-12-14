@@ -159,6 +159,20 @@ impl ChatHost for Mock {
     fn set_tier(&self, tier: Tier) {
         self.keys.borrow_mut().local.tier = Some(tier.name().into());
     }
+
+    fn set_router_model(&self, model: &str) {
+        let model = model.trim();
+        if model.is_empty() {
+            return;
+        }
+        let mut local = self.keys.borrow_mut();
+        local.local.router_model = Some(model.into());
+        let mut map = local.local.router_models.take().unwrap_or_default();
+        for t in ["haiku", "sonnet", "opus"] {
+            map.insert(t.into(), model.into());
+        }
+        local.local.router_models = Some(map);
+    }
     fn config(&self) -> ChatConfig {
         self.config.borrow().clone()
     }
@@ -364,11 +378,9 @@ fn a_tool_call_then_the_answer() {
         assert_eq!(roles(&state), ["user", "activity", "assistant"]);
         assert_eq!(state["available"], true);
         assert_eq!(state["model"], "sonnet");
-        assert_eq!(state["models"].as_array().unwrap().len(), 3);
-        assert_eq!(
-            state["models"][0],
-            json!({"id": "haiku", "name": "Haiku", "ready": true, "detail": "Quick"})
-        );
+        assert_eq!(state["models"].as_array().unwrap().len(), 1);
+        assert_eq!(state["models"][0]["id"], "sonnet");
+        assert_eq!(state["models"][0]["name"], "sonnet");
         assert_eq!(state["pageContext"], true);
         assert_eq!(state["status"], "");
         let items = state["items"].as_array().unwrap();
@@ -739,11 +751,9 @@ fn models_and_outside_drivers() {
         let chat = Chat::new(mock.clone());
         chat.set_model("opus").unwrap();
         assert_eq!(chat.state()["model"], "opus");
-        assert!(
-            chat.set_model("gpt")
-                .unwrap_err()
-                .contains("agent.state() lists them")
-        );
+        chat.set_model("gpt").unwrap();
+        assert_eq!(chat.state()["model"], "gpt");
+        chat.set_model("opus").unwrap();
         chat.send("q").unwrap();
         until(&chat, "the answer", |c| !c.busy()).await;
         assert_eq!(router.seen()[0].body["model"], "opus");

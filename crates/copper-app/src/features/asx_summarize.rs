@@ -568,8 +568,11 @@ fn build_panel(shell: &Shell) -> gtk::Widget {
 }
 
 fn show_text(shell: &Shell, heading: &str, body: &str) {
-    // Ensure panel is built + shown first so BODY/TITLE exist.
-    panels::show(shell, PANEL_ID);
+    // Same Summarize action again (same heading) closes.
+    if !panels::present_keyed(shell, PANEL_ID, heading) {
+        OURS_OPEN.set(false);
+        return;
+    }
     OURS_OPEN.set(true);
     TITLE.with(|t| {
         if let Some(lab) = t.borrow().as_ref() {
@@ -586,6 +589,12 @@ fn show_text(shell: &Shell, heading: &str, body: &str) {
 fn summarize_active(shell: &Shell) {
     if !asx_safety::feature_on(shell, keys::FEATURE_SUMMARIZE) {
         shell.toast("Summarize is off — enable it in Settings › Features");
+        return;
+    }
+    // Second click while Summary is open closes it.
+    if OURS_OPEN.get() && panels::showing(PANEL_ID) {
+        OURS_OPEN.set(false);
+        panels::close(shell);
         return;
     }
     let Some(id) = shell.active_id() else {
@@ -644,7 +653,7 @@ pub fn append_tab_menu(shell: &Shell, menu: &gio::Menu, tab_id: &str) {
         Some("Summarize"),
         Some(&format!("win.tab-summarize::{tab_id}")),
     );
-    menu.append(Some("Summarize Site…"), Some("win.summarize-site"));
+    menu.append(Some("Summarize Site"), Some("win.summarize-site"));
 }
 
 #[cfg(test)]

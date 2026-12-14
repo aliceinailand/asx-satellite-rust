@@ -113,7 +113,12 @@ fn prompt_brief(shell: &Shell) {
 
 fn run_compose(shell: &Shell, question: &str) {
     let inputs = collect_inputs(shell);
-    let brief = compose_brief(question, &inputs, &now_stamp());
+    compose_from_inputs(shell, question, &inputs);
+}
+
+/// Compose a Brief from arbitrary research inputs (open tabs **or** a search pack).
+pub fn compose_from_inputs(shell: &Shell, question: &str, inputs: &[ResearchInput]) {
+    let brief = compose_brief(question, inputs, &now_stamp());
     match persist(&brief) {
         Ok((json_path, md_path)) => {
             show_brief_dialog(shell, &brief, &json_path, &md_path);

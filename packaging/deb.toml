@@ -14,13 +14,13 @@
 # crates/copper-app/Cargo.toml and replace "@ROOT@/" with "../../".
 
 [package]
-name = "copper"
+name = "asx-satellite"
 version = "@VERSION@"
 edition = "2024"
 license = "MIT"
-description = "quiet WebKit browser with an agent built in"
-homepage = "https://github.com/copper-browser/copper-linux"
-repository = "https://github.com/copper-browser/copper-linux"
+description = "ASX Satellite — Alison Scorpion research browser"
+homepage = "https://github.com/aliceinailand/asx-satellite"
+repository = "https://github.com/aliceinailand/asx-satellite"
 publish = false
 
 [lib]
@@ -30,18 +30,17 @@ path = "lib.rs"
 [workspace]
 
 [package.metadata.deb]
-name = "copper"
-maintainer = "Copper <copper-browser@users.noreply.github.com>"
-copyright = "2026, Copper contributors"
+name = "asx-satellite"
+maintainer = "Alison Scorpion <aliceinailand@users.noreply.github.com>"
+copyright = "2026, Alison Scorpion"
 license-file = ["@ROOT@/LICENSE", "0"]
 section = "web"
 priority = "optional"
 extended-description = """\
-Copper is a small, fast browser on WebKit: one field, tabs in a column or a \
-row, spaces, pinned and private tabs, a built-in ad blocker, reading mode, \
-passwords in the system keyring, Copper Cloud sync with Copper on the Mac, and \
-a local MCP server (127.0.0.1:4123) so coding agents can drive a tab. Native \
-Rust on GTK 4, libadwaita and WebKitGTK 6.0."""
+ASX Satellite is Alison Scorpion’s research browser on WebKitGTK: Containers \
+as verification habitats, deterministic reason, local session stats, Star \
+System, privacy-gated RDAP/sitemap checks, and a local MCP server so coding \
+agents can drive a tab. Native Rust on GTK 4, libadwaita and WebKitGTK 6.0."""
 # $auto = dpkg-shlibdeps on the binary (exact sonames and minimum versions);
 # the named libraries are listed too so the intent is readable in `apt show`.
 depends = "$auto, libwebkitgtk-6.0-4, libgtk-4-1, libadwaita-1-0 (>= 1.5), libsecret-1-0"
@@ -58,13 +57,16 @@ gstreamer1.0-gl, \
 gstreamer1.0-pipewire | gstreamer1.0-pulseaudio | gstreamer1.0-alsa, \
 libgl1-mesa-dri, \
 xdg-desktop-portal-gtk | xdg-desktop-portal-gnome | xdg-desktop-portal-kde, \
-fonts-noto-color-emoji"""
+fonts-noto-color-emoji, \
+espeak-ng, \
+hunspell-en-us"""
 # Suggests: x264 and a52 (not needed to play), ICE for WebKit builds that
-# have WebRTC, a speech backend for speechSynthesis, a Secret Service.
+# have WebRTC, Speech Dispatcher (spd-say fallback for Read to Me), a Secret Service.
 suggests = """\
 gstreamer1.0-plugins-ugly, \
 gstreamer1.0-nice, \
 speech-dispatcher, \
+speech-dispatcher-espeak-ng, \
 gnome-keyring | kwalletmanager | keepassxc"""
 provides = "www-browser, gnome-www-browser"
 maintainer-scripts = "@ROOT@/packaging/debian/maintainer-scripts"
@@ -72,15 +74,15 @@ maintainer-scripts = "@ROOT@/packaging/debian/maintainer-scripts"
 changelog = "changelog"
 # Everything under /etc is a conffile (cargo-deb does that by itself; listed
 # so it is explicit): an admin's edit to the AppArmor profile survives upgrades.
-conf-files = ["/etc/apparmor.d/copper"]
+conf-files = ["/etc/apparmor.d/asx-satellite"]
 assets = [
-  ["target/release/copper", "usr/bin/", "755"],
-  ["@ROOT@/packaging/share/com.copperbrowser.Copper.desktop", "usr/share/applications/", "644"],
-  ["@ROOT@/packaging/share/com.copperbrowser.Copper.metainfo.xml", "usr/share/metainfo/", "644"],
-  ["@ROOT@/packaging/icons/com.copperbrowser.Copper.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
-  ["@ROOT@/packaging/icons/hicolor/64x64/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
-  ["@ROOT@/packaging/icons/hicolor/128x128/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
-  ["@ROOT@/packaging/icons/hicolor/256x256/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
-  ["@ROOT@/packaging/icons/hicolor/512x512/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
-  ["@ROOT@/packaging/debian/copper.apparmor", "etc/apparmor.d/copper", "644"],
+  ["target/release/asx-satellite", "usr/bin/", "755"],
+  ["@ROOT@/packaging/share/com.alison.ASX.desktop", "usr/share/applications/", "644"],
+  ["@ROOT@/packaging/share/com.alison.ASX.metainfo.xml", "usr/share/metainfo/", "644"],
+  ["@ROOT@/packaging/icons/com.copperbrowser.Copper.svg", "usr/share/icons/hicolor/scalable/apps/com.alison.ASX.svg", "644"],
+  ["@ROOT@/packaging/icons/hicolor/64x64/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/64x64/apps/com.alison.ASX.png", "644"],
+  ["@ROOT@/packaging/icons/hicolor/128x128/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/128x128/apps/com.alison.ASX.png", "644"],
+  ["@ROOT@/packaging/icons/hicolor/256x256/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/256x256/apps/com.alison.ASX.png", "644"],
+  ["@ROOT@/packaging/icons/hicolor/512x512/apps/com.copperbrowser.Copper.png", "usr/share/icons/hicolor/512x512/apps/com.alison.ASX.png", "644"],
+  ["@ROOT@/packaging/debian/copper.apparmor", "etc/apparmor.d/asx-satellite", "644"],
 ]

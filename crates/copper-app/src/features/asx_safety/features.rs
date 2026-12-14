@@ -59,12 +59,24 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         "ASX new-tab page instead of blank",
     ),
     (
+        keys::FEATURE_HOME_BUTTON,
+        true,
+        "Tabs",
+        "Home button left of Back / Forward / Reload (opens new-tab / blank)",
+    ),
+    (
         keys::FEATURE_VIMIUM,
         true,
         "Tabs",
         "Vim-style tab keys (Alt+J/K next/prev, Alt+T new, Alt+X close)",
     ),
     // ── Containers (whole-space / Form-scoped) ───────────────────────────
+    (
+        keys::FEATURE_REMEMBER_CONTAINERS,
+        true,
+        "Containers",
+        "Remember Containers — restore tabs/containers on next launch (off → empty start; Crash Recovery toast still available)",
+    ),
     (
         keys::FEATURE_SESSIONS,
         true,
@@ -175,7 +187,7 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         true, // deterministic extractive (fread --summary); no LLM
         "Research",
         // Current-tab extractive summary (TF-IDF + position). No network.
-        // "Summarize Site…" stays greyed (sitemap fetch parked).
+        // "Summarize Site" stays greyed (sitemap fetch parked).
         "Summarize this page — source-grounded extractive passages + top terms (local, no LLM)",
     ),
     (
@@ -236,6 +248,12 @@ pub fn ensure_defaults(shell: &Shell) {
         }
         if s.get(keys::AUTO_SAVE_INTERVAL).is_none() {
             s.set(keys::AUTO_SAVE_INTERVAL, 30.0);
+        }
+        if s.get(keys::RESTORE_LOAD).is_none() {
+            s.set(keys::RESTORE_LOAD, "active");
+        }
+        if s.get(keys::RESTORE_LOAD_N).is_none() {
+            s.set(keys::RESTORE_LOAD_N, 3.0);
         }
     });
 }

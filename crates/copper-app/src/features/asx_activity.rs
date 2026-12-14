@@ -9,6 +9,7 @@ use crate::actions::{
 };
 use crate::features::asx_safety;
 use crate::features::panels;
+use crate::features::settings;
 use crate::features::ui;
 use crate::shell::Shell;
 use copper_core::settings::keys;
@@ -229,13 +230,42 @@ fn reset_activity_for_tab(shell: &Shell, id: &TabId) {
         shell.toast("No site to reset");
         return;
     };
-    match reset_domain(&domain) {
-        Ok(()) => {
-            shell.toast(&format!("Activity cleared for {domain}"));
-            refresh_panel_if_open(shell);
-        }
-        Err(e) => shell.toast(&format!("Reset failed: {e}")),
-    }
+    ask_reset_domain(shell, &domain);
+}
+
+fn ask_reset_domain(shell: &Shell, domain: &str) {
+    let d = domain.to_string();
+    settings::confirm(
+        shell,
+        &format!("Reset activity for {domain}?"),
+        &format!(
+            "Deletes today’s local time counter for {domain} (and any alert/block stub for that site today). History, cookies, and bookmarks stay. This can’t be undone."
+        ),
+        "Reset Activity",
+        move |s| match reset_domain(&d) {
+            Ok(()) => {
+                s.toast(&format!("Activity cleared for {d}"));
+                refresh_panel_if_open(s);
+            }
+            Err(e) => s.toast(&format!("Reset failed: {e}")),
+        },
+    );
+}
+
+fn ask_clear_today(shell: &Shell, after: impl Fn(&Shell) + 'static) {
+    settings::confirm(
+        shell,
+        "Clear today’s activity?",
+        "Deletes every site’s local time counter for today (and today’s alert/block stubs). History, cookies, bookmarks, and passwords stay. This can’t be undone.",
+        "Clear Today",
+        move |s| match clear_today() {
+            Ok(()) => {
+                s.toast("Today's activity cleared");
+                after(s);
+            }
+            Err(e) => s.toast(&format!("Clear failed: {e}")),
+        },
+    );
 }
 
 fn refresh_panel_if_open(shell: &Shell) {
@@ -377,7 +407,7 @@ impl ActivityPanel {
         let count = ui::count("");
         count.set_hexpand(true);
         frame.foot.append(&count);
-        let clear = ui::pill("Clear today", false);
+        let clear = ui::pill_danger("Clear today");
         clear.add_css_class("danger");
         frame.foot.append(&clear);
         panels::escape_closes(shell, &frame.root);
@@ -392,13 +422,8 @@ impl ActivityPanel {
         let p = panel.clone();
         clear.connect_clicked(move |_| {
             let Some(s) = weak.upgrade() else { return };
-            match clear_today() {
-                Ok(()) => {
-                    s.toast("Today's activity cleared");
-                    p.draw(&s);
-                }
-                Err(e) => s.toast(&format!("Clear failed: {e}")),
-            }
+            let p = p.clone();
+            ask_clear_today(&s, move |shell| p.draw(shell));
         });
 
         let root = panel.frame.root.clone().upcast();
@@ -441,13 +466,23 @@ impl ActivityPanel {
             let d = domain.clone();
             reset.connect_clicked(move |_| {
                 let Some(s) = weak.upgrade() else { return };
-                match reset_domain(&d) {
-                    Ok(()) => {
-                        s.toast(&format!("Cleared {d}"));
-                        p.draw(&s);
-                    }
-                    Err(e) => s.toast(&format!("Reset failed: {e}")),
-                }
+                let p = p.clone();
+                let domain = d.clone();
+                settings::confirm(
+                    &s,
+                    &format!("Reset activity for {domain}?"),
+                    &format!(
+                        "Deletes today’s local time counter for {domain}. History, cookies, and bookmarks stay. This can’t be undone."
+                    ),
+                    "Reset Activity",
+                    move |shell| match reset_domain(&domain) {
+                        Ok(()) => {
+                            shell.toast(&format!("Cleared {domain}"));
+                            p.draw(shell);
+                        }
+                        Err(e) => shell.toast(&format!("Reset failed: {e}")),
+                    },
+                );
             });
             r.end.append(&reset);
             list.append(&r.row);

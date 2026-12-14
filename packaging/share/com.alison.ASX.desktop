@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Alison Scorpion Satellite
+GenericName=Alison Scorpion Browser
+Comment=Just 30 MB. Alison Scorpion Satellite — WebKitGTK browser with deterministic reasoning
+Keywords=web;browser;internet;www;asx;alison;scorpion;satellite;
+Exec=/home/alice/.local/bin/asx-satellite-csd %U
+Icon=com.alison.ASX
+Terminal=false
+StartupNotify=true
+StartupWMClass=asx-satellite
+Categories=Network;WebBrowser;
+Recommends=hunspell-en-us;espeak-ng;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

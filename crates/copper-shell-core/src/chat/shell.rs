@@ -83,6 +83,30 @@ impl<P: Platform> ChatHost for ShellChat<P> {
         }
     }
 
+    fn set_router_model(&self, model: &str) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let model = model.trim();
+        if model.is_empty() {
+            return;
+        }
+        let mut keys = shell
+            .store()
+            .load::<IntelligenceKeys>()
+            .map(|l| l.value)
+            .unwrap_or_default();
+        keys.router_model = Some(model.into());
+        let mut map = keys.router_models.take().unwrap_or_default();
+        for t in ["haiku", "sonnet", "opus"] {
+            map.insert(t.into(), model.into());
+        }
+        keys.router_models = Some(map);
+        if let Err(e) = shell.store().save(&keys) {
+            tracing::warn!(target: "copper::agent", "intelligence.json: {e}");
+        }
+    }
+
     fn config(&self) -> ChatConfig {
         self.shell
             .upgrade()

@@ -49,6 +49,7 @@ pub fn register(shell: &Shell) {
             "Save Containers Now",
             "document-save-symbolic",
             |s| {
+                // Explicit Save always writes — even when Remember Containers is off.
                 store::autosave_all(s);
                 s.toast("Containers saved");
             },
@@ -62,7 +63,15 @@ pub fn register(shell: &Shell) {
 /// Hook into safety-net debounce + exit flush; seed disk for every open container.
 fn start_autosave(shell: &Shell) {
     // write_default_now / mark_clean_shutdown (tab changes, quit, close).
-    asx_safety::set_extra_flush(|s| store::autosave_all(s));
+    asx_safety::set_extra_flush(|s| {
+        if asx_safety::feature_on(s, keys::FEATURE_REMEMBER_CONTAINERS) {
+            store::autosave_all(s);
+        }
+    });
     // Brand-new containers get a file immediately (SpacesChanged also flushes).
-    store::autosave_all(shell);
+    if asx_safety::feature_on(shell, keys::FEATURE_REMEMBER_CONTAINERS) {
+        store::autosave_all(shell);
+    }
+    // Launch restore: Copper left everything asleep but active; wake per policy.
+    crate::features::asx_restore_load::apply_after_launch(shell);
 }

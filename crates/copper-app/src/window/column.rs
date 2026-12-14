@@ -247,9 +247,9 @@ impl Column {
         let tabs_pane: gtk::Widget = body_handle.clone().upcast();
         widget.append(&body_handle);
 
-        // Foot: status left (scorpion + VPN + name); container tools
-        // (Container Note, Search) then engagement (door | reopen | menu).
-        // Tab tools (Notes / Zoom / Read / Incognito) live on the top strip.
+        // Foot: status left (scorpion + VPN + name); chips include Aa
+        // immediately left of New Container +; container tools (Note,
+        // Search); TTS; then engagement (door | reopen | menu).
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         foot.add_css_class("column-foot");
         let active_ind = crate::features::asx_connectivity::active_mark(shell);
@@ -299,6 +299,10 @@ impl Column {
                 "win.search-all-tabs",
             ));
         }
+        // Idle: one speaker. Playing/paused: pause (or play) + stop.
+        // Extra transport lives in the audio modal (long-press the speaker).
+        foot.append(&crate::features::asx_tts::tts_button(shell));
+        foot.append(&crate::features::asx_tts::tts_stop_button(shell));
         foot.append(&crate::features::door(shell));
         let reopen = gtk::Button::from_icon_name("edit-undo-symbolic");
         reopen.add_css_class("foot-button");
@@ -561,6 +565,7 @@ impl Column {
         self.reopen
             .set_sensitive(shell.browser().has_closed_in_space(&space));
         crate::features::asx_safety::refresh_incognito_foot(shell);
+        crate::window::tabs::refresh_active_pin(shell);
     }
 
     /// The space header and the chips.
@@ -623,6 +628,7 @@ impl Column {
         self.reopen
             .set_sensitive(shell.browser().has_closed_in_space(&space_id));
         crate::features::asx_safety::refresh_incognito_foot(shell);
+        crate::window::tabs::refresh_active_pin(shell);
     }
 
     /// Every row and pin, from scratch.
@@ -1087,7 +1093,7 @@ fn pin_slot() -> gtk::Box {
     slot
 }
 
-/// A favourite: a soft square with the site's mark.
+/// A favourite: a soft square with the site's mark + unpin affordance.
 fn pin_square(shell: &Shell, t: &TabView) -> Row {
     let root = tabs::focusable_button(gtk::Orientation::Horizontal, 0);
     root.add_css_class("pin");
@@ -1097,7 +1103,15 @@ fn pin_square(shell: &Shell, t: &TabView) -> Row {
     mark.set_halign(gtk::Align::Center);
     mark.set_valign(gtk::Align::Center);
     mark.set_hexpand(true);
-    root.append(&mark);
+    let overlay = gtk::Overlay::new();
+    overlay.set_hexpand(true);
+    overlay.set_child(Some(&mark));
+    let unpin = tabs::pin_toggle_button(&t.id, true);
+    unpin.add_css_class("pin-square-btn");
+    unpin.set_halign(gtk::Align::End);
+    unpin.set_valign(gtk::Align::Start);
+    overlay.add_overlay(&unpin);
+    root.append(&overlay);
     let title = gtk::Label::new(None);
     let badge = gtk::Image::new();
     tabs::wire_activation(shell, root.upcast_ref(), &t.id);

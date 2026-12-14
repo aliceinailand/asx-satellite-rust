@@ -24,9 +24,7 @@ use super::host::Host;
 use super::oauth::Outcome;
 use crate::shell::Shell;
 use copper_cloud::addons::{AddonSync, HttpFetcher, SyncStatus};
-use copper_core::addons::bridge::{
-    AgentCall, BridgeError, Fetcher, Identity, PageInfo, agent_unavailable_state,
-};
+use copper_core::addons::bridge::{AgentCall, BridgeError, Fetcher, Identity, PageInfo};
 use copper_core::addons::{
     ActiveAddon, AddonState, AddonStore, BRIDGE_JS, BridgeHost, Capability, Context, Platform,
     SlotId, handle_message,
@@ -441,6 +439,18 @@ pub fn dispatch(active: &Active, text: String, host: Host, done: impl FnOnce(Str
 struct CoreHost(Host);
 
 impl BridgeHost for CoreHost {
+    fn available(&self) -> Vec<Capability> {
+        vec![
+            Capability::Identity,
+            Capability::Storage,
+            Capability::Fetch,
+            Capability::Oauth,
+            Capability::OpenUrl,
+            Capability::Page,
+            Capability::Agent,
+        ]
+    }
+
     fn identity(&self) -> impl std::future::Future<Output = Option<Identity>> {
         let id = crate::cloud::get().and_then(|c| copper_cloud::addons::identity(&c.client));
         async move { id }
@@ -489,13 +499,24 @@ impl BridgeHost for CoreHost {
     }
 
     async fn agent_state(&self) -> Value {
-        agent_unavailable_state()
+        super::host::on_main(|_| crate::agents::native_chat::state())
+            .await
+            .unwrap_or_else(|| {
+                serde_json::json!({
+                    "available": false,
+                    "busy": false,
+                    "models": [],
+                    "model": null,
+                    "items": []
+                })
+            })
     }
 
-    async fn agent_call(&self, _call: AgentCall) -> Result<Value, BridgeError> {
-        Err(BridgeError::unavailable(
-            "Alison Scorpion Satellite has no native agent yet",
-        ))
+    async fn agent_call(&self, call: AgentCall) -> Result<Value, BridgeError> {
+        match super::host::on_main(move |_| crate::agents::native_chat::call(call)).await {
+            Some(r) => r,
+            None => Err(BridgeError::unavailable("the window has closed")),
+        }
     }
 }
 

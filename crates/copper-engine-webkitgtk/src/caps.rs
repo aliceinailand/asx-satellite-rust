@@ -76,6 +76,12 @@ pub(crate) fn enable(settings: &Settings) {
     settings.set_enable_webrtc(true);
     settings.set_enable_media_stream(true);
     settings.set_enable_encrypted_media(true);
+    // Inline media (Shorts / embeds). WebsitePolicies in asx_youtube still
+    // set Allow for YouTube; this clears the global gesture gate so
+    // cross-origin Shorts iframes can autoplay after scroll (a11y can
+    // turn the gesture gate back on via Block autoplay).
+    settings.set_media_playback_allows_inline(true);
+    settings.set_media_playback_requires_user_gesture(false);
     FEATURES.with(|f| {
         if let Some(feature) = f.get(WEB_AUTHN).filter(|w| usable(w)) {
             settings.set_feature_enabled(feature, true);

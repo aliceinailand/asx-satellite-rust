@@ -151,10 +151,12 @@ pub fn endpoint(router_url: &str) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    Some(format!(
-        "{}/v1/chat/completions",
-        url.as_str().trim_end_matches('/')
-    ))
+    let base = url.as_str().trim_end_matches('/');
+    // Accept either `http://host:11434` or `…/v1` without doubling the path.
+    let root = base
+        .strip_suffix("/v1")
+        .unwrap_or(base);
+    Some(format!("{root}/v1/chat/completions"))
 }
 
 /// One chat-completions body (`Router.body` with `.rolling` marks for a

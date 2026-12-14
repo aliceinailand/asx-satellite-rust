@@ -71,6 +71,15 @@ pub mod keys {
     pub const AUTOCORRECT: &str = "autocorrect";
     /// One-time toast when spell check is on but no en_US dictionary is installed.
     pub const SPELL_DICT_TOAST_SHOWN: &str = "spell_check.dict_toast_shown";
+    /// Read to Me: after pause, resume from the pause point (true) or restart from the selection start (false).
+    pub const TTS_RESUME_AFTER_PAUSE: &str = "tts.resume_after_pause";
+    /// Piper voice id (onnx stem), e.g. `en_GB-cori-medium`. Default British female.
+    pub const TTS_PIPER_VOICE: &str = "tts.piper_voice";
+    /// Read to Me speaking rate multiplier. `1.0` = normal. Typical range `0.5`–`2.0`.
+    pub const TTS_SPEED: &str = "tts.speed";
+    /// When true, only one Alison Scorpion Satellite process; a second launch
+    /// focuses the existing window (GApplication unique). Default false.
+    pub const SINGLE_INSTANCE: &str = "app.single_instance";
     /// `h12` | `h24` | `h48` | `never`. Default `h24`.
     pub const SECTIONS_ARCHIVE: &str = "sections.archive";
     /// `zoom.<host>`: a site's zoom (number; absent = 100%; Mac
@@ -83,6 +92,9 @@ pub mod keys {
     pub const SEARCH_ENGINE: &str = "search.engine";
     /// Linux only: custom search URL template (`{q}` or `%s`) when engine is `custom`.
     pub const SEARCH_CUSTOM_URL: &str = "search.custom_url";
+    /// Brave Search API subscription token (`X-Subscription-Token`). Prefer
+    /// env `BRAVE_SEARCH_API_KEY` when set. Never log the value.
+    pub const BRAVE_SEARCH_API_KEY: &str = "search.brave_api_key";
 
     // ASX Satellite feature toggles (flat keys; nested `features` object also accepted).
     pub const FEATURE_SESSIONS: &str = "features.sessions";
@@ -100,6 +112,15 @@ pub mod keys {
     pub const FEATURE_INCOGNITO: &str = "features.incognito";
     pub const FEATURE_PAGE_TOOLS: &str = "features.page_tools";
     pub const FEATURE_HIBERNATION: &str = "features.hibernation";
+    /// Persist containers/tabs across launches (`session.json` + silent
+    /// container autosave). Default true. When false, quit leaves an empty
+    /// session; Crash Recovery can still offer a restore toast.
+    pub const FEATURE_REMEMBER_CONTAINERS: &str = "features.remember_containers";
+    /// On restore load policy when Startup Hibernation is on:
+    /// `active` | `adjacent` | `all` | `first_n`. Default `active`.
+    pub const RESTORE_LOAD: &str = "session.restore_load";
+    /// How many tabs to wake when [`RESTORE_LOAD`] is `first_n`. Default 3.
+    pub const RESTORE_LOAD_N: &str = "session.restore_load_n";
     /// Strip tracking query params (utm_, fbclid, gclid, …) on navigate.
     pub const FEATURE_CLEAR_URLS: &str = "features.clear_urls";
     /// Screenshot (Full Page / Visible × PNG / JPG / PDF). Legacy key kept.
@@ -118,6 +139,8 @@ pub mod keys {
     pub const FEATURE_DARK_READER: &str = "features.dark_reader";
     /// Custom new-tab page (clock + last session hint).
     pub const FEATURE_NEWTAB: &str = "features.newtab";
+    /// Show Home in the nav chrome (left of Back). Default on.
+    pub const FEATURE_HOME_BUTTON: &str = "features.home_button";
     /// Vimium-style keyboard shortcuts for tabs.
     pub const FEATURE_VIMIUM: &str = "features.vimium";
     /// Cloudflare WARP / free VPN per container (Compatibility Container).
