@@ -123,6 +123,14 @@ pub fn register(shell: &Shell) {
     asx_youtube::register(shell);
     asx_file_drop::register(shell);
     asx_crash_report::register(shell);
+    crate::window::tabs::watch_focus(shell);
+    // Drive idle sleep from RAM heuristics when the user has not set sleep.after.
+    if shell.settings().number(keys::SLEEP_AFTER).is_none() {
+        let hibernate_ms = auto_optimize::auto_configure().hibernate_after_ms as f64 / 1000.0;
+        shell.update_settings(|st| {
+            st.set(keys::SLEEP_AFTER, hibernate_ms);
+        });
+    }
     asx_text_panel::register(shell);
     crate::window::tab_rendezvous::start(shell);
     page_actions(shell);
@@ -202,6 +210,10 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                 {
                     asx_newtab::on_drag_message(&shell, &body);
                 }
+                PageEvent::Title(_) => {
+                    // Keep user custom titles sticky across page `<title>` updates.
+                    tab_rename::reapply_if_custom(&shell, &tab);
+                }
                 PageEvent::Load(LoadState::Started { .. }) => reader::forget(&tab),
                 PageEvent::Load(LoadState::Committed { .. }) => {
                     curtain::navigated(&shell, &tab);
@@ -214,6 +226,7 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                 }
                 PageEvent::Load(LoadState::Finished { .. }) => {
                     asx_speculative::record_visit(&shell, &tab);
+                    crate::window::tabs::restore_scroll_if_waking(&shell, &tab);
                     if let Some(page) = shell.ensure_page(&tab) {
                         asx_waf::on_load_finished(&shell, &tab, &page);
                         asx_session_stats::on_load_finished(&shell, &tab, &page);

@@ -12,6 +12,16 @@ use copper_core::TabId;
 use gtk4::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
+use libadwaita::prelude::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use crate::shell::{GtkShell, Shell};
+
+thread_local! {
+    /// Per-tab rename state (custom title + undo history). Survives page title events.
+    static RENAMES: RefCell<HashMap<String, TabRename>> = RefCell::new(HashMap::new());
+}
 
 /// Custom title state for a Tab.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -165,13 +175,146 @@ pub fn migrate_snapshot_v4_to_v5(snapshot: &serde_json::Value) -> serde_json::Va
 }
 
 /// Show GTK4 rename dialog for a tab.
-/// 
+///
 /// Called from the tab context menu → "Edit Title…"
-/// Shows a dialog for user to enter new title.
-pub fn show_rename_dialog(tab_id: &TabId, window: &libadwaita::ApplicationWindow) {
-    // For now, just log the action. Full integration with the rename state
-    // machine will be implemented in Phase 5.1.
-    eprintln!("TODO: Rename tab {} from menu", tab_id.0);
+pub fn show_rename_dialog(shell: &Shell, tab_id: &TabId) {
+    let current = shell
+        .browser()
+        .tab(tab_id)
+        .map(|t| t.title.clone())
+        .unwrap_or_default();
+    let prefill = RENAMES.with(|m| {
+        m.borrow()
+            .get(&tab_id.0)
+            .and_then(|r| r.custom_title.clone())
+            .unwrap_or(current.clone())
+    });
+
+    let dialog = adw::AlertDialog::new(
+        Some("Edit Title"),
+        Some("Custom title stays until you restore the page title."),
+    );
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("restore", "Restore Original");
+    dialog.add_response("rename", "Rename");
+    dialog.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("rename"));
+    dialog.set_close_response("cancel");
+
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some("Tab title"));
+    entry.set_text(&prefill);
+    entry.select_region(0, -1);
+    entry.set_activates_default(true);
+    dialog.set_extra_child(Some(&entry));
+
+    let weak = shell.downgrade();
+    let tid = tab_id.clone();
+    let page_title = current;
+    dialog.connect_response(None, move |_, response| {
+        let Some(s) = weak.upgrade() else { return };
+        match response {
+            "rename" => {
+                let text = entry.text().trim().to_string();
+                if text.is_empty() {
+                    s.toast("Title cannot be empty");
+                    return;
+                }
+                let ok = RENAMES.with(|m| {
+                    let mut map = m.borrow_mut();
+                    let state = map.entry(tid.0.clone()).or_insert_with(|| {
+                        TabRename::new(&page_title)
+                    });
+                    if state.original_title.is_empty() {
+                        state.original_title = page_title.clone();
+                    }
+                    state.rename(&text)
+                });
+                match ok {
+                    Ok(()) => {
+                        s.browser_mut().set_title(&tid, &text);
+                        s.flush();
+                        s.toast("Title updated");
+                    }
+                    Err(e) => s.toast(&e),
+                }
+            }
+            "restore" => {
+                RENAMES.with(|m| {
+                    if let Some(state) = m.borrow_mut().get_mut(&tid.0) {
+                        state.restore_original();
+                    } else {
+                        m.borrow_mut().remove(&tid.0);
+                    }
+                });
+                let restore_to = if page_title.is_empty() {
+                    "Untitled".to_string()
+                } else {
+                    page_title.clone()
+                };
+                s.browser_mut().set_title(&tid, &restore_to);
+                s.flush();
+                s.toast("Title restored");
+            }
+            _ => {}
+        }
+    });
+    dialog.present(Some(shell.window()));
+}
+
+/// Re-apply a custom title after the page emits its own `<title>` (keeps rename sticky).
+pub fn reapply_if_custom(shell: &Shell, tab_id: &TabId) {
+    let custom = RENAMES.with(|m| {
+        m.borrow()
+            .get(&tab_id.0)
+            .and_then(|r| r.custom_title.clone())
+    });
+    if let Some(title) = custom {
+        let current = shell
+            .browser()
+            .tab(tab_id)
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
+        if current != title {
+            shell.browser_mut().set_title(tab_id, &title);
+            shell.flush();
+        }
+    }
+}
+
+/// Ctrl+Z on a tab row: revert to the previous custom title.
+pub fn undo_title(shell: &Shell, tab_id: &TabId) {
+    let page_title = shell
+        .browser()
+        .tab(tab_id)
+        .map(|t| t.title.clone())
+        .unwrap_or_default();
+    let next = RENAMES.with(|m| {
+        let mut map = m.borrow_mut();
+        let state = map.get_mut(&tab_id.0)?;
+        if !state.has_custom_title() && state.title_history.is_empty() {
+            return None;
+        }
+        state.undo_rename();
+        Some(if let Some(custom) = &state.custom_title {
+            custom.clone()
+        } else if !state.original_title.is_empty() {
+            state.original_title.clone()
+        } else {
+            state.display_title(&page_title)
+        })
+    });
+    let Some(title) = next else { return };
+    shell.browser_mut().set_title(tab_id, &title);
+    shell.flush();
+    shell.toast("Title undone");
+}
+
+/// Drop rename state when a tab is closed.
+pub fn forget(tab_id: &TabId) {
+    RENAMES.with(|m| {
+        m.borrow_mut().remove(&tab_id.0);
+    });
 }
 
 #[cfg(test)]

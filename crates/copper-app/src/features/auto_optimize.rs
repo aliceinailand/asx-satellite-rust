@@ -43,6 +43,12 @@ impl Default for MemorySettings {
 ///
 /// # Returns
 /// A `MemorySettings` struct with auto-configured values.
+/// Throttle / hibernate delays in milliseconds from RAM heuristics.
+pub fn auto_thresholds_ms() -> (u64, u64) {
+    let s = auto_configure();
+    (s.throttle_after_ms as u64, s.hibernate_after_ms as u64)
+}
+
 pub fn auto_configure() -> MemorySettings {
     let total_ram_gb = read_total_ram_gb().unwrap_or(8);
     

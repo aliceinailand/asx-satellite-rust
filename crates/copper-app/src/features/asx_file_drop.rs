@@ -206,6 +206,31 @@ fn validate_drop(path: &Path) -> Result<DropValidation, DropRejection> {
     })
 }
 
+fn maybe_fms_ingest(shell: &Shell, path: &Path) {
+    if !crate::features::dnd::is_fms_whitelisted(path) {
+        return;
+    }
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let path = path.to_path_buf();
+    let weak = shell.downgrade();
+    glib::spawn_future_local(async move {
+        match crate::features::fms::fms_ingest(&path).await {
+            Ok(_) => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast(&format!("Added to FMS: {filename}"));
+                }
+            }
+            Err(e) => {
+                eprintln!("FileDrop: FMS ingest failed: {e}");
+            }
+        }
+    });
+}
+
 /// Async I/O task: defer file read + base64 encoding to background thread.
 /// Called after the drop handler returns, so GTK regains control quickly.
 fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &DropValidation) {
@@ -240,6 +265,7 @@ fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &Drop
         match rx.recv() {
             Ok(Ok(payload)) => {
                 if let Some(shell) = weak_shell.upgrade() {
+                    maybe_fms_ingest(&shell, &path);
                     inject(&shell, &page, &payload);
                 }
             }

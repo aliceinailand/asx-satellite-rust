@@ -109,7 +109,6 @@ impl TopBar {
                 "win.toggle-star",
             ));
         }
-        bar.append(&crate::features::asx_youtube::media_strip(shell));
         bar.append(&crate::features::asx_workspace::action_icon(
             "zoom-out-symbolic",
             "Zoom Out",

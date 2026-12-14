@@ -14,6 +14,9 @@ use std::time::Duration;
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
 
+/// Soft/hard actions skip these tab ids (YouTube / playing audio).
+type ExemptSet = Arc<Mutex<HashSet<u32>>>;
+
 /// Configuration for the memory monitor.
 #[derive(Debug, Clone)]
 pub struct MemoryMonitorConfig {
@@ -21,7 +24,8 @@ pub struct MemoryMonitorConfig {
     pub poll_interval: Duration,
     /// Soft limit: trigger reload (default: 676 MiB)
     pub soft_limit_kb: u64,
-    /// Hard limit: SIGKILL the process (default: 4096 MiB)
+    /// Hard limit: SIGKILL the process (default: 8192 MiB). Never used on
+    /// YouTube watch/shorts or tabs that are playing audio.
     pub hard_limit_kb: u64,
 }
 
@@ -30,9 +34,7 @@ impl Default for MemoryMonitorConfig {
         Self {
             poll_interval: Duration::from_secs(5),
             soft_limit_kb: 676 * 1024,   // 676 MiB (soft: reload page)
-            hard_limit_kb: 4096 * 1024,  // 4 GiB (hard: kill process)
-                                         // Video playback with GPU decode can legitimately use 2-4 GiB.
-                                         // Soft limit at 676 MiB will still trigger reloads before it gets this high.
+            hard_limit_kb: 8192 * 1024,  // 8 GiB (hard: kill runaway non-exempt process)
         }
     }
 }
@@ -47,6 +49,8 @@ pub enum MonitorEvent {
     HardLimit { tab_id: u32, pid: i32, rss_mb: u64 },
     /// Process died unexpectedly
     ProcessDied { tab_id: u32, pid: i32 },
+    /// Exempt tab (YouTube / audio) is over the soft limit — toast only, never kill.
+    HighMemory { tab_id: u32, pid: i32, rss_mb: u64 },
 }
 
 /// Memory event (old name for compat; external code may use this)
@@ -61,17 +65,22 @@ pub struct MemoryMonitor {
     tx: Option<Sender<MonitorEvent>>,
     /// tab_id → web_process_pid (integers only, completely Send + Copy)
     pid_map: Arc<Mutex<HashMap<u32, i32>>>,
+    exempt: ExemptSet,
 }
 
 /// A handle to the running memory monitor, shared across threads.
 /// Use this to register and unregister tabs for memory tracking.
 pub struct MemoryMonitorHandle {
     pid_map: Arc<Mutex<HashMap<u32, i32>>>,
+    exempt: ExemptSet,
 }
 
 impl Clone for MemoryMonitorHandle {
     fn clone(&self) -> Self {
-        Self { pid_map: Arc::clone(&self.pid_map) }
+        Self {
+            pid_map: Arc::clone(&self.pid_map),
+            exempt: Arc::clone(&self.exempt),
+        }
     }
 }
 
@@ -88,15 +97,48 @@ impl MemoryMonitorHandle {
         if let Ok(mut map) = self.pid_map.lock() {
             map.remove(&tab_id);
         }
+        if let Ok(mut set) = self.exempt.lock() {
+            set.remove(&tab_id);
+        }
+    }
+
+    /// Mark a tracked tab as exempt from soft reload / hard kill (YouTube, audio).
+    pub fn set_exempt(&self, tab_id: u32, exempt: bool) {
+        if let Ok(mut set) = self.exempt.lock() {
+            if exempt {
+                set.insert(tab_id);
+            } else {
+                set.remove(&tab_id);
+            }
+        }
+    }
+
+    /// Replace the full exemption set (called from UI refresh).
+    pub fn replace_exemptions(&self, ids: HashSet<u32>) {
+        if let Ok(mut set) = self.exempt.lock() {
+            *set = ids;
+        }
+    }
+
+    pub fn is_exempt(&self, tab_id: u32) -> bool {
+        self.exempt
+            .lock()
+            .map(|s| s.contains(&tab_id))
+            .unwrap_or(false)
     }
 }
 
 impl MemoryMonitor {
-    pub fn new(config: MemoryMonitorConfig, tx: Sender<MonitorEvent>, pid_map: Arc<Mutex<HashMap<u32, i32>>>) -> Self {
+    pub fn new(
+        config: MemoryMonitorConfig,
+        tx: Sender<MonitorEvent>,
+        pid_map: Arc<Mutex<HashMap<u32, i32>>>,
+    ) -> Self {
         Self {
             config,
             tx: Some(tx),
             pid_map,
+            exempt: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -108,6 +150,7 @@ impl MemoryMonitor {
         let tx = self.tx.take().expect("tx consumed");
         let pid_map = Arc::clone(&self.pid_map);
         let pid_map_bg = Arc::clone(&pid_map);
+        let exempt_bg = Arc::clone(&self.exempt);
 
         // Spawn background thread (background init moved to shell.rs)
         std::thread::spawn(move || {
@@ -120,6 +163,9 @@ impl MemoryMonitor {
                 let snapshot: Vec<(u32, i32)> = {
                     let map = pid_map_bg.lock().unwrap();
                     map.iter().map(|(k, v)| (*k, *v)).collect()
+                };
+                let exempt_snap: HashSet<u32> = {
+                    exempt_bg.lock().unwrap().clone()
                 };
 
                 for (tab_id, pid) in &snapshot {
@@ -134,6 +180,22 @@ impl MemoryMonitor {
 
                     let total_kb = rss_kb + gtt_kb;
                     let total_mb = total_kb / 1024;
+
+                    if exempt_snap.contains(tab_id) {
+                        // YouTube / audio: warn + toast, never reload or SIGKILL.
+                        if total_kb > config.soft_limit_kb {
+                            eprintln!(
+                                "[memory-monitor] Tab {} (PID {}): {} MiB — exempt (YouTube/audio). Not killing.",
+                                tab_id, pid, total_mb
+                            );
+                            let _ = tx.send(MonitorEvent::HighMemory {
+                                tab_id: *tab_id,
+                                pid: *pid,
+                                rss_mb: total_mb,
+                            });
+                        }
+                        continue;
+                    }
 
                     if total_kb > config.hard_limit_kb {
                         // HARD LIMIT: kill the web process. WebKit auto-restarts it.
@@ -161,7 +223,10 @@ impl MemoryMonitor {
             }
         });
 
-        MemoryMonitorHandle { pid_map }
+        MemoryMonitorHandle {
+            pid_map,
+            exempt: self.exempt,
+        }
     }
 }
 
@@ -297,7 +362,7 @@ mod tests {
     fn test_config_defaults() {
         let config = MemoryMonitorConfig::default();
         assert_eq!(config.soft_limit_kb, 676 * 1024);
-        assert_eq!(config.hard_limit_kb, 4096 * 1024);  // 4 GiB to allow video playback
+        assert_eq!(config.hard_limit_kb, 8192 * 1024);  // 8 GiB; exempt YouTube/audio never hit this
         assert_eq!(config.poll_interval, Duration::from_secs(5));
     }
 
@@ -321,19 +386,27 @@ mod tests {
     #[test]
     fn test_handle_track_untrack() {
         let pid_map = Arc::new(Mutex::new(HashMap::new()));
-        let handle = MemoryMonitorHandle { pid_map: Arc::clone(&pid_map) };
-        
+        let exempt = Arc::new(Mutex::new(HashSet::new()));
+        let handle = MemoryMonitorHandle {
+            pid_map: Arc::clone(&pid_map),
+            exempt: Arc::clone(&exempt),
+        };
+
         handle.track(1, 1234);
         {
             let map = pid_map.lock().unwrap();
             assert_eq!(map.get(&1), Some(&1234));
         }
-        
+
+        handle.set_exempt(1, true);
+        assert!(handle.is_exempt(1));
+
         handle.untrack(1);
         {
             let map = pid_map.lock().unwrap();
             assert!(!map.contains_key(&1));
         }
+        assert!(!handle.is_exempt(1));
     }
 }
 

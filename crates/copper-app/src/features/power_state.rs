@@ -12,7 +12,9 @@
 //! - Currently loading
 
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::Instant;
 
 /// Tab power state.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -85,33 +87,68 @@ pub fn cancel_timer(timer: &mut TabTimer) {
     timer.started_at = Instant::now();
 }
 
-/// Hibernate a tab: save session and destroy WebView.
-pub fn hibernate_tab(tab_index: usize) -> Result<SessionState, String> {
-    // TODO: Capture WebView state via WebKit API
-    // - webkit_web_view_get_uri()
-    // - webkit_web_view_get_title()
-    // - webkit_web_view_get_scroll_position()
-    // - Save form data if present
-    
+thread_local! {
+    static SESSIONS: RefCell<HashMap<String, SessionState>> = RefCell::new(HashMap::new());
+}
+
+/// JS that drops animations / media so a background tab paints at ~1 fps.
+pub fn throttle_js() -> &'static str {
+    r#"(function(){
+  try {
+    document.querySelectorAll('video,audio').forEach(function(m){
+      try { m.pause(); } catch (e) {}
+    });
+    var s = document.getElementById('asx-throttle-style');
+    if (!s) {
+      s = document.createElement('style');
+      s.id = 'asx-throttle-style';
+      s.textContent = '*{animation-play-state:paused!important;transition:none!important}';
+      (document.head || document.documentElement).appendChild(s);
+    }
+  } catch (e) {}
+  return true;
+})()"#
+}
+
+/// Skip hibernation for pinned, audio-playing, or still-loading tabs.
+pub fn should_skip_hibernate(pinned: bool, playing_audio: bool, loading: bool) -> bool {
+    pinned || playing_audio || loading
+}
+
+/// Capture live WebView state (URI, title, scroll). Never returns example.com.
+pub fn hibernate_tab(url: &str, title: &str, scroll_y: i32) -> Result<SessionState, String> {
+    if url.is_empty() {
+        return Err("no url to hibernate".into());
+    }
     Ok(SessionState {
-        url: format!("https://example.com/tab-{}", tab_index),
-        title: format!("Tab {}", tab_index),
-        scroll_position: (0, 0),
+        url: url.to_string(),
+        title: title.to_string(),
+        scroll_position: (0, scroll_y),
         form_data: None,
-        session_id: format!("session-{}", tab_index),
+        session_id: format!("session-{}", url.len()),
     })
 }
 
-/// Wake a tab: restore session or fallback to load_uri.
-pub fn wake_tab(tab_index: usize, session: &SessionState) -> Result<(), String> {
-    // TODO: Restore WebView state
-    // - Create new WebView
-    // - Restore scroll position
-    // - Restore form data if available
-    // - If session restore fails, fallback to load_uri(session.url)
-    
-    eprintln!("Wake tab {}: {}", tab_index, session.url);
-    Ok(())
+pub fn store_session(tab_id: &str, session: SessionState) {
+    SESSIONS.with(|m| {
+        m.borrow_mut().insert(tab_id.to_string(), session);
+    });
+}
+
+pub fn take_session(tab_id: &str) -> Option<SessionState> {
+    SESSIONS.with(|m| m.borrow_mut().remove(tab_id))
+}
+
+pub fn peek_session(tab_id: &str) -> Option<SessionState> {
+    SESSIONS.with(|m| m.borrow().get(tab_id).cloned())
+}
+
+/// URL to load when waking a hibernated tab.
+pub fn wake_tab(_tab_index: usize, session: &SessionState) -> Result<String, String> {
+    if session.url.is_empty() {
+        return Err("empty session url".into());
+    }
+    Ok(session.url.clone())
 }
 
 #[cfg(test)]
@@ -236,5 +273,22 @@ mod tests {
         
         state = TabPowerState::Hibernated;
         assert_eq!(state, TabPowerState::Hibernated);
+    }
+
+    #[test]
+    fn hibernate_tab_captures_real_url() {
+        let s = hibernate_tab("https://example.org/x", "Example", 240).unwrap();
+        assert_eq!(s.url, "https://example.org/x");
+        assert_eq!(s.title, "Example");
+        assert_eq!(s.scroll_position, (0, 240));
+        assert!(!s.url.contains("example.com/tab-"));
+    }
+
+    #[test]
+    fn should_skip_hibernate_flags() {
+        assert!(should_skip_hibernate(true, false, false));
+        assert!(should_skip_hibernate(false, true, false));
+        assert!(should_skip_hibernate(false, false, true));
+        assert!(!should_skip_hibernate(false, false, false));
     }
 }

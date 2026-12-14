@@ -1811,17 +1811,100 @@ pub fn untrack_web_process(tab_id: u32) {
     });
 }
 
-/// Called by memory monitor when soft limit is exceeded: reload the tab.
-/// Note: This is called from the memory monitor thread via glib::idle_add_local.
-/// We log the event and clear the PID so the UI can decide to reload.
-pub fn handle_soft_limit_exceeded(_tab_id: u32, _rss_mib: u64) {
-    // The UI will see the page needs to reload based on memory pressure.
-    // For now, we just log it. A toast can be shown by the UI thread if desired.
+/// Refresh YouTube / audio exemptions so soft reload and hard kill skip media tabs.
+pub fn refresh_memory_exemptions(shell: &Shell) {
+    let mut exempt = std::collections::HashSet::new();
+    CACHE.with(|c| {
+        for st in c.borrow().values() {
+            for t in &st.tabs {
+                let Some(pid) = t.web_process_pid else { continue };
+                let yt = crate::features::asx_youtube::is_youtube_watch_or_shorts(&t.url);
+                let audio = shell
+                    .tab_view(&TabId(t.tab_id.clone()))
+                    .map(|v| v.audio)
+                    .unwrap_or(false);
+                if yt || audio {
+                    exempt.insert(pid);
+                }
+            }
+        }
+    });
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            handle.replace_exemptions(exempt);
+        }
+    });
 }
 
-/// Called by memory monitor when hard limit is exceeded: notify user.
-pub fn handle_hard_limit_exceeded(_tab_id: u32, _rss_mib: u64) {
-    // The process was killed. The WebKit error handler will show an error page.
+/// Find the TabId that owns a tracked web-process id (monitor uses pid as key).
+fn tab_id_for_monitor_key(key: u32) -> Option<TabId> {
+    CACHE.with(|c| {
+        for st in c.borrow().values() {
+            for t in &st.tabs {
+                if t.web_process_pid == Some(key) {
+                    return Some(TabId(t.tab_id.clone()));
+                }
+            }
+        }
+        None
+    })
+}
+
+/// RSS of the active tab in MiB, if a web process is attributed.
+pub fn active_tab_rss_mib(shell: &Shell) -> Option<u64> {
+    let id = shell.active_id()?;
+    CACHE.with(|c| {
+        for st in c.borrow().values() {
+            if let Some(t) = st.tabs.iter().find(|t| t.tab_id == id.0) {
+                if let Some(pid) = t.web_process_pid {
+                    return Some(read_vm_rss_kb(pid)? / 1024);
+                }
+            }
+        }
+        None
+    })
+}
+
+/// Toast for an exempt high-memory tab (never reload / kill).
+pub fn handle_high_memory(shell: &Shell, tab_id: u32, rss_mib: u64) {
+    let title = tab_id_for_monitor_key(tab_id)
+        .and_then(|id| shell.browser().tab(&id).map(|t| t.title.clone()))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "tab".into());
+    eprintln!(
+        "[memory-monitor-ui] high memory {} MiB on exempt tab {} ({})",
+        rss_mib, tab_id, title
+    );
+    shell.toast(&format!("High memory: {title}"));
+}
+
+/// Soft limit: reload the tab (skipped for YouTube / audio via exemptions).
+pub fn handle_soft_limit_exceeded(shell: &Shell, tab_id: u32, rss_mib: u64) {
+    MEMORY_MONITOR.with(|m| {
+        if let Some(ref handle) = *m.borrow() {
+            if handle.is_exempt(tab_id) {
+                return;
+            }
+        }
+    });
+    let Some(id) = tab_id_for_monitor_key(tab_id) else {
+        eprintln!(
+            "[memory-monitor-ui] soft limit {} MiB for key {} — no matching tab",
+            rss_mib, tab_id
+        );
+        return;
+    };
+    shell.reload(&id);
+    shell.toast(&format!("Reloaded tab after {rss_mib} MiB memory pressure"));
+}
+
+/// Hard limit: process was killed. Clear PID tracking.
+pub fn handle_hard_limit_exceeded(tab_id: u32, rss_mib: u64) {
+    eprintln!(
+        "[memory-monitor-ui] hard limit {} MiB — web process for key {} killed",
+        rss_mib, tab_id
+    );
+    clear_process_pid(tab_id);
 }
 
 /// Called by memory monitor when process dies unexpectedly.
@@ -1830,10 +1913,15 @@ pub fn handle_process_died(tab_id: u32) {
 }
 
 /// Clear the process PID for a tab (called on process death).
-fn clear_process_pid(tab_id: u32) {
+/// `monitor_key` is the memory-monitor tab key (currently the web-process PID).
+fn clear_process_pid(monitor_key: u32) {
     CACHE.with(|c| {
         for (_cid, stats) in c.borrow_mut().iter_mut() {
-            if let Some(t) = stats.tabs.iter_mut().find(|t| t.tab_id == tab_id.to_string()) {
+            if let Some(t) = stats
+                .tabs
+                .iter_mut()
+                .find(|t| t.web_process_pid == Some(monitor_key))
+            {
                 t.web_process_pid = None;
             }
         }

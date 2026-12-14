@@ -19,6 +19,12 @@ pub struct Report {
     pub location: String,
     pub thread: String,
     pub backtrace: String,
+    #[serde(default = "default_github_repo")]
+    pub github_repo: String,
+}
+
+fn default_github_repo() -> String {
+    "aliceinailand/asx-satellite-rust".into()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +82,7 @@ pub fn reports_dir() -> PathBuf {
 }
 
 pub fn outbox_dir() -> PathBuf {
-    reports_dir().join("outbox")
+    data_dir().join("crash_outbox")
 }
 
 pub fn submitted_path() -> PathBuf {
@@ -101,7 +107,10 @@ pub fn set_mode(shell: &crate::shell::Shell, mode: Mode) {
 }
 
 pub fn write_report(report: &Report) -> std::io::Result<PathBuf> {
-    write_report_to(&reports_dir(), report)
+    // Panic hook must finish the write before returning (`panic = "abort"`).
+    let path = write_report_to(&reports_dir(), report)?;
+    let _ = write_report_to(&outbox_dir(), report);
+    Ok(path)
 }
 
 pub fn write_report_to(dir: &Path, report: &Report) -> std::io::Result<PathBuf> {

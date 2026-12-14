@@ -441,14 +441,27 @@ impl<P: Platform> Shell<P> {
             }
             PageEvent::Crashed(reason) => {
                 self.uncover(id, std::time::Duration::ZERO);
-                let url = self
+                let (url, title) = self
                     .browser()
                     .tab(id)
-                    .map(|t| t.url.clone())
+                    .map(|t| (t.url.clone(), t.title.clone()))
                     .unwrap_or_default();
-                slot.show_crash(reason);
-                if reason != CrashReason::TerminatedByApi || !slot.private {
-                    crate::crash::record(self, id, &url, reason);
+                let media = slot.audio.get()
+                    || {
+                        let u = url.to_ascii_lowercase();
+                        u.contains("youtube.com/watch")
+                            || u.contains("youtube.com/shorts")
+                            || u.contains("youtu.be/")
+                    };
+                if reason == CrashReason::TerminatedByApi && media {
+                    let label = if title.is_empty() { "tab" } else { title.as_str() };
+                    self.toast(&format!("High memory: {label}"));
+                    self.reload(id);
+                } else {
+                    slot.show_crash(reason);
+                    if reason != CrashReason::TerminatedByApi || !slot.private {
+                        crate::crash::record(self, id, &url, reason);
+                    }
                 }
                 if active {
                     self.view().set_progress(false, 0.0);

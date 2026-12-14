@@ -5,7 +5,7 @@
 //! **Automatically submit crash debug reports**.
 //!
 //! Submit order: `github-token` file → `gh` CLI → browser pre-filled
-//! `issues/new` (no copy/paste). Destination: `aliceinailand/asx-satellite`.
+//! `issues/new` (no copy/paste). Destination: `aliceinailand/asx-satellite-rust`.
 //!
 //! Distinct from [`copper_shell_core::crash`] (tab/page crash records).
 
@@ -24,7 +24,7 @@ use std::sync::Once;
 
 /// GitHub destination for submitted crash issues (product face).
 pub const GITHUB_OWNER: &str = "aliceinailand";
-pub const GITHUB_REPO: &str = "asx-satellite";
+pub const GITHUB_REPO: &str = "asx-satellite-rust";
 
 static HOOK: Once = Once::new();
 
@@ -67,6 +67,7 @@ fn capture_panic(info: &panic::PanicHookInfo<'_>) -> std::io::Result<()> {
         location,
         thread,
         backtrace,
+        github_repo: format!("{GITHUB_OWNER}/{GITHUB_REPO}"),
     };
     scrub::scrub_report_strings(&mut report);
     scrub::enforce_size_cap(&mut report);
@@ -238,6 +239,7 @@ mod tests {
             location: "test.rs:1:1".into(),
             thread: "test".into(),
             backtrace: "bt".into(),
+            github_repo: "aliceinailand/asx-satellite-rust".into(),
         }
     }
 }

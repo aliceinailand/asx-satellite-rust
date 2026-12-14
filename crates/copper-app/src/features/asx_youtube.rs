@@ -96,6 +96,18 @@ fn run_on_active(shell: &Shell, js: &str) {
     });
 }
 
+pub fn skip_end(shell: &Shell) {
+    skip_to_end(shell);
+}
+
+pub fn seek_back_5(shell: &Shell) {
+    seek_relative(shell, -5);
+}
+
+pub fn go_next_short(shell: &Shell) {
+    next_short(shell);
+}
+
 fn skip_to_end(shell: &Shell) {
     run_on_active(
         shell,
@@ -123,6 +135,16 @@ fn seek_relative(shell: &Shell, seconds: i32) {
 }
 
 fn next_short(shell: &Shell) {
+    let old_id = shell.active_id();
+    let old_url = shell
+        .active_page()
+        .and_then(|p| p.url())
+        .unwrap_or_default();
+    let old_title = old_id
+        .as_ref()
+        .and_then(|id| shell.browser().tab(id).map(|t| t.title.clone()))
+        .unwrap_or_default();
+
     // Prefer injected asxSkipShort (wheel fallback); else inline scroll.
     run_on_active(
         shell,
@@ -148,6 +170,46 @@ fn next_short(shell: &Shell) {
   }, 350);
 })()"#,
     );
+
+    // After navigation, if memory spikes, hibernate the *old* tab — never kill the active one.
+    let weak = shell.downgrade();
+    glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
+        let Some(s) = weak.upgrade() else { return };
+        let Some(active) = s.active_id() else { return };
+        let Some(page) = s.active_page() else { return };
+        let new_url = page.url().unwrap_or_default();
+        let rss = crate::features::asx_session_stats::active_tab_rss_mib(&s).unwrap_or(0);
+        if rss > 676 {
+            let title = s
+                .browser()
+                .tab(&active)
+                .map(|t| t.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| old_title.clone());
+            s.toast(&format!("High memory: {title}"));
+            if let Some(old) = old_id {
+                if old != active || new_url != old_url {
+                    crate::window::tabs::hibernate_background(&s, &old);
+                }
+            }
+        }
+    });
+}
+
+/// Check if a URL is YouTube-related (autoplay policies).
+pub fn is_youtube_url(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    u.contains("youtube.com")
+        || u.contains("youtu.be")
+        || u.contains("youtube-nocookie.com")
+}
+
+/// Watch / Shorts only — memory-monitor exemption (not the YouTube homepage).
+pub fn is_youtube_watch_or_shorts(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    u.contains("youtube.com/watch")
+        || u.contains("youtube.com/shorts")
+        || u.contains("youtu.be/")
 }
 
 fn media_btn(icon: &str, tip: &str, action: &str) -> gtk::Button {
@@ -161,20 +223,13 @@ fn media_btn(icon: &str, tip: &str, action: &str) -> gtk::Button {
     b
 }
 
-/// Check if a URL is YouTube-related.
-fn is_youtube_url(url: &str) -> bool {
-    let u = url.to_ascii_lowercase();
-    u.contains("youtube.com")
-        || u.contains("youtu.be")
-        || u.contains("youtube-nocookie.com")
-}
-
-/// Top / workspace strip: Back 5s · Skip to end · Next Short.
-/// Buttons are only enabled when on YouTube.
+/// Topbar strip: Back 5s · Skip to end · Next Short.
+/// Hidden entirely when the active page is not YouTube.
 pub fn media_strip(shell: &Shell) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     row.add_css_class("asx-media-strip");
     row.set_valign(gtk::Align::Center);
+    row.set_visible(false);
 
     let back_btn = media_btn(
         "media-seek-backward-symbolic",
@@ -192,12 +247,12 @@ pub fn media_strip(shell: &Shell) -> gtk::Box {
         "win.media-next-short",
     );
 
-    // Update button enable/disable state based on active page URL
     let shell_weak = shell.downgrade();
+    let row_weak = row.downgrade();
     let back_weak = back_btn.downgrade();
     let skip_weak = skip_btn.downgrade();
     let next_weak = next_btn.downgrade();
-    
+
     glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
         if let Some(shell) = shell_weak.upgrade() {
             let is_yt = shell
@@ -206,10 +261,18 @@ pub fn media_strip(shell: &Shell) -> gtk::Box {
                 .as_deref()
                 .map(is_youtube_url)
                 .unwrap_or(false);
-            
-            if let Some(btn) = back_weak.upgrade() { btn.set_sensitive(is_yt); }
-            if let Some(btn) = skip_weak.upgrade() { btn.set_sensitive(is_yt); }
-            if let Some(btn) = next_weak.upgrade() { btn.set_sensitive(is_yt); }
+            if let Some(r) = row_weak.upgrade() {
+                r.set_visible(is_yt);
+            }
+            if let Some(btn) = back_weak.upgrade() {
+                btn.set_sensitive(is_yt);
+            }
+            if let Some(btn) = skip_weak.upgrade() {
+                btn.set_sensitive(is_yt);
+            }
+            if let Some(btn) = next_weak.upgrade() {
+                btn.set_sensitive(is_yt);
+            }
         }
         glib::ControlFlow::Continue
     });

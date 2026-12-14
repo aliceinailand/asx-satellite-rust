@@ -257,6 +257,7 @@ thread_local! {
     static BUTTONS: RefCell<Vec<glib::WeakRef<gtk::Button>>> = const { RefCell::new(Vec::new()) };
     static SHELL: RefCell<Option<WeakShell>> = const { RefCell::new(None) };
     static PLAY_BUTTON: RefCell<Option<glib::WeakRef<gtk::Button>>> = const { RefCell::new(None) };
+    static STOP_BUTTON: RefCell<Option<glib::WeakRef<gtk::Button>>> = const { RefCell::new(None) };
 }
 
 static GEN: AtomicU64 = AtomicU64::new(1);
@@ -641,44 +642,51 @@ fn current_state() -> TtsState {
     STATE.with(|c| c.get())
 }
 
+pub fn is_playing() -> bool {
+    current_state() == TtsState::Playing
+}
+
+pub fn is_paused() -> bool {
+    current_state() == TtsState::Paused
+}
+
+pub fn is_idle() -> bool {
+    current_state() == TtsState::Idle
+}
+
 fn refresh_buttons() {
     let (icon, tip, playing) = match current_state() {
         TtsState::Idle => (
-            "audio-volume-high-symbolic",
-            "Read to Me — left-click plays the page (or selection); right-click / long-press stops",
+            "audio-speakers-symbolic",
+            "Read to Me — click to play; long-press opens audio controls",
             false,
         ),
         TtsState::Playing => (
             "media-playback-pause-symbolic",
-            "Reading… left-click pauses · right-click / long-press stops",
+            "Pause — click to pause; long-press opens audio controls",
             true,
         ),
         TtsState::Paused => (
             "media-playback-start-symbolic",
-            "Paused — left-click resumes · right-click / long-press stops",
+            "Resume — click to resume; long-press opens audio controls",
             false,
         ),
     };
-    BUTTONS.with(|list| {
-        let mut buttons = list.borrow_mut();
-        eprintln!("[TTS] refresh_buttons: state={:?}, playing={}, {} buttons in list", 
-                  current_state(), playing, buttons.len());
-        buttons.retain(|w| {
-            if let Some(btn) = w.upgrade() {
-                btn.set_icon_name(icon);
-                btn.set_tooltip_text(Some(tip));
-                btn.update_property(&[gtk::accessible::Property::Label(tip)]);
-                if playing {
-                    btn.add_css_class("asx-tts-playing");
-                } else {
-                    btn.remove_css_class("asx-tts-playing");
-                }
-                eprintln!("[TTS]   button: visible={}", btn.is_visible());
-                true
+    // Only the play/pause speaker — never rewrite stop/rewind icons.
+    PLAY_BUTTON.with(|pb| {
+        if let Some(btn) = pb.borrow().as_ref().and_then(|w| w.upgrade()) {
+            btn.set_icon_name(icon);
+            btn.set_tooltip_text(Some(tip));
+            btn.update_property(&[gtk::accessible::Property::Label(tip)]);
+            if playing {
+                btn.add_css_class("asx-tts-playing");
             } else {
-                false
+                btn.remove_css_class("asx-tts-playing");
             }
-        });
+        }
+    });
+    BUTTONS.with(|list| {
+        list.borrow_mut().retain(|w| w.upgrade().is_some());
     });
 }
 
@@ -1257,7 +1265,8 @@ fn begin_read(shell: &Shell) {
             }
         };
         let trimmed_sel = selection.trim().to_string();
-        let mut text = if trimmed_sel.chars().count() >= 8 {
+        // ≥ 1 token (≥ 3 chars) → speak selection; otherwise the full page.
+        let mut text = if trimmed_sel.chars().count() >= 3 {
             trimmed_sel
         } else {
             let page_text = match page.eval(PAGE_TEXT_JS, &World::Page).await {
@@ -1284,23 +1293,20 @@ fn begin_read(shell: &Shell) {
     });
 }
 
-/// Toolbar speaker button: Starts audio playback immediately.
-/// Shows Rewind and Stop buttons only when audio is playing.
+/// Foot speaker: idle = speakers icon; playing = pause; paused = play.
+/// Click toggles play/pause. Long-press opens the audio modal.
 pub fn tts_button(shell: &Shell) -> gtk::Button {
     install_tts_css();
-    let btn = gtk::Button::from_icon_name("audio-volume-high-symbolic");
+    let btn = gtk::Button::from_icon_name("audio-speakers-symbolic");
     btn.add_css_class("foot-button");
     btn.add_css_class("flat");
     btn.set_valign(gtk::Align::Center);
     btn.set_tooltip_text(Some("Read to Me — click to play"));
     btn.update_property(&[gtk::accessible::Property::Label("Read to Me")]);
 
-    // Store the shell reference for later use in callbacks
     SHELL.with(|s| {
         *s.borrow_mut() = Some(shell.downgrade());
     });
-
-    // Store the play button reference for external updates
     PLAY_BUTTON.with(|pb| {
         *pb.borrow_mut() = Some(btn.downgrade());
     });
@@ -1310,47 +1316,31 @@ pub fn tts_button(shell: &Shell) -> gtk::Button {
         if let Some(shell) = get_shell() {
             primary_click(&shell);
         }
-        // Update button icon and tooltip based on new state
         if let Some(button) = weak_btn.upgrade() {
             update_tts_button_state(&button);
             update_tts_control_visibility();
         }
     });
 
+    let long = gtk::GestureLongPress::new();
+    long.connect_pressed(move |_, _, _| {
+        if let Some(shell) = get_shell() {
+            show_audio_modal(&shell);
+        }
+    });
+    btn.add_controller(long);
+
     BUTTONS.with(|list| {
         list.borrow_mut().push(btn.downgrade());
     });
     refresh_buttons();
+    update_tts_control_visibility();
     btn
 }
 
-/// Create Rewind button (only shown when playing).
-pub fn tts_rewind_button(_shell: &Shell) -> gtk::Button {
-    let btn = gtk::Button::from_icon_name("media-seek-backward-symbolic");
-    btn.add_css_class("foot-button");
-    btn.add_css_class("flat");
-    btn.set_valign(gtk::Align::Center);
-    btn.set_tooltip_text(Some("Rewind"));
-    btn.update_property(&[gtk::accessible::Property::Label("Rewind")]);
-    btn.set_visible(false);
-
-    btn.connect_clicked(move |_| {
-        if let Some(shell) = get_shell() {
-            rewind_reading(&shell);
-            update_tts_button_state(&get_tts_main_button());
-            update_tts_control_visibility();
-        }
-    });
-
-    BUTTONS.with(|list| {
-        list.borrow_mut().push(btn.downgrade());
-    });
-    btn
-}
-
-/// Create Stop button (only shown when playing).
+/// Stop (eject) — packed on the foot, visible only while playing or paused.
 pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
-    let btn = gtk::Button::from_icon_name("media-playback-stop-symbolic");
+    let btn = gtk::Button::from_icon_name("media-eject-symbolic");
     btn.add_css_class("foot-button");
     btn.add_css_class("flat");
     btn.set_valign(gtk::Align::Center);
@@ -1366,13 +1356,101 @@ pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
         }
     });
 
-    BUTTONS.with(|list| {
-        list.borrow_mut().push(btn.downgrade());
+    STOP_BUTTON.with(|sb| {
+        *sb.borrow_mut() = Some(btn.downgrade());
     });
     btn
 }
 
-/// Update the main button icon and tooltip based on playback state.
+/// Audio modal: rewind 5s, skip to end, stop, next short.
+/// Transport buttons are enabled only while TTS is playing or paused.
+pub fn show_audio_modal(shell: &Shell) {
+    let dialog = adw::Dialog::new();
+    dialog.set_title("Audio");
+    dialog.set_content_width(280);
+
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.set_margin_top(16);
+    col.set_margin_bottom(16);
+    col.set_margin_start(16);
+    col.set_margin_end(16);
+
+    let live = !is_idle();
+    let rewind = modal_action_button(
+        "media-seek-backward-symbolic",
+        "Rewind 5s",
+        live,
+        || {
+            if let Some(s) = get_shell() {
+                crate::features::asx_youtube::seek_back_5(&s);
+            }
+        },
+    );
+    let skip = modal_action_button(
+        "media-seek-forward-symbolic",
+        "Skip to end",
+        live,
+        || {
+            if let Some(s) = get_shell() {
+                crate::features::asx_youtube::skip_end(&s);
+            }
+        },
+    );
+    let stop = modal_action_button(
+        "media-eject-symbolic",
+        "Stop",
+        live,
+        || {
+            if let Some(s) = get_shell() {
+                stop_reading(&s);
+            }
+        },
+    );
+    let next = modal_action_button(
+        "go-down-symbolic",
+        "Next Short",
+        live,
+        || {
+            if let Some(s) = get_shell() {
+                crate::features::asx_youtube::go_next_short(&s);
+            }
+        },
+    );
+    col.append(&rewind);
+    col.append(&skip);
+    col.append(&stop);
+    col.append(&next);
+
+    let close = gtk::Button::with_label("Close");
+    close.add_css_class("pill");
+    let d = dialog.clone();
+    close.connect_clicked(move |_| {
+        d.close();
+    });
+    col.append(&close);
+
+    dialog.set_child(Some(&col));
+    dialog.present(Some(shell.window()));
+}
+
+fn modal_action_button(
+    icon: &str,
+    label: &str,
+    sensitive: bool,
+    on_click: impl Fn() + 'static,
+) -> gtk::Button {
+    let btn = gtk::Button::new();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let img = gtk::Image::from_icon_name(icon);
+    row.append(&img);
+    row.append(&gtk::Label::new(Some(label)));
+    btn.set_child(Some(&row));
+    btn.set_sensitive(sensitive);
+    btn.add_css_class("flat");
+    btn.connect_clicked(move |_| on_click());
+    btn
+}
+
 fn update_tts_button_state(btn: &gtk::Button) {
     match current_state() {
         TtsState::Playing => {
@@ -1384,13 +1462,12 @@ fn update_tts_button_state(btn: &gtk::Button) {
             btn.set_tooltip_text(Some("Resume"));
         }
         TtsState::Idle => {
-            btn.set_icon_name("audio-volume-high-symbolic");
+            btn.set_icon_name("audio-speakers-symbolic");
             btn.set_tooltip_text(Some("Read to Me"));
         }
     }
 }
 
-/// Get the main TTS button (play/pause button).
 fn get_tts_main_button() -> gtk::Button {
     PLAY_BUTTON.with(|pb| {
         pb.borrow()
@@ -1400,24 +1477,12 @@ fn get_tts_main_button() -> gtk::Button {
     })
 }
 
-/// Show/hide Rewind and Stop buttons based on playback state.
+/// Foot: idle = speaker only; playing/paused = speaker (pause/play) + stop.
 fn update_tts_control_visibility() {
-    let should_show = matches!(current_state(), TtsState::Playing | TtsState::Paused);
-    eprintln!("[TTS] update_tts_control_visibility: state={:?}, should_show={}", current_state(), should_show);
-    BUTTONS.with(|list| {
-        let buttons = list.borrow();
-        // Buttons are in order: Rewind (0), Play (1), Stop (2)
-        if buttons.len() >= 3 {
-            if let Some(rewind) = buttons[0].upgrade() {
-                rewind.set_visible(should_show);
-                eprintln!("[TTS]   rewind.set_visible({})", should_show);
-            }
-            if let Some(stop) = buttons[2].upgrade() {
-                stop.set_visible(should_show);
-                eprintln!("[TTS]   stop.set_visible({})", should_show);
-            }
-        } else {
-            eprintln!("[TTS]   WARNING: only {} buttons in list (expected >= 3)", buttons.len());
+    let show_stop = matches!(current_state(), TtsState::Playing | TtsState::Paused);
+    STOP_BUTTON.with(|sb| {
+        if let Some(stop) = sb.borrow().as_ref().and_then(|w| w.upgrade()) {
+            stop.set_visible(show_stop);
         }
     });
 }

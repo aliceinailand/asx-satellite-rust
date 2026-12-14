@@ -12,9 +12,11 @@
 //! Lookup is O(1) via index.json (cached HashMap).
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tokio::fs;
+use tokio::io::AsyncReadExt;
 
 /// Payload for a file inducted into FMS.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,7 +53,7 @@ const MAX_FILE_SIZE: u64 = 500 * 1024 * 1024;  // 500 MB
 ///
 /// # Steps
 /// 1. Validate: file exists, readable, not too large
-/// 2. Compute SHA-256 (TODO: use sha2 crate when added to Cargo.toml)
+/// 2. Compute streaming SHA-256 (sha2)
 /// 3. Create ~/.local/share/asx-satellite/fms/{sha256}/ directory
 /// 4. Write seal.json with metadata
 /// 5. Append to activity.jsonl
@@ -79,9 +81,7 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
         });
     }
 
-    // Read file and compute SHA-256 (placeholder for now)
-    let bytes = fs::read(path).await?;
-    let sha256 = sha256_placeholder(&bytes);
+    let sha256 = sha256_file(path).await?;
 
     // Get MIME type
     let mime = guess_mime(path);
@@ -212,11 +212,26 @@ fn get_fms_dir() -> Result<PathBuf, FmsError> {
     Ok(fms_dir)
 }
 
-/// Placeholder SHA-256. TODO: use sha2 crate.
-/// For now, just hash the size for determinism.
-fn sha256_placeholder(data: &[u8]) -> String {
-    // TODO: replace with sha2::Sha256 once it's in Cargo.toml
-    format!("sha256_{:x}", data.len())
+/// Streaming SHA-256 of a file (hex lowercase, 64 chars).
+async fn sha256_file(path: &Path) -> Result<String, FmsError> {
+    let mut file = fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// SHA-256 of in-memory bytes (tests + small helpers).
+fn sha256_bytes(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex::encode(hasher.finalize())
 }
 
 /// Guess MIME type from file extension.
@@ -369,15 +384,15 @@ mod tests {
         let path1 = file1.path().to_path_buf();
 
         let mut file2 = NamedTempFile::new().expect("create temp file");
-        // Different SIZE so placeholder hash differs
-        file2.write_all(b"content 222").expect("write to file");
+        file2.write_all(b"content 2").expect("write to file");
         let path2 = file2.path().to_path_buf();
 
         let result1 = fms_ingest(&path1).await.expect("ingest file 1");
         let result2 = fms_ingest(&path2).await.expect("ingest file 2");
 
-        // Placeholder SHA256 is based on size, so different sizes → different hashes
         assert_ne!(result1.sha256, result2.sha256);
+        assert_eq!(result1.sha256.len(), 64);
+        assert_eq!(result2.sha256.len(), 64);
     }
 
     #[tokio::test]
@@ -430,19 +445,21 @@ mod tests {
     }
 
     #[test]
-    fn test_sha256_placeholder() {
+    fn test_sha256_bytes() {
         let data1 = b"hello world";
         let data2 = b"hello world";
         let data3 = b"different";
 
-        let hash1 = sha256_placeholder(data1);
-        let hash2 = sha256_placeholder(data2);
-        let hash3 = sha256_placeholder(data3);
+        let hash1 = sha256_bytes(data1);
+        let hash2 = sha256_bytes(data2);
+        let hash3 = sha256_bytes(data3);
 
-        // Same content → same hash
         assert_eq!(hash1, hash2);
-        // Different content → different hash
         assert_ne!(hash1, hash3);
+        assert_eq!(
+            hash1,
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
     }
 
     #[test]

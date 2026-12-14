@@ -36,40 +36,30 @@ pub enum DndError {
 /// Supported file extensions for drop.
 const EXTENSION_WHITELIST: &[&str] = &[".pdf", ".txt", ".json", ".csv", ".zip"];
 
-/// Setup drag-and-drop for WebView (main browsing area).
-pub fn setup_webview_drop(webview: &str) -> Result<(), DndError> {
-    // TODO: Create GtkDropTarget
-    // - Accept GdkFileList via gtk_drop_target_set_types()
-    // - Set callback for ::drop signal
-    // - Validate files via validate_drop_path()
-    // - Call fms_ingest() for each file
-    
-    debug!("setup_webview_drop: Configured for {}", webview);
-    Ok(())
+/// True when the path's extension is in the FMS ingest whitelist.
+pub fn is_fms_whitelisted(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    is_whitelisted_extension(ext)
 }
 
-/// Setup drag-and-drop for file panel (FMS ingest zone).
-pub fn setup_file_panel_drop(file_panel: &str) -> Result<(), DndError> {
-    // TODO: Create GtkDropTarget
-    // - Accept GdkFileList
-    // - Set callback for ::drop signal
-    // - Validate files via validate_drop_path()
-    // - Call fms_ingest() for each file
-    // - Refresh file panel UI after ingest
-    
-    debug!("setup_file_panel_drop: Configured for {}", file_panel);
-    Ok(())
-}
-
-/// Fallback: inject files into page via JavaScript if direct drop fails.
-pub fn setup_file_injection_fallback(webview: &str) -> Result<(), DndError> {
-    // TODO: Create JavaScript bridge
-    // - Expose injected files to page via window.injectFiles
-    // - Page can subscribe to change events
-    // - Fallback if native drop doesn't work
-    
-    debug!("setup_file_injection_fallback: Ready for {}", webview);
-    Ok(())
+pub fn get_fms_mime(path: &Path) -> String {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "pdf" => "application/pdf".into(),
+        "txt" => "text/plain".into(),
+        "json" => "application/json".into(),
+        "csv" => "text/csv".into(),
+        "zip" => "application/zip".into(),
+        _ => "application/octet-stream".into(),
+    }
 }
 
 /// Handle a file drop (validation, logging, ingest).
@@ -90,9 +80,24 @@ pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), DndError> {
         // Log the drop
         log_file_drop(file_path)?;
 
-        // TODO: Call fms_ingest(file_path).await
-        // For now, just validate and log
-        debug!("Would ingest: {}", file_path.display());
+        match crate::features::fms::fms_ingest(file_path).await {
+            Ok(payload) => {
+                debug!(
+                    path = %file_path.display(),
+                    sha256 = %payload.sha256,
+                    size = payload.size_bytes,
+                    "FMS ingest complete"
+                );
+            }
+            Err(e) => {
+                warn!(
+                    path = %file_path.display(),
+                    error = %e,
+                    "FMS ingest failed"
+                );
+                return Err(DndError::IoError(std::io::Error::other(e.to_string())));
+            }
+        }
     }
 
     Ok(())
@@ -252,21 +257,10 @@ mod tests {
     }
 
     #[test]
-    fn test_setup_webview_drop() {
-        let result = setup_webview_drop("webview-1");
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_setup_file_panel_drop() {
-        let result = setup_file_panel_drop("file-panel");
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_setup_file_injection_fallback() {
-        let result = setup_file_injection_fallback("webview-1");
-        assert!(result.is_ok());
+    fn test_is_fms_whitelisted() {
+        assert!(is_fms_whitelisted(Path::new("doc.pdf")));
+        assert!(!is_fms_whitelisted(Path::new("doc.exe")));
+        assert_eq!(get_fms_mime(Path::new("a.pdf")), "application/pdf");
     }
 
     #[test]

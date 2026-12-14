@@ -174,22 +174,27 @@ fn show_group_modal(shell: &Shell) {
         return;
     };
 
-    // Gather all groups for reference
     let groups = copper_shell_core::agents::groups::all(shell);
-    let all_gids: Vec<String> = groups.iter().map(|g| g.id.clone()).collect();
-
     let active_group = active_tab.group.clone();
     let is_pinned_or_private = active_tab.private || active_tab.is_pinned();
-
-    // Check if active tab is a group leader
-    let is_group_leader = active_group.as_deref().is_some_and(|gid| {
+    let space = active_tab.space.clone();
+    let group_size = active_group.as_deref().map(|gid| {
         browser
-            .row(&active_tab.space)
+            .row(&space)
             .iter()
-            .find(|x| x.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
-            .is_some_and(|first| first.id == id)
-    });
-
+            .filter(|t| t.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
+            .count()
+    }).unwrap_or(0);
+    let other_members: Vec<(String, String)> = if let Some(gid) = active_group.as_deref() {
+        browser
+            .row(&space)
+            .iter()
+            .filter(|t| t.id != id && t.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
+            .map(|t| (t.id.0.clone(), t.title.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
     drop(browser);
 
     if is_pinned_or_private {
@@ -197,69 +202,47 @@ fn show_group_modal(shell: &Shell) {
         return;
     }
 
-    // Build response arrays based on context
-    let (heading, body, mut responses): (&str, &str, Vec<(&str, &str)>) = if let Some(_gid) = &active_group {
-        if is_group_leader {
-            (
-                "Tab Groups",
-                "This tab is a group leader. Choose an action:",
-                vec![
-                    ("toggle", "Toggle Collapse"),
-                    ("ungroup-this", "Ungroup This Group"),
-                ],
-            )
-        } else {
-            (
-                "Tab Groups",
-                "This tab is in a group. Choose an action:",
-                vec![("remove", "Remove from Group")],
-            )
-        }
-    } else {
-        // Active tab is ungrouped
-        let has_groups = !all_gids.is_empty();
-        if has_groups {
-            (
-                "Tab Groups",
-                "This tab is not in a group. Choose an action:",
-                vec![
-                    ("establish", "Establish New Group"),
-                    ("add", "Add to Existing Group"),
-                    ("ungroup-all", "Ungroup All Groups"),
-                ],
-            )
-        } else {
-            (
-                "Tab Groups",
-                "No groups exist yet.",
-                vec![("establish", "Establish New Group")],
-            )
-        }
-    };
+    // Labels must outlive add_responses (&str). Build owned strings first.
+    let mut labels: Vec<(String, String)> = Vec::new();
+    let heading: &str;
+    let body: &str;
 
-    // Add context-dependent options
     if let Some(_gid) = &active_group {
-        if is_group_leader && !all_gids.is_empty() {
-            responses.push(("move", "Move to Group"));
-        } else if !is_group_leader && all_gids.len() > 1 {
-            responses.push(("move", "Move to Different Group"));
+        heading = "Tab Groups";
+        body = "This tab is in a group.";
+        labels.push(("ungroup-this".into(), "Ungroup This Tab".into()));
+        labels.push(("ungroup-one".into(), "Ungroup One".into()));
+        if group_size > 1 {
+            labels.push(("ungroup-all".into(), "Ungroup All".into()));
+        }
+    } else if groups.is_empty() {
+        heading = "Tab Groups";
+        body = "No groups exist yet.";
+        labels.push(("establish".into(), "Establish Group".into()));
+    } else {
+        heading = "Tab Groups";
+        body = "This tab is not in a group.";
+        labels.push(("establish".into(), "Establish Group".into()));
+        for (i, g) in groups.iter().enumerate() {
+            labels.push((format!("join-{i}"), format!("Join Group {}", g.name)));
         }
     }
-
-    responses.push(("close", "Close"));
+    labels.push(("close".into(), "Close".into()));
 
     let dialog = adw::AlertDialog::new(Some(heading), Some(body));
-    dialog.add_responses(
-        &responses.iter().map(|(id, label)| (*id, *label)).collect::<Vec<_>>(),
-    );
-
+    let response_refs: Vec<(&str, &str)> = labels
+        .iter()
+        .map(|(id, label)| (id.as_str(), label.as_str()))
+        .collect();
+    dialog.add_responses(&response_refs);
     dialog.set_default_response(Some("close"));
     dialog.set_close_response("close");
 
-    // Clone shell for move into callback
     let shell_clone = shell.clone();
     let id_clone = id.clone();
     let active_group_clone = active_group.clone();
+    let groups_snapshot = groups.clone();
+    let other_members = other_members;
 
     dialog.connect_response(None, move |_, response| {
         match response {
@@ -267,30 +250,38 @@ fn show_group_modal(shell: &Shell) {
                 copper_shell_core::agents::groups::establish(&shell_clone, &id_clone);
                 shell_clone.toast("New group established");
             }
-            "add" => {
-                show_add_to_group_dialog(&shell_clone, &id_clone);
-            }
-            "move" => {
-                show_move_to_group_dialog(&shell_clone, &id_clone, active_group_clone.as_deref());
-            }
-            "remove" => {
-                copper_shell_core::agents::groups::remove(&shell_clone, &id_clone);
-                shell_clone.toast("Removed from group");
-            }
-            "toggle" => {
-                if let Some(gid) = &active_group_clone {
-                    copper_shell_core::agents::groups::toggle(&shell_clone, gid);
-                    shell_clone.toast("Group toggled");
-                }
-            }
             "ungroup-this" => {
-                if let Some(gid) = &active_group_clone {
-                    copper_shell_core::agents::groups::dissolve(&shell_clone, gid);
-                    shell_clone.toast("Group ungrouped");
+                copper_shell_core::agents::groups::remove(&shell_clone, &id_clone);
+                shell_clone.toast("Ungrouped this tab");
+            }
+            "ungroup-one" => {
+                if let Some((tid, title)) = other_members.first() {
+                    copper_shell_core::agents::groups::remove(
+                        &shell_clone,
+                        &TabId(tid.clone()),
+                    );
+                    shell_clone.toast(&format!("Ungrouped {title}"));
+                } else {
+                    shell_clone.toast("No other tab in this group");
                 }
             }
             "ungroup-all" => {
-                ungroup_all_groups(&shell_clone);
+                if let Some(gid) = &active_group_clone {
+                    copper_shell_core::agents::groups::dissolve(&shell_clone, gid);
+                    shell_clone.toast("Ungrouped all tabs in this group");
+                }
+            }
+            other if other.starts_with("join-") => {
+                if let Ok(idx) = other.trim_start_matches("join-").parse::<usize>() {
+                    if let Some(g) = groups_snapshot.get(idx) {
+                        copper_shell_core::agents::groups::assign_id(
+                            &shell_clone,
+                            &id_clone,
+                            &g.id,
+                        );
+                        shell_clone.toast(&format!("Joined group '{}'", g.name));
+                    }
+                }
             }
             _ => {}
         }
@@ -305,6 +296,7 @@ fn show_group_modal(shell: &Shell) {
 }
 
 /// Show dialog to add ungrouped tab to an existing group
+#[allow(dead_code)]
 fn show_add_to_group_dialog(shell: &Shell, id: &TabId) {
     let groups = copper_shell_core::agents::groups::all(shell);
     if groups.is_empty() {
@@ -351,6 +343,7 @@ fn show_add_to_group_dialog(shell: &Shell, id: &TabId) {
 }
 
 /// Show dialog to move grouped tab to a different group
+#[allow(dead_code)]
 fn show_move_to_group_dialog(shell: &Shell, id: &TabId, current_group: Option<&str>) {
     let groups = copper_shell_core::agents::groups::all(shell);
     let current_group_clone = current_group.map(|s| s.to_string());
@@ -407,6 +400,7 @@ fn show_move_to_group_dialog(shell: &Shell, id: &TabId, current_group: Option<&s
 }
 
 /// Dissolve every group that currently has member tabs.
+#[allow(dead_code)]
 fn ungroup_all_groups(shell: &Shell) {
     let gids: Vec<String> = {
         let browser = shell.browser();
@@ -613,7 +607,6 @@ pub fn workspace_strip(shell: &Shell) -> gtk::Box {
             "win.toggle-star",
         ));
     }
-    row.append(&crate::features::asx_youtube::media_strip(shell));
     row.append(&action_icon(
         "zoom-out-symbolic",
         "Zoom Out",

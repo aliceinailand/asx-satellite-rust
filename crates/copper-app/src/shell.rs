@@ -71,33 +71,45 @@ pub fn build_with_progress(
 }
 
 /// Start the memory monitor thread and wire memory events to the UI.
-/// 
+///
 /// THREAD SAFETY: The background thread only reads /proc and sends MonitorEvents
 /// (plain integers). The main thread polls the channel and calls GTK functions.
 fn start_memory_monitor(shell: &Shell) {
     use crate::memory_monitor::{MemoryMonitor, MemoryMonitorConfig, MonitorEvent};
+    use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::collections::HashMap;
-    
+
     // Create the channel and PID map (shared between threads)
     let (event_tx, event_rx) = std::sync::mpsc::channel();
     let pid_map: Arc<Mutex<HashMap<u32, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let pid_map_bg = Arc::clone(&pid_map);
-    
+
     // Create the monitor (background thread) with the channel and PID map
     let monitor = MemoryMonitor::new(MemoryMonitorConfig::default(), event_tx, pid_map_bg);
     let handle = monitor.start();
-    
+
     // Store the handle so tabs can call track/untrack on it.
     crate::features::asx_session_stats::set_memory_monitor_handle(handle);
-    
+
     // Poll the channel on the MAIN thread using glib::timeout_add_local.
     // This is called ~100ms on the main GTK thread, so we can safely call view.reload().
     let event_rx = std::rc::Rc::new(std::cell::RefCell::new(event_rx));
     let event_rx_clone = std::rc::Rc::clone(&event_rx);
-    
+    let weak = shell.downgrade();
+    let mut tick: u32 = 0;
+
     glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        tick = tick.wrapping_add(1);
+        let Some(shell) = weak.upgrade() else {
+            return glib::ControlFlow::Continue;
+        };
+
+        // Refresh YouTube/audio exemptions ~1/s so media tabs are not reloaded/killed.
+        if tick % 10 == 0 {
+            crate::features::asx_session_stats::refresh_memory_exemptions(&shell);
+        }
+
         // Drain all pending events from the channel (non-blocking try_recv)
         while let Ok(event) = event_rx_clone.borrow_mut().try_recv() {
             match event {
@@ -106,7 +118,9 @@ fn start_memory_monitor(shell: &Shell) {
                         "[memory-monitor-ui] Tab {} (PID {}): {} MiB soft limit. Reloading.",
                         tab_id, pid, rss_mb
                     );
-                    crate::features::asx_session_stats::handle_soft_limit_exceeded(tab_id, rss_mb);
+                    crate::features::asx_session_stats::handle_soft_limit_exceeded(
+                        &shell, tab_id, rss_mb,
+                    );
                 }
                 MonitorEvent::HardLimit { tab_id, pid, rss_mb } => {
                     eprintln!(
@@ -114,6 +128,12 @@ fn start_memory_monitor(shell: &Shell) {
                         tab_id, pid, rss_mb
                     );
                     crate::features::asx_session_stats::handle_hard_limit_exceeded(tab_id, rss_mb);
+                }
+                MonitorEvent::HighMemory { tab_id, pid, rss_mb } => {
+                    let _ = pid;
+                    crate::features::asx_session_stats::handle_high_memory(
+                        &shell, tab_id, rss_mb,
+                    );
                 }
                 MonitorEvent::ProcessDied { tab_id, pid } => {
                     eprintln!("[memory-monitor-ui] Tab {} (PID {}): process died.", tab_id, pid);

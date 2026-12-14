@@ -299,7 +299,8 @@ impl Column {
                 "win.search-all-tabs",
             ));
         }
-        foot.append(&crate::features::asx_tts::tts_rewind_button(shell));
+        // Idle: one speaker. Playing/paused: pause (or play) + stop.
+        // Extra transport lives in the audio modal (long-press the speaker).
         foot.append(&crate::features::asx_tts::tts_button(shell));
         foot.append(&crate::features::asx_tts::tts_stop_button(shell));
         foot.append(&crate::features::door(shell));

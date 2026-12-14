@@ -541,12 +541,15 @@ pub fn register_core(shell: &Shell) {
         "tab-copy-address",
         tab(|s, id| {
             if let Some(t) = s.browser().tab(id) {
-                s.window().clipboard().set_text(&t.url);
+                // Prefer arboard module; fall back to GTK clipboard.
+                if crate::features::clipboard::copy_to_clipboard(&t.url).is_err() {
+                    s.window().clipboard().set_text(&t.url);
+                }
             }
         }),
     );
     register_action_with_id(shell, "tab-rename", |s, id| {
-        crate::features::tab_rename::show_rename_dialog(&TabId(id.to_string()), s.window());
+        crate::features::tab_rename::show_rename_dialog(s, &TabId(id.to_string()));
     });
     // `win.tab-to-space::<tab id>|<space id>`.
     register_action_with_id(shell, "tab-to-space", |s, arg| {
@@ -716,7 +719,9 @@ pub fn register_core(shell: &Shell) {
             .when(|s| s.active_page().is_some()),
         Command::new("copy-address", "Copy Address", "edit-copy-symbolic", |s| {
             if let Some(t) = s.browser().active() {
-                s.window().clipboard().set_text(&t.url);
+                if crate::features::clipboard::copy_to_clipboard(&t.url).is_err() {
+                    s.window().clipboard().set_text(&t.url);
+                }
             }
             s.toast("Address copied");
         })
