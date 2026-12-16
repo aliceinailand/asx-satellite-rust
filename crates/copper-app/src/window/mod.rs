@@ -690,54 +690,10 @@ pub fn letter_chip(text: &str, size: i32) -> gtk::Label {
     l
 }
 
-/// A window menu (the column's foot, the tab row's end).
-/// Mirror lives at `asx://settings` — hamburger stays until that hub replaces it.
-pub fn window_menu(shell: &Shell) -> gio::Menu {
-    let menu = gio::Menu::new();
-    let new = gio::Menu::new();
-    new.append(Some("New Tab"), Some("win.new-tab"));
-    new.append(Some("New Private Tab"), Some("win.new-private-tab"));
-    new.append(Some("New Container"), Some("win.new-space"));
-    menu.append_section(None, &new);
-
-    let zoom = gio::Menu::new();
-    zoom.append(Some("Zoom In"), Some("win.zoom-in"));
-    zoom.append(Some("Zoom Out"), Some("win.zoom-out"));
-    zoom.append(Some("Actual Size"), Some("win.zoom-reset"));
-    menu.append_section(Some("Zoom"), &zoom);
-
-    let tabs = gio::Menu::new();
-    tabs.append(Some("Tabs on Left"), Some("win.layout::left"));
-    tabs.append(Some("Tabs on Top"), Some("win.layout::top"));
-    tabs.append(Some("Tabs on Right"), Some("win.layout::right"));
-    menu.append_section(None, &tabs);
-
-    let look = gio::Menu::new();
-    look.append(Some("Light"), Some("win.look::light"));
-    look.append(Some("Dark"), Some("win.look::dark"));
-    look.append(Some("Match System"), Some("win.look::system"));
-    menu.append_section(Some("Appearance"), &look);
-
-    let extra = shell.registry().borrow().menu_items.clone();
-    if !extra.is_empty() {
-        let tools = gio::Menu::new();
-        for (label, action) in extra {
-            tools.append(Some(&label), Some(&action));
-        }
-        menu.append_section(Some("Tools"), &tools);
-    }
-
-    let app = gio::Menu::new();
-    app.append(Some("Settings"), Some("win.settings"));
-    app.append(Some("Games"), Some("win.open-asx-games"));
-    app.append(Some("Restart"), Some("win.restart"));
-    app.append(Some("Quit"), Some("win.quit"));
-    menu.append_section(None, &app);
-
-    // VPN toggle + provider live in Settings → Privacy (not the prime menu).
-    // Actions `win.vpn` / `win.vpn-provider` stay registered (Ctrl+Alt+V,
-    // Edit Container) until that Privacy UI ships.
-    menu
+/// Legacy hamburger model — **retired**. Prefer `asx://settings` + chrome icons.
+/// Kept for tests / rare callers; returns an empty model.
+pub fn window_menu(_shell: &Shell) -> gio::Menu {
+    gio::Menu::new()
 }
 
 /// Home | Back / Forward / Reload | Print | Tab Note | Pin | Star | Group | Incognito.

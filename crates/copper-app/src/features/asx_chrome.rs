@@ -76,6 +76,10 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
         "openFlags" | "openFeatures" => {
             shell.open("asx://features", OpenTab::default());
         }
+        "constructSearch" => {
+            let q = body.get("q").and_then(|v| v.as_str()).unwrap_or("");
+            crate::features::asx_construct::open_search(&shell, q);
+        }
         "openSettingsPage" => {
             let page = body.get("page").and_then(|v| v.as_str());
             crate::features::asx_settings_chrome::open(&shell, page);
@@ -153,7 +157,7 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "features" | "flags" => page_features(&shell),
         // chrome://settings / brave://settings style — hub + /page path.
         "settings" => crate::features::asx_settings_chrome::page(&shell, &path),
-        "games" => page_games(),
+        "games" => page_games(&path),
         "about" => page_about(&shell),
         "help" => page_help(),
         "welcome" => page_welcome(&shell),
@@ -291,25 +295,53 @@ table.stats td.num { font-variant-numeric: tabular-nums; font-family: ui-monospa
 .bar-row .fill { height: 100%; background: var(--accent); border-radius: 999px; }
 .bar-row .n { flex: 0 0 3rem; text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; font-size: 0.85rem; color: var(--muted); }
 h2.sec { font-size: 0.95rem; letter-spacing: 0.02em; margin: 1.35rem 0 0.55rem; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+article.post {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 1.1rem 1.2rem; margin: 0 0 1rem;
+}
+article.post header { margin: 0 0 0.55rem; }
+article.post h2 { margin: 0 0 0.25rem; font-size: 1.15rem; color: var(--fg); }
+article.post time { color: var(--muted); font-size: 0.8rem; font-family: ui-monospace, monospace; }
+article.post .body { color: var(--muted); font-size: 0.95rem; }
+article.post .body p { margin: 0.45rem 0 0; }
+.jump {
+  display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.35rem 0 1rem;
+}
+.jump a {
+  color: var(--fg); text-decoration: none;
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 0.3rem 0.65rem; font-size: 0.82rem; background: var(--card);
+}
+.jump a:hover { border-color: var(--accent); }
+.search-live {
+  width: 100%; max-width: 28rem; margin: 0 0 0.85rem;
+  padding: 0.55rem 0.75rem; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--fg);
+  font: inherit;
+}
+.card[hidden] { display: none !important; }
 </style>
 "#
 }
 
 fn nav_html(active: &str) -> String {
-    let items = [
-        ("overview", "Overview"),
-        ("fixes", "Fixes"),
-        ("features", "Features"),
-        ("settings", "Settings"),
-        ("games", "Games"),
+    // ASX Welcome pinned first; remaining titles ABC by label.
+    let mut items = vec![
+        ("welcome", "ASX Welcome"),
+        ("about", "About"),
         ("changelog", "Changelog"),
+        ("features", "Features"),
+        ("fixes", "Fixes"),
+        ("games", "Games"),
+        ("hardware", "Hardware"),
+        ("help", "Help"),
+        ("overview", "Overview"),
+        ("settings", "Settings"),
         ("stats", "Stats"),
         ("version", "Version"),
-        ("hardware", "Hardware"),
-        ("about", "About"),
-        ("help", "Help"),
-        ("welcome", "Welcome"),
     ];
+    // Keep first pinned; sort the rest A–Z by visible title.
+    items[1..].sort_by(|a, b| a.1.cmp(b.1));
     let active_norm = match active {
         "flags" => "features",
         "home" | "dashboard" | "" => "overview",
@@ -504,87 +536,184 @@ fn page_features(shell: &Shell) -> String {
     page_shell("Features", "features", &body)
 }
 
-/// Games Construct — reads `~/.local/share/{asx-satellite,copper}/games/manifest.json`.
+/// Games Construct — index at `asx://games`; play at `asx://games/{id}`.
 /// Face stays thin: game HTML lives on disk, not in the ELF.
-fn page_games() -> String {
+fn page_games(path: &str) -> String {
+    let id = path.trim().trim_matches('/');
+    if !id.is_empty() {
+        return page_game_play(id);
+    }
+    page_games_index()
+}
+
+fn games_roots() -> Vec<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let roots = [
+    vec![
         PathBuf::from(dirs_data()).join("games"),
-        home.join(".local/share/copper/games"),
         home.join(".local/share/asx-satellite/games"),
-    ];
-    let mut games_html = String::new();
-    let mut found_root: Option<PathBuf> = None;
-    for root in &roots {
+        home.join(".local/share/copper/games"),
+        // Dev / pack checkout next to the face repo.
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../games"),
+    ]
+}
+
+fn resolve_game_id(raw: &str) -> String {
+    match raw {
+        "2048" => "g2048".into(),
+        "t-rex" | "trex" | "dinosaur" => "dino".into(),
+        "space-invaders" | "spaceinvaders" => "invaders".into(),
+        "tic-tac-toe" | "ttt" => "tictactoe".into(),
+        "breakout" | "brick" => "breakout".into(),
+        "connect-four" | "connectfour" | "c4" => "connect4".into(),
+        "lights-out" | "lights" => "lightsout".into(),
+        other => other.to_string(),
+    }
+}
+
+fn find_games_pack() -> Option<(PathBuf, JsonValue)> {
+    for root in games_roots() {
         let manifest = root.join("manifest.json");
-        if !manifest.is_file() {
-            continue;
-        }
         let Ok(raw) = std::fs::read_to_string(&manifest) else {
             continue;
         };
         let Ok(v) = serde_json::from_str::<JsonValue>(&raw) else {
             continue;
         };
-        let Some(arr) = v.get("games").and_then(|g| g.as_array()) else {
-            continue;
-        };
-        found_root = Some(root.clone());
-        for g in arr {
+        if v.get("games").and_then(|g| g.as_array()).is_some() {
+            return Some((root, v));
+        }
+    }
+    None
+}
+
+fn page_game_play(raw_id: &str) -> String {
+    let want = resolve_game_id(raw_id);
+    let Some((root, v)) = find_games_pack() else {
+        return page_shell(
+            "Games",
+            "games",
+            &format!(
+                r#"
+<p><a href="asx://games">← Games</a></p>
+<h1>Missing pack</h1>
+<p class="lead">No games pack on disk for <code>{id}</code>.</p>
+"#,
+                id = html_escape_lite(&want),
+            ),
+        );
+    };
+    let arr = v.get("games").and_then(|g| g.as_array()).cloned().unwrap_or_default();
+    let entry = arr.iter().find(|g| {
+        g.get("id").and_then(|x| x.as_str()) == Some(want.as_str())
+            || g.get("file")
+                .and_then(|x| x.as_str())
+                .is_some_and(|f| f.trim_end_matches(".html") == want)
+    });
+    let Some(g) = entry else {
+        return page_shell(
+            "Games",
+            "games",
+            &format!(
+                r#"
+<p><a href="asx://games">← Games</a></p>
+<h1>Unknown game</h1>
+<p class="lead">No game <code>{id}</code>. Try <a href="asx://games">asx://games</a>.</p>
+"#,
+                id = html_escape_lite(&want),
+            ),
+        );
+    };
+    let file = g
+        .get("file")
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let path = root.join(file);
+    match std::fs::read_to_string(&path) {
+        Ok(html) => html,
+        Err(_) => page_shell(
+            "Games",
+            "games",
+            &format!(
+                r#"
+<p><a href="asx://games">← Games</a></p>
+<h1>Unreadable</h1>
+<p class="lead">Could not read <code>{path}</code>.</p>
+"#,
+                path = html_escape_lite(&path.display().to_string()),
+            ),
+        ),
+    }
+}
+
+fn page_games_index() -> String {
+    let mut games_html = String::new();
+    let mut jump = String::new();
+    let mut found_root: Option<PathBuf> = None;
+    if let Some((root, v)) = find_games_pack() {
+        found_root = Some(root);
+        let mut arr = v
+            .get("games")
+            .and_then(|g| g.as_array())
+            .cloned()
+            .unwrap_or_default();
+        arr.sort_by(|a, b| {
+            let an = a
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let bn = b
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            an.cmp(&bn)
+        });
+        for g in &arr {
             let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("game");
             let name = g.get("name").and_then(|x| x.as_str()).unwrap_or(id);
             let desc = g
                 .get("description")
                 .and_then(|x| x.as_str())
                 .unwrap_or("");
-            let file = g
-                .get("file")
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
             let preview = g
                 .get("preview")
                 .and_then(|x| x.as_str())
                 .unwrap_or("····");
-            let href = if file.is_empty() {
-                String::new()
-            } else {
-                format!("file://{}/{}", root.display(), file)
-            };
-            let play = if href.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    r#"<p><a class="btn" href="{href}">PLAY</a></p>"#,
-                    href = html_escape_attr(&href)
-                )
-            };
+            let href = format!("asx://games/{id}");
+            let needle = format!("{name} {id} {desc}").to_ascii_lowercase();
+            jump.push_str(&format!(
+                r##"<a href="#game-{id}">{name}</a>"##,
+                id = html_escape_attr(id),
+                name = html_escape_lite(name),
+            ));
             games_html.push_str(&format!(
-                r#"<div class="card" id="game-{id}">
+                r##"<div class="card game-card" id="game-{id}" data-search="{needle}">
   <h2>{name}</h2>
   <p>{desc}</p>
   <pre class="mono" style="white-space:pre;line-height:1.15;font-size:0.75rem;overflow:auto;max-height:12rem">{preview}</pre>
-  {play}
-</div>"#,
+  <p class="mono"><code>{href}</code></p>
+  <p><a class="btn" href="{href}">PLAY</a></p>
+</div>"##,
                 id = html_escape_attr(id),
                 name = html_escape_lite(name),
                 desc = html_escape_lite(desc),
                 preview = html_escape_lite(preview),
-                play = play,
+                href = html_escape_attr(&href),
+                needle = html_escape_attr(&needle),
             ));
         }
-        break;
     }
     let body = if games_html.is_empty() {
-        format!(
-            r#"
+        r#"
 <h1>Games</h1>
 <p class="lead">Offline / waiting-room games. Pack not installed yet.</p>
 <div class="card">
-  <p>Install a games pack under <code>~/.local/share/asx-satellite/games/manifest.json</code> (or <code>~/.local/share/copper/games/</code>). Face stays thin — HTML games stay on disk.</p>
-  <p class="mono">Menu → Games opens this page. Type <code>asx://games</code> anytime.</p>
+  <p>Install under <code>~/.local/share/asx-satellite/games/manifest.json</code> (or <code>~/.local/share/copper/games/</code>). Face stays thin — HTML games stay on disk.</p>
+  <p class="mono">Type <code>asx://games</code> or <code>asx://games/snake</code>.</p>
 </div>
 "#
-        )
+        .into()
     } else {
         let root = found_root
             .as_ref()
@@ -593,15 +722,116 @@ fn page_games() -> String {
         format!(
             r#"
 <h1>Games</h1>
-<p class="lead">Construct list from <code>{root}</code>. PLAY opens the HTML game in a tab.</p>
+<p class="lead">Construct index from <code>{root}</code>. Jump links scroll the list; PLAY opens <code>asx://games/{{id}}</code>.</p>
+<input class="search-live" id="games-filter" type="search" placeholder="Live filter games…" autocomplete="off" />
+<div class="actions" style="margin:0 0 0.75rem">
+  <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('games-filter').value}})">Search in Construct →</button>
+</div>
+<h2 class="sec">Jump</h2>
+<nav class="jump" id="games-jump">{jump}</nav>
 {games}
-<p class="mono">Also: <a href="asx://overview">asx://overview</a> · Menu → Games</p>
+<p class="mono">Also: <a href="asx://overview">asx://overview</a> · <a href="asx://changelog">asx://changelog</a></p>
+<script>
+(function(){{
+  var q=document.getElementById('games-filter');
+  if(!q) return;
+  function apply(){{
+    var n=(q.value||'').trim().toLowerCase();
+    document.querySelectorAll('.game-card').forEach(function(c){{
+      var hay=c.getAttribute('data-search')||'';
+      c.hidden = n && hay.indexOf(n) < 0;
+    }});
+    document.querySelectorAll('#games-jump a').forEach(function(a){{
+      var id=(a.getAttribute('href')||'').replace(/^#/,'');
+      var card=document.getElementById(id);
+      a.style.display = (!card || card.hidden) ? 'none' : '';
+    }});
+  }}
+  q.addEventListener('input', apply);
+}})();
+</script>
 "#,
             root = html_escape_lite(&root),
+            jump = jump,
             games = games_html,
         )
     };
     page_shell("Games", "games", &body)
+}
+
+/// Catalog rows for Construct live search (title, detail, url).
+pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
+    let mut rows: Vec<(String, String, String)> = vec![
+        (
+            "ASX Welcome".into(),
+            "Updates blog".into(),
+            "asx://welcome".into(),
+        ),
+        (
+            "Overview".into(),
+            "Home hub".into(),
+            "asx://overview".into(),
+        ),
+        ("Settings".into(), "Settings hub".into(), "asx://settings".into()),
+        (
+            "Appearance".into(),
+            "Theme + zoom".into(),
+            "asx://settings/appearance".into(),
+        ),
+        (
+            "Import".into(),
+            "Chrome / Brave import".into(),
+            "asx://settings/import".into(),
+        ),
+        (
+            "Notifications".into(),
+            "Status panel".into(),
+            "asx://settings/notifications".into(),
+        ),
+        ("Games".into(), "Games index".into(), "asx://games".into()),
+        ("Features".into(), "Feature flags".into(), "asx://features".into()),
+        ("Fixes".into(), "Known traps".into(), "asx://fixes".into()),
+        ("Changelog".into(), "Face notes".into(), "asx://changelog".into()),
+        ("Stats".into(), "Session stats".into(), "asx://stats".into()),
+        ("Version".into(), "Build identity".into(), "asx://version".into()),
+        ("Hardware".into(), "CPU / RAM".into(), "asx://hardware".into()),
+        ("About".into(), "About rollup".into(), "asx://about".into()),
+        ("Help".into(), "Shortcuts".into(), "asx://help".into()),
+    ];
+    let mut pages = shell.registry().borrow().settings_pages.clone();
+    pages.sort_by(|a, b| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()));
+    for p in pages {
+        let url = if p.id == "features" {
+            "asx://features".into()
+        } else {
+            format!("asx://settings/{}", p.id)
+        };
+        rows.push((
+            format!("Settings › {}", p.title),
+            url.clone(),
+            url,
+        ));
+    }
+    if let Some((_, v)) = find_games_pack() {
+        let mut games = v
+            .get("games")
+            .and_then(|g| g.as_array())
+            .cloned()
+            .unwrap_or_default();
+        games.sort_by(|a, b| {
+            let an = a.get("name").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
+            let bn = b.get("name").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
+            an.cmp(&bn)
+        });
+        for g in games {
+            let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("game");
+            let name = g.get("name").and_then(|x| x.as_str()).unwrap_or(id);
+            let desc = g.get("description").and_then(|x| x.as_str()).unwrap_or("");
+            let url = format!("asx://games/{id}");
+            rows.push((format!("Game › {name}"), desc.into(), url));
+        }
+    }
+    rows
 }
 
 /// Home hub — full chrome rollup (everything on one page). Nav Home lands here.
@@ -741,23 +971,71 @@ fn page_help() -> String {
 fn page_welcome(shell: &Shell) -> String {
     let ver = env!("CARGO_PKG_VERSION");
     let seen = shell.settings().welcomed();
+    // Blog: newest first, older posts at the bottom.
+    let posts = [
+        (
+            "2026-12-16",
+            "Games Construct routes",
+            "PLAY opens <code>asx://games/{id}</code> (snake, 2048, pacman, …). Pack stays on disk — face ELF stays thin. Nav titles are ABC with ASX Welcome pinned first.",
+        ),
+        (
+            "2026-12-16",
+            "Settings is Construct chrome",
+            "<code>asx://settings</code> is the product Settings surface (chrome:// / brave:// style). Ctrl+, opens Construct. GTK dialog remains only for vault/list helpers.",
+        ),
+        (
+            "2026-12-16",
+            "Group modal conditionals",
+            "Ungrouped / parent / child — omit actions that do not apply. Make Parent demotes the prior parent in place. Same gate honesty as ops ledger hibernate.",
+        ),
+        (
+            "2026-12-15",
+            "Home aliases",
+            "<code>asx://home</code> = <code>asx://dashboard</code> = <code>asx://overview</code>. Changelog is a real page. Menus are transitional — routes are the spine.",
+        ),
+        (
+            "2026-12-14",
+            "Record first",
+            "Alison Scorpion Satellite is a local-first research browser. Soft-reload and GIS login traps have notes on <a href=\"asx://fixes\">asx://fixes</a>. Prefer Construct URLs over guessing.",
+        ),
+    ];
+    let articles: String = posts
+        .iter()
+        .map(|(date, title, body)| {
+            format!(
+                r#"<article class="post">
+  <header>
+    <h2>{title}</h2>
+    <time datetime="{date}">{date}</time>
+  </header>
+  <div class="body"><p>{body}</p></div>
+</article>"#,
+                date = html_escape_attr(date),
+                title = html_escape_lite(title),
+                body = *body,
+            )
+        })
+        .collect();
     let body = format!(
         r#"
-<h1>Welcome</h1>
-<p class="lead">Alison Scorpion Satellite {ver} — local-first research browser. Record first. Soft-reload and GIS login traps have dedicated notes on <a href="asx://fixes">asx://fixes</a>.</p>
+<h1>ASX Welcome</h1>
+<p class="lead">Updates and welcome for Alison Scorpion Satellite <strong>{ver}</strong>. Newest post first — older notes sink to the bottom.</p>
 <div class="card">
   <h3>Start here</h3>
-  <p>Open a container, pin your working set, use Star System for lasting pages. When something breaks in a live session, type <code>asx://fixes</code> before guessing.</p>
+  <p>Open a container, pin your working set, use Star System for lasting pages. When something breaks, type <code>asx://fixes</code> before guessing.</p>
   <div class="actions">
     <button type="button" class="primary" onclick="asx('markWelcomed')">Got it{again}</button>
     <button type="button" onclick="asx('openFixes')">Open fixes</button>
     <button type="button" onclick="asx('openFeatures')">Open features</button>
   </div>
 </div>
+<h2 class="sec">Updates</h2>
+{articles}
 "#,
         again = if seen { " again" } else { "" },
+        articles = articles,
     );
-    page_shell("Welcome", "welcome", &body)
+    page_shell("ASX Welcome", "welcome", &body)
 }
 
 fn page_stats(shell: &Shell) -> String {
@@ -1299,6 +1577,11 @@ mod tests {
         assert!(chrome_css().contains("--accent"));
         assert!(nav_html("overview").contains("asx://overview"));
         assert!(nav_html("settings").contains("asx://settings"));
+        let nav = nav_html("welcome");
+        assert!(nav.contains("ASX Welcome"));
+        assert!(nav.find("ASX Welcome").unwrap() < nav.find(">About<").unwrap());
+        assert!(nav.find(">About<").unwrap() < nav.find(">Changelog<").unwrap());
+        assert!(nav.find(">Changelog<").unwrap() < nav.find(">Version<").unwrap());
         assert!(format_bytes_human(1536).contains("KiB"));
         assert_eq!(short_id("ABCD"), "ABCD");
         assert!(short_id("A447E684-7F2C-4301-A0C4-DE39F6385144").contains('…'));

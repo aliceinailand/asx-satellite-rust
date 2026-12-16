@@ -1,0 +1,10 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pong</title>
+<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}canvas{background:#1a1a1a;margin:1rem;border:1px solid #333}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">You 0 — CPU 0 · W/S</div><canvas id="c" width="480" height="280"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');let py=110,cy=110,b={x:240,y:140,vx:4,vy:2},ys=0,cs=0;
+addEventListener('keydown',e=>{if(e.key==='w'||e.key==='W')py=Math.max(0,py-20);if(e.key==='s'||e.key==='S')py=Math.min(220,py+20)});
+setInterval(()=>{b.x+=b.vx;b.y+=b.vy;if(b.y<5||b.y>275)b.vy*=-1;cy+=(b.y-(cy+30))*0.08;if(b.x<20&&b.y>py&&b.y<py+60)b.vx=Math.abs(b.vx);if(b.x>460&&b.y>cy&&b.y<cy+60)b.vx=-Math.abs(b.vx);
+if(b.x<0){cs++;b={x:240,y:140,vx:4,vy:2}}if(b.x>480){ys++;b={x:240,y:140,vx:-4,vy:2}}document.getElementById('s').textContent='You '+ys+' — CPU '+cs+' · W/S';
+X.fillStyle='#1a1a1a';X.fillRect(0,0,480,280);X.fillStyle='#eee';X.fillRect(8,py,8,60);X.fillRect(464,cy,8,60);X.beginPath();X.arc(b.x,b.y,5,0,7);X.fill()},16);
+</script></body></html>

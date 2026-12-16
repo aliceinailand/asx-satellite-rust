@@ -75,7 +75,7 @@ pub(crate) use copper_shell_core::{format, util};
 mod selftest;
 mod ui;
 
-use crate::actions::{Command, register_action, register_command, register_menu_item};
+use crate::actions::{Command, register_action, register_command};
 use crate::platform::Gtk;
 use crate::shell::{GtkShell, Shell};
 use copper_core::TabId;
@@ -305,10 +305,8 @@ fn page_actions(shell: &Shell) {
         .shortcut("Ctrl+Shift+I")
         .when(has_page),
     );
-    // Reading Mode stays on the prime menu Tools section (page right-click
-    // also offers it). View Source / Screenshot / Dark Mode live on the
-    // page context menu — not duplicated in the hamburger dump.
-    register_menu_item(shell, "Reading Mode", "win.reader");
+    // Reading Mode: header strip next to Aa. View Source / Screenshot / Dark
+    // Mode stay on the page context menu. Hamburger retired.
 }
 
 /// Page WebView right-click: stock edit actions + ASX page tools, then

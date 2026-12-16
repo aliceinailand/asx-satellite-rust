@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "asteroids",
+      "name": "Asteroids",
+      "description": "Rotate, thrust, shoot rocks. \u2190 \u2192 \u2191 Space.",
+      "file": "asteroids.html",
+      "preview": "  /\\\n (  )"
+    },
+    {
+      "id": "backgammon",
+      "name": "Backgammon",
+      "description": "Lite race home \u2014 roll, move, bear off.",
+      "file": "backgammon.html",
+      "preview": "\u2684 \u2684"
+    },
+    {
+      "id": "breakout",
+      "name": "Breakout",
+      "description": "Bounce the ball \u2014 clear bricks. \u2190 \u2192",
+      "file": "breakout.html",
+      "preview": "====\n  o"
+    },
+    {
+      "id": "bricks",
+      "name": "Bricks",
+      "description": "Breakout alias \u2014 same paddle / brick clear.",
+      "file": "bricks.html",
+      "preview": "####\n  o"
+    },
+    {
+      "id": "checkers",
+      "name": "Checkers",
+      "description": "American checkers \u2014 jump captures, kings.",
+      "file": "checkers.html",
+      "preview": "\u2b24 \u25cb"
+    },
+    {
+      "id": "chess",
+      "name": "Chess",
+      "description": "Local two-player. Click piece, then square.",
+      "file": "chess.html",
+      "preview": "\u265c\u265e\u265d"
+    },
+    {
+      "id": "connect4",
+      "name": "Connect Four",
+      "description": "Drop discs \u2014 get four in a row.",
+      "file": "connect4.html",
+      "preview": "\u25cf \u25cf"
+    },
+    {
+      "id": "dino",
+      "name": "T-Rex Runner",
+      "description": "Chrome dino-style jump. Space / \u2191.",
+      "file": "dino.html",
+      "preview": "  \u2660"
+    },
+    {
+      "id": "flappy",
+      "name": "Flappy",
+      "description": "Flap through pipes. Space / \u2191.",
+      "file": "flappy.html",
+      "preview": "\u250c\u2510\n\u2502\u2502"
+    },
+    {
+      "id": "frogger",
+      "name": "Frogger",
+      "description": "Cross road and river. Arrows.",
+      "file": "frogger.html",
+      "preview": "\ud83d\udc38"
+    },
+    {
+      "id": "g2048",
+      "name": "2048",
+      "description": "Slide tiles \u2014 arrow keys. Reach 2048.",
+      "file": "g2048.html",
+      "preview": "\u250c\u2500\u2500\u2510\n\u250216\u2502"
+    },
+    {
+      "id": "hearts",
+      "name": "Hearts",
+      "description": "Card trick-avoidance lite vs 3 CPU.",
+      "file": "hearts.html",
+      "preview": "\u2665 Q\u2660"
+    },
+    {
+      "id": "invaders",
+      "name": "Space Invaders",
+      "description": "Shoot the grid. \u2190 \u2192 Space.",
+      "file": "invaders.html",
+      "preview": "\u25bc\u25bc\u25bc"
+    },
+    {
+      "id": "lightsout",
+      "name": "Lights Out",
+      "description": "Toggle cells \u2014 clear the board.",
+      "file": "lightsout.html",
+      "preview": "\u25a0 \u25a1"
+    },
+    {
+      "id": "memory",
+      "name": "Memory Match",
+      "description": "Find pairs. Low-cost waiting-room game.",
+      "file": "memory.html",
+      "preview": "? ?"
+    },
+    {
+      "id": "minesweeper",
+      "name": "Minesweeper",
+      "description": "Open cells, flag mines. Left / right click.",
+      "file": "minesweeper.html",
+      "preview": "1 \u2691"
+    },
+    {
+      "id": "pacman",
+      "name": "Pac-Man",
+      "description": "Eat dots, dodge the ghost. Arrows.",
+      "file": "pacman.html",
+      "preview": "(\u00b7"
+    },
+    {
+      "id": "pong",
+      "name": "Pong",
+      "description": "W/S vs CPU.",
+      "file": "pong.html",
+      "preview": "| o |"
+    },
+    {
+      "id": "snake",
+      "name": "Snake",
+      "description": "Classic snake \u2014 arrow keys.",
+      "file": "snake.html",
+      "preview": "\u25a0\u25a0\u25a0"
+    },
+    {
+      "id": "solitaire",
+      "name": "Solitaire",
+      "description": "Klondike lite \u2014 stock, foundations, tableau.",
+      "file": "solitaire.html",
+      "preview": "A\u2660"
+    },
+    {
+      "id": "sudoku",
+      "name": "Sudoku",
+      "description": "Classic 9\u00d79 \u2014 Check validates.",
+      "file": "sudoku.html",
+      "preview": "5 3"
+    },
+    {
+      "id": "tetris",
+      "name": "Tetris",
+      "description": "Stack pieces. \u2190 \u2192 \u2193 / \u2191 rotate.",
+      "file": "tetris.html",
+      "preview": "\u25a0\u25a0"
+    },
+    {
+      "id": "tictactoe",
+      "name": "Tic-Tac-Toe",
+      "description": "X and O \u2014 click cells.",
+      "file": "tictactoe.html",
+      "preview": "X|O"
+    }
+  ]
+}

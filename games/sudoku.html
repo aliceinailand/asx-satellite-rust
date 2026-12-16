@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sudoku</title>
+<style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}
+#g{display:inline-grid;grid-template-columns:repeat(9,2rem);gap:1px;background:#444;margin:1rem;padding:1px}
+input{width:2rem;height:2rem;text-align:center;border:0;background:#1c1f28;color:#e8e6e1;font-size:1rem}
+input.fix{background:#2a3344;color:#9ab}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Sudoku</h1><p id="s">Fill 1–9 · Check validates</p><div id="g"></div>
+<button id="chk">Check</button>
+<script>
+const puzzle=[
+[5,3,0,0,7,0,0,0,0],[6,0,0,1,9,5,0,0,0],[0,9,8,0,0,0,0,6,0],
+[8,0,0,0,6,0,0,0,3],[4,0,0,8,0,3,0,0,1],[7,0,0,0,2,0,0,0,6],
+[0,6,0,0,0,0,2,8,0],[0,0,0,4,1,9,0,0,5],[0,0,0,0,8,0,0,7,9]];
+const el=document.getElementById('g'),cells=[];
+puzzle.forEach((row,r)=>row.forEach((v,c)=>{const i=document.createElement('input');i.maxLength=1;if(v){i.value=v;i.readOnly=true;i.className='fix'}
+i.oninput=()=>{i.value=i.value.replace(/[^1-9]/g,'')};el.appendChild(i);cells.push(i)});
+document.getElementById('chk').onclick=()=>{const g=cells.map(i=>+i.value||0);const ok=(arr)=>new Set(arr.filter(Boolean)).size===arr.filter(Boolean).length;
+let good=true;for(let i=0;i<9;i++){const row=g.slice(i*9,i*9+9),col=g.filter((_,j)=>j%9===i);if(!ok(row)||!ok(col))good=false}
+for(let br=0;br<3;br++)for(let bc=0;bc<3;bc++){const box=[];for(let r=0;r<3;r++)for(let c=0;c<3;c++)box.push(g[(br*3+r)*9+bc*3+c]);if(!ok(box))good=false}
+document.getElementById('s').textContent=good?(g.every(x=>x)?'Solved!':'Looking good…'):'Conflict — fix duplicates'};
+</script></body></html>

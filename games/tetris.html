@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Tetris</title>
+<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}canvas{background:#1a1a1a;margin:1rem;border:1px solid #333}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Score: 0 — ← → ↓ / ↑ rotate</div><canvas id="c" width="200" height="400"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d'),W=10,H=20,S=20;
+const SH=[[[1,1,1,1]],[[1,1],[1,1]],[[0,1,0],[1,1,1]],[[1,0,0],[1,1,1]],[[0,0,1],[1,1,1]],[[0,1,1],[1,1,0]],[[1,1,0],[0,1,1]]];
+let grid=Array.from({length:H},()=>Array(W).fill(0)),cur=null,score=0,over=false;
+function spawn(){const s=SH[Math.floor(Math.random()*SH.length)].map(r=>[...r]);cur={s,x:3,y:0};if(hit(0,0,s))over=true}
+function hit(dx,dy,s){s=s||cur.s;for(let y=0;y<s.length;y++)for(let x=0;x<s[y].length;x++)if(s[y][x]&&(cur.y+y+dy>=H||cur.x+x+dx<0||cur.x+x+dx>=W||grid[cur.y+y+dy][cur.x+x+dx]))return true;return false}
+function merge(){cur.s.forEach((r,y)=>r.forEach((v,x)=>{if(v)grid[cur.y+y][cur.x+x]=1}));for(let y=H-1;y>=0;y--)if(grid[y].every(c=>c)){grid.splice(y,1);grid.unshift(Array(W).fill(0));score+=100;y++}document.getElementById('s').textContent='Score: '+score+' — ← → ↓ / ↑ rotate';spawn()}
+function rot(){const s=cur.s[0].map((_,i)=>cur.s.map(r=>r[i]).reverse());if(!hit(0,0,s))cur.s=s}
+addEventListener('keydown',e=>{if(over)return;if(e.key==='ArrowLeft'&&!hit(-1,0))cur.x--;if(e.key==='ArrowRight'&&!hit(1,0))cur.x++;if(e.key==='ArrowDown'&&!hit(0,1))cur.y++;if(e.key==='ArrowUp')rot();e.preventDefault();draw()});
+function draw(){X.fillStyle='#1a1a1a';X.fillRect(0,0,200,400);X.fillStyle='#4a8';grid.forEach((r,y)=>r.forEach((v,x)=>{if(v)X.fillRect(x*S,y*S,S-1,S-1)}));if(cur){X.fillStyle='#8cf';cur.s.forEach((r,y)=>r.forEach((v,x)=>{if(v)X.fillRect((cur.x+x)*S,(cur.y+y)*S,S-1,S-1)}))}}
+spawn();setInterval(()=>{if(over){document.getElementById('s').textContent='Game over — '+score;return}if(hit(0,1))merge();else cur.y++;draw()},500);draw();
+</script></body></html>

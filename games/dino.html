@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>T-Rex Runner</title>
+<style>body{margin:0;background:#f7f7f7;color:#535353;font-family:system-ui;text-align:center}canvas{background:#f7f7f7;margin:1rem;border-bottom:2px solid #535353}a{color:#535353}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Space / ↑ jump</div><canvas id="c" width="600" height="150"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');let dino={y:100,vy:0,on:1},cact=[],t=0,score=0,dead=false;
+addEventListener('keydown',e=>{if((e.key===' '||e.key==='ArrowUp')&&dino.on){dino.vy=-9;dino.on=0}e.preventDefault()});
+setInterval(()=>{if(dead)return;t++;if(t%60===0)cact.push({x:600,w:18,h:30+Math.random()*20});dino.vy+=0.45;dino.y+=dino.vy;if(dino.y>=100){dino.y=100;dino.vy=0;dino.on=1}
+cact.forEach(c=>c.x-=6);cact=cact.filter(c=>c.x>-30);cact.forEach(c=>{if(c.x<50&&c.x+c.w>30&&dino.y+30>130-c.h){dead=true;document.getElementById('s').textContent='Crashed — '+score+' (reload)'}});
+score++;document.getElementById('s').textContent=dead?document.getElementById('s').textContent:('Score: '+score+' — Space / ↑');
+X.clearRect(0,0,600,150);X.fillStyle='#535353';X.fillRect(30,dino.y,20,30);cact.forEach(c=>X.fillRect(c.x,130-c.h,c.w,c.h));X.fillRect(0,130,600,2)},20);
+</script></body></html>

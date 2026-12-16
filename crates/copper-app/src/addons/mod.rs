@@ -40,8 +40,7 @@ pub mod updates;
 pub mod view;
 
 use crate::actions::{
-    Command, SettingsPage, register_action, register_command, register_menu_item,
-    register_settings_page,
+    Command, SettingsPage, register_action, register_command, register_settings_page,
 };
 use crate::shell::{Shell, WeakShell};
 use std::cell::RefCell;
@@ -87,7 +86,7 @@ pub fn register(shell: &Shell) {
         )
         .shortcut("Ctrl+E"),
     );
-    register_menu_item(shell, SLOT_NAME, &format!("win.{ACTION}"));
+    // Alison Scorpion chat: scorpion foot mark click (hamburger retired).
 
     register_settings_page(
         shell,

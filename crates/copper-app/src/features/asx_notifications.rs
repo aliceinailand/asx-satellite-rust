@@ -4,7 +4,7 @@
 //! Action toasts (Undo clear, Open saved file) still use ToastOverlay.
 
 use crate::actions::{
-    Command, Panel, register_action, register_command, register_menu_item, register_panel,
+    Command, Panel, register_action, register_command, register_panel,
 };
 use crate::features::{panels, ui};
 use crate::shell::Shell;
@@ -213,7 +213,7 @@ pub fn register(shell: &Shell) {
         )
         .shortcut("Ctrl+Shift+N"),
     );
-    register_menu_item(shell, "Notifications", "win.show-notifications");
+    // Notifications: asx://settings/notifications (hamburger retired).
 }
 
 struct NotificationsPanel;

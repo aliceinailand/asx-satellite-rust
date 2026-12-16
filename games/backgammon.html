@@ -1,0 +1,49 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Backgammon</title>
+<style>body{margin:0;background:#1a1208;color:#eee;font-family:system-ui;text-align:center}
+#board{display:grid;grid-template-columns:repeat(14,1.7rem);gap:2px;justify-content:center;margin:1rem auto;max-width:28rem}
+.pt{min-height:6.5rem;background:#3a2a18;border-radius:4px;position:relative}.pt.odd{background:#5a4030}
+.bar,.off{background:#222;min-height:6.5rem}.chip{width:1.4rem;height:1.4rem;border-radius:50%;margin:1px auto;font-size:.65rem;line-height:1.4rem}
+.chip.w{background:#eee;color:#111}.chip.b{background:#222;color:#eee;border:1px solid #666}
+button{margin:.25rem;padding:.4rem .8rem}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Backgammon (lite)</h1>
+<p id="s">Roll · click your point · then destination. Race to bear off.</p>
+<div id="board"></div>
+<button id="roll">Roll</button>
+<script>
+// Points 1..24; barW/barB; offW/offB. White moves 24→1, Black 1→24.
+let pts=Array(25).fill(null).map(()=>({w:0,b:0}));
+[[1,2],[12,5],[17,3],[19,5]].forEach(([p,n])=>pts[p].w=n);
+[[24,2],[13,5],[8,3],[6,5]].forEach(([p,n])=>pts[p].b=n);
+let bar={w:0,b:0},off={w:0,b:0},dice=[],turn='w',sel=null;
+const el=document.getElementById('board'),s=document.getElementById('s');
+function enemy(c){return c==='w'?'b':'w'}
+function render(){el.innerHTML='';const order=[13,14,15,16,17,18,'bar',19,20,21,22,23,24,'off',12,11,10,9,8,7,'bar',6,5,4,3,2,1,'off'];
+order.forEach((p,i)=>{const d=document.createElement('div');
+if(p==='bar'){d.className='bar';d.textContent='bar\\nW'+bar.w+' B'+bar.b;d.style.whiteSpace='pre';d.style.fontSize='.65rem'}
+else if(p==='off'){d.className='off';d.textContent='off\\nW'+off.w+' B'+off.b;d.style.whiteSpace='pre';d.style.fontSize='.65rem'}
+else{d.className='pt'+(p%2?' odd':'');const stack=pts[p];const n=stack.w+stack.b;const col=stack.w? 'w':'b';for(let k=0;k<Math.min(n,5);k++){const c=document.createElement('div');c.className='chip '+(stack.w>k||(stack.w&&stack.b===0)?'w':(stack.b?'b':'w'));if(stack.w&&stack.b)c.className='chip '+(k<stack.w?'w':'b');c.textContent=k===4&&n>5?(''+n):'';d.appendChild(c)}
+d.onclick=()=>clickPoint(p)}
+el.appendChild(d)});
+s.textContent=turn.toUpperCase()+' · dice ['+dice.join(',')+']'+(sel!=null?' · from '+sel:'')+(off.w>=15?' White wins!':off.b>=15?' Black wins!':'')}
+function roll(){if(dice.length)return;dice=[1+Math.floor(Math.random()*6),1+Math.floor(Math.random()*6)];if(dice[0]===dice[1])dice=dice.concat(dice);sel=null;render()}
+document.getElementById('roll').onclick=roll;
+function clickPoint(p){if(!dice.length){s.textContent='Roll first';return}
+if(sel==null){if(bar[turn]>0){sel='bar';render();return}if(pts[p][turn]>0){sel=p;render()}return}
+const from=sel;const die=dice.find(d=>canMove(from,p,d));
+if(!die){sel=null;render();return}
+applyMove(from,p,die);dice.splice(dice.indexOf(die),1);sel=null;
+if(!dice.length)turn=enemy(turn);render()}
+function canMove(from,to,die){if(from==='bar'){const entry=turn==='w'?25-die:die;return to===entry&&(pts[to][enemy(turn)]<=1)}
+const dir=turn==='w'?-1:1;const dest=from+dir*die;if(to!==dest&&!(dest<1||dest>24))return false;
+if(dest<1||dest>24){ // bear off
+  const home=turn==='w'?[1,2,3,4,5,6]:[19,20,21,22,23,24];
+  const allHome=bar[turn]===0&&pts.every((x,i)=>i===0||home.includes(i)||x[turn]===0);
+  return allHome&&to===dest}
+return pts[to][enemy(turn)]<=1}
+function applyMove(from,to,die){if(from==='bar'){bar[turn]--;const entry=turn==='w'?25-die:die;to=entry}
+else pts[from][turn]--;
+if(to<1||to>24){off[turn]++;return}
+if(pts[to][enemy(turn)]===1){pts[to][enemy(turn)]=0;bar[enemy(turn)]++}
+pts[to][turn]++}
+render();
+</script></body></html>

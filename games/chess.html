@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chess</title>
+<style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}
+#b{display:inline-grid;grid-template-columns:repeat(8,2.6rem);margin:1rem;border:2px solid #444}
+.sq{width:2.6rem;height:2.6rem;font-size:1.5rem;display:flex;align-items:center;justify-content:center;cursor:pointer;border:0}
+.lt{background:#eee}.dk{background:#769656}.sel{outline:2px solid #ff0}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Chess</h1><p id="s">Local 2-player — click piece then square</p><div id="b"></div>
+<script>
+const P=['♜','♞','♝','♛','♚','♝','♞','♜'],p=['♖','♘','♗','♕','♔','♗','♘','♖'];
+let board=[];for(let r=0;r<8;r++){board[r]=[];for(let c=0;c<8;c++){if(r===0)board[r][c]=P[c];else if(r===1)board[r][c]='♟';else if(r===6)board[r][c]='♙';else if(r===7)board[r][c]=p[c];else board[r][c]=''}}
+let sel=null,turn='w';const el=document.getElementById('b'),s=document.getElementById('s');
+const isW=x=>'♙♖♘♗♕♔'.includes(x),isB=x=>'♟♜♞♝♛♚'.includes(x);
+function draw(){el.innerHTML='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const d=document.createElement('button');d.className='sq '+((r+c)%2?'dk':'lt')+(sel&&sel[0]===r&&sel[1]===c?' sel':'');d.textContent=board[r][c];
+d.onclick=()=>{const piece=board[r][c];if(sel){if(sel[0]===r&&sel[1]===c){sel=null;draw();return}const from=board[sel[0]][sel[1]];const ok=(turn==='w'&&isW(from))||(turn==='b'&&isB(from));
+if(ok&&((turn==='w'&&!isW(piece))||(turn==='b'&&!isB(piece)))){board[r][c]=from;board[sel[0]][sel[1]]='';turn=turn==='w'?'b':'w';s.textContent=(turn==='w'?'White':'Black')+' to move';sel=null;draw();return}sel=null}
+if(piece&&((turn==='w'&&isW(piece))||(turn==='b'&&isB(piece))))sel=[r,c];draw()};el.appendChild(d)}}
+draw();
+</script></body></html>

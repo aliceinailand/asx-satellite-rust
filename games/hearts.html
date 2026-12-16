@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Hearts</title>
+<style>body{margin:0;background:#0a3;color:#fff;font-family:system-ui;text-align:center;padding:1rem}
+.hand{display:flex;flex-wrap:wrap;gap:.25rem;justify-content:center;margin:.5rem}
+.card{width:2.6rem;height:3.6rem;background:#fff;color:#111;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;cursor:pointer;font-size:.8rem}
+.card.red{color:#c00}.trick{min-height:4rem;margin:1rem}.meta{opacity:.9}a{color:#fff}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Hearts (lite)</h1>
+<p id="s" class="meta">Avoid hearts &amp; Q♠. Click a legal card.</p>
+<div class="trick" id="trick"></div>
+<div class="hand" id="hand"></div>
+<script>
+const S=['♠','♥','♦','♣'],R=['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+let deck=[];S.forEach(s=>R.forEach((r,i)=>deck.push({r,s,v:i,red:'♥♦'.includes(s),pts:(s==='♥'?1:(r==='Q'&&s==='♠'?13:0))})));
+deck=deck.sort(()=>Math.random()-.5);
+let hands=[deck.splice(0,13),deck.splice(0,13),deck.splice(0,13),deck.splice(0,13)];
+let scores=[0,0,0,0],trick=[],lead=0,turn=0,heartsBroken=false;
+const handEl=document.getElementById('hand'),trickEl=document.getElementById('trick'),sEl=document.getElementById('s');
+function suitOf(c){return c.s}
+function legal(c){if(!trick.length)return !c.pts||heartsBroken||hands[0].every(x=>x.pts);const leadSuit=suitOf(trick[0].c);const has=hands[0].some(x=>suitOf(x)===leadSuit);return has?suitOf(c)===leadSuit:true}
+function render(){handEl.innerHTML='';hands[0].slice().sort((a,b)=>S.indexOf(a.s)-S.indexOf(b.s)||a.v-b.v).forEach(c=>{const d=document.createElement('div');d.className='card'+(c.red?' red':'');d.textContent=c.r+c.s;d.onclick=()=>playHuman(c);if(!legal(c)||turn!==0)d.style.opacity=.35;handEl.appendChild(d)});
+trickEl.textContent=trick.map(t=>'P'+t.p+':'+t.c.r+t.c.s).join(' · ')||'—';sEl.textContent='Scores '+scores.join('/')+' · '+(turn===0?'Your turn':'…')}
+function playHuman(c){if(turn!==0||!legal(c))return;hands[0]=hands[0].filter(x=>x!==c);trick.push({p:0,c});if(c.pts)heartsBroken=true;turn=1;render();setTimeout(aiLoop,200)}
+function aiLoop(){while(turn!==0&&trick.length<4){const h=hands[turn];const leadSuit=trick.length?suitOf(trick[0].c):null;let opts=leadSuit?h.filter(c=>suitOf(c)===leadSuit):h;if(!opts.length)opts=h;let c=opts.sort((a,b)=>a.pts-b.pts||a.v-b.v)[0];if(!trick.length)c=h.sort((a,b)=>a.v-b.v)[0];hands[turn]=h.filter(x=>x!==c);trick.push({p:turn,c});if(c.pts)heartsBroken=true;turn=(turn+1)%4}
+if(trick.length===4){const ls=suitOf(trick[0].c);let win=trick[0];trick.forEach(t=>{if(suitOf(t.c)===ls&&t.c.v>win.c.v)win=t});const pts=trick.reduce((n,t)=>n+t.c.pts,0);scores[win.p]+=pts;trick=[];turn=win.p;lead=win.p;if(hands[0].length===0){sEl.textContent='Hand over — '+scores.map((x,i)=>'P'+i+':'+x).join(' ');return}if(turn!==0)setTimeout(aiLoop,250)}render()}
+render();
+</script></body></html>

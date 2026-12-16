@@ -1,0 +1,18 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Minesweeper</title>
+<style>body{margin:0;background:#1a1a1a;color:#eee;font-family:system-ui;text-align:center}
+#g{display:inline-grid;grid-template-columns:repeat(9,28px);gap:2px;margin:1rem}
+.c{width:28px;height:28px;background:#555;border:0;color:#fff;font-size:12px;cursor:pointer}
+.c.open{background:#333}.c.mine{background:#a33}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Minesweeper</h1><p id="s">Left click open · right flag</p><div id="g"></div>
+<script>
+const W=9,H=9,M=10;let mine=new Set(),open=new Set(),flag=new Set(),dead=false;
+while(mine.size<M)mine.add(Math.floor(Math.random()*W*H));
+const el=document.getElementById('g'),s=document.getElementById('s');
+function n(i){const x=i%W,y=(i/W)|0;let c=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx>=0&&ny>=0&&nx<W&&ny<H&&mine.has(ny*W+nx))c++}return c}
+function flood(i){if(open.has(i)||flag.has(i)||mine.has(i))return;open.add(i);if(n(i)===0){const x=i%W,y=(i/W)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx>=0&&ny>=0&&nx<W&&ny<H)flood(ny*W+nx)}}}
+function draw(){el.innerHTML='';for(let i=0;i<W*H;i++){const b=document.createElement('button');b.className='c'+(open.has(i)?' open':'')+(dead&&mine.has(i)?' mine':'');
+b.textContent=flag.has(i)?'⚑':(open.has(i)?(mine.has(i)?'*':(n(i)||'')):'');
+b.oncontextmenu=e=>{e.preventDefault();if(dead||open.has(i))return;if(flag.has(i))flag.delete(i);else flag.add(i);draw()};
+b.onclick=()=>{if(dead||flag.has(i))return;if(mine.has(i)){dead=true;s.textContent='Boom — reload';open=new Set([...Array(W*H).keys()]);draw();return}flood(i);if([...Array(W*H).keys()].filter(j=>!mine.has(j)).every(j=>open.has(j))){s.textContent='Cleared!';dead=true}draw()};el.appendChild(b)}}
+draw();
+</script></body></html>

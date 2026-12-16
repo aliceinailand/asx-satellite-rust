@@ -10,6 +10,24 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.83 — 2026-12-16
+
+### Changed
+
+- **Hamburger retired** — Restart + Dashboard icons; Quit via window X
+- **Settings Construct** — Appearance / Import / Notifications / AI; About → General
+- **Aa strip** — Reading Mode + Actual Size (100%) zoom icon
+- **Scorpion** — opens Alison chat; tint remains connectivity
+
+## ASX Satellite face 0.8.82 — 2026-12-16
+
+### Changed
+
+- **Nav** — ABC titles; ASX Welcome first
+- **ASX Welcome** — blog posts (newest first)
+- **Games** — `asx://games/{id}` play routes; 14 HTML games; Jump submenu + live filter; PLAY fixed
+- **Construct** — live search for Settings / Games / chrome (Ctrl+Shift+F)
+
 ## ASX Satellite face 0.8.81 — 2026-12-16
 
 ### Changed

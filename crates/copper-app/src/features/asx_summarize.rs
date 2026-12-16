@@ -461,7 +461,7 @@ pub fn register(shell: &Shell) {
         .shortcut("Ctrl+Alt+M")
         .when(|s| s.active_id().is_some()),
     );
-    register_menu_item_summarize(shell);
+    // Summarize: tab menu + Ctrl+Alt+M + asx://settings/intelligence (hamburger retired).
 
     // Parked: site-level (sitemap fetch). Greyed action.
     let site = gio::SimpleAction::new("summarize-site", None);
@@ -487,10 +487,6 @@ pub fn register(shell: &Shell) {
             }
         }
     });
-}
-
-fn register_menu_item_summarize(shell: &Shell) {
-    crate::actions::register_menu_item(shell, "Summarize", "win.summarize-page");
 }
 
 fn build_panel(shell: &Shell) -> gtk::Widget {

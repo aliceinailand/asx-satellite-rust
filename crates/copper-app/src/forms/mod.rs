@@ -129,7 +129,7 @@ pub fn register(shell: &Shell) {
             import::present,
         ),
     );
-    crate::actions::register_menu_item(shell, "Import", "win.bring-in");
+    // Import lives on asx://settings/import (hamburger retired).
     register_command(
         shell,
         Command::new("passwords", "Passwords", "dialog-password-symbolic", |s| {

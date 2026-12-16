@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pac-Man</title>
+<style>body{margin:0;background:#000;color:#ff0;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#111}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Score: 0 — arrows</div><canvas id="c" width="320" height="320"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d'),N=16,S=20;
+const wall=new Set();for(let i=0;i<N;i++){wall.add(i);wall.add(i+N*15);wall.add(i*N);wall.add(i*N+15)}
+[[2,2],[2,3],[3,2],[7,7],[8,7],[7,8],[12,12],[5,10],[10,5]].forEach(([x,y])=>wall.add(y*N+x));
+let dots=new Set([...Array(N*N).keys()].filter(i=>!wall.has(i))),p={x:1,y:1},dir={x:0,y:0},ghost={x:14,y:14},score=0,dead=false;
+addEventListener('keydown',e=>{if(e.key==='ArrowUp')dir={x:0,y:-1};if(e.key==='ArrowDown')dir={x:0,y:1};if(e.key==='ArrowLeft')dir={x:-1,y:0};if(e.key==='ArrowRight')dir={x:1,y:0};e.preventDefault()});
+setInterval(()=>{if(dead)return;const nx=p.x+dir.x,ny=p.y+dir.y;if(!wall.has(ny*N+nx)&&nx>=0&&ny>=0&&nx<N&&ny<N){p.x=nx;p.y=ny}
+const id=p.y*N+p.x;if(dots.has(id)){dots.delete(id);score+=10;document.getElementById('s').textContent='Score: '+score+' — arrows'}
+const gx=Math.sign(p.x-ghost.x)||(Math.random()>.5?1:-1),gy=Math.sign(p.y-ghost.y)||0;
+let gtry=[{x:gx,y:0},{x:0,y:gy},{x:-gx,y:0},{x:0,y:-gy}];for(const d of gtry){const tx=ghost.x+d.x,ty=ghost.y+d.y;if(!wall.has(ty*N+tx)&&tx>=0&&ty>=0&&tx<N&&ty<N){ghost.x=tx;ghost.y=ty;break}}
+if(ghost.x===p.x&&ghost.y===p.y){dead=true;document.getElementById('s').textContent='Caught — '+score;return}
+if(!dots.size){document.getElementById('s').textContent='Cleared! '+score;dead=true}
+X.fillStyle='#000';X.fillRect(0,0,320,320);X.fillStyle='#22f';wall.forEach(i=>X.fillRect((i%N)*S,((i/N)|0)*S,S-1,S-1));
+X.fillStyle='#fe9';dots.forEach(i=>{X.beginPath();X.arc((i%N)*S+S/2,((i/N)|0)*S+S/2,2,0,7);X.fill()});
+X.fillStyle='#ff0';X.beginPath();X.arc(p.x*S+S/2,p.y*S+S/2,7,0.2,Math.PI*1.8);X.lineTo(p.x*S+S/2,p.y*S+S/2);X.fill();
+X.fillStyle='#f33';X.beginPath();X.arc(ghost.x*S+S/2,ghost.y*S+S/2,7,0,7);X.fill()},140);
+</script></body></html>

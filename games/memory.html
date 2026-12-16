@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Memory Match</title>
+<style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}
+#b{display:inline-grid;grid-template-columns:repeat(4,4.2rem);gap:.4rem;margin:1rem}
+.c{width:4.2rem;height:4.2rem;font-size:1.4rem;background:#1c1f28;border:1px solid #2a2f3a;border-radius:8px;color:#e8e6e1;cursor:pointer}
+.c.on{background:#2a3344}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Memory</h1><p id="s">Find pairs</p><div id="b"></div>
+<script>
+const sym=['★','◆','●','▲','■','♣','♠','♥'];let deck=[...sym,...sym].sort(()=>Math.random()-0.5),open=[],done=new Set(),lock=false,moves=0;
+const el=document.getElementById('b'),s=document.getElementById('s');
+function draw(){el.innerHTML='';deck.forEach((v,i)=>{const b=document.createElement('button');b.className='c'+(open.includes(i)||done.has(i)?' on':'');b.textContent=open.includes(i)||done.has(i)?v:'?';
+b.onclick=()=>{if(lock||done.has(i)||open.includes(i))return;open.push(i);draw();if(open.length===2){moves++;lock=true;const[a,c]=open;if(deck[a]===deck[c]){done.add(a);done.add(c);open=[];lock=false;s.textContent=done.size===16?('Won in '+moves+' moves'):('Moves: '+moves);draw()}else setTimeout(()=>{open=[];lock=false;draw()},500)}};el.appendChild(b)})}
+draw();
+</script></body></html>

@@ -347,7 +347,9 @@ fn bundled_font_face_css() -> String {
 struct StripWidgets {
     row: glib::WeakRef<gtk::Box>,
     aa: glib::WeakRef<gtk::Widget>,
+    reader: glib::WeakRef<gtk::Widget>,
     zoom_out: glib::WeakRef<gtk::Widget>,
+    zoom_reset: glib::WeakRef<gtk::Widget>,
     zoom_in: glib::WeakRef<gtk::Widget>,
     audio: glib::WeakRef<gtk::Widget>,
     stop: glib::WeakRef<gtk::Widget>,
@@ -435,7 +437,9 @@ pub fn refresh_strip_chrome(shell: &Shell) {
             }
         };
         set(&refs.aa, strip.show_aa);
+        set(&refs.reader, strip.show_aa); // Reading Mode lives next to Aa
         set(&refs.zoom_out, strip.show_zoom);
+        set(&refs.zoom_reset, strip.show_zoom);
         set(&refs.zoom_in, strip.show_zoom);
         set(&refs.audio, strip.show_audio);
         set(&refs.stop, strip.show_stop);
@@ -1369,11 +1373,10 @@ fn strip_toggle_button(icon: &str, tip: &str) -> gtk::Button {
     b
 }
 
-/// Header-start strip: **Aa** (Accessibility Options) far left, then tools.
+/// Header-start strip: **Aa** + Reading Mode, then Zoom− / Actual Size / Zoom+, then tools.
 ///
-/// Layout: `Aa | Zoom− Zoom+ Audio Stop CVD ◐ motion font`
-/// Aa alone opens the Accessibility Options menu. Everything after Aa is a
-/// tool. Foot no longer duplicates Aa/Audio (removed 0.8.76).
+/// Layout: `Aa Reading | Zoom− 100% Zoom+ Audio Stop CVD ◐ motion font`
+/// Aa opens Accessibility Options. Reading Mode is the next icon (was hamburger).
 pub fn a11y_strip(shell: &Shell) -> gtk::Box {
     install_css();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -1404,10 +1407,18 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         });
     }
 
-    // Tools — everything to the right of Aa.
+    // Reading Mode — next to Aa (moved off hamburger).
+    let reader_btn = strip_toggle_button("view-reader-symbolic", "Reading Mode (Ctrl+Alt+R)");
+    reader_btn.add_css_class("a11y-aa");
+    reader_btn.set_action_name(Some("win.reader"));
+
+    // Tools — Zoom − / Actual Size (100%) / Zoom +.
     let zoom_out = strip_toggle_button("zoom-out-symbolic", "Zoom out");
     zoom_out.add_css_class("a11y-zoom");
     zoom_out.set_action_name(Some("win.zoom-out"));
+    let zoom_reset = strip_toggle_button("zoom-original-symbolic", "Actual Size (100% · Ctrl+0)");
+    zoom_reset.add_css_class("a11y-zoom");
+    zoom_reset.set_action_name(Some("win.zoom-reset"));
     let zoom_in = strip_toggle_button("zoom-in-symbolic", "Zoom in");
     zoom_in.add_css_class("a11y-zoom");
     zoom_in.set_action_name(Some("win.zoom-in"));
@@ -1472,7 +1483,9 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
 
     for w in [
         aa.upcast_ref::<gtk::Widget>(),
+        reader_btn.upcast_ref(),
         zoom_out.upcast_ref(),
+        zoom_reset.upcast_ref(),
         zoom_in.upcast_ref(),
         audio.upcast_ref(),
         stop.upcast_ref(),
@@ -1488,7 +1501,9 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         *slot.borrow_mut() = Some(StripWidgets {
             row: row.downgrade(),
             aa: aa.upcast::<gtk::Widget>().downgrade(),
+            reader: reader_btn.upcast::<gtk::Widget>().downgrade(),
             zoom_out: zoom_out.upcast::<gtk::Widget>().downgrade(),
+            zoom_reset: zoom_reset.upcast::<gtk::Widget>().downgrade(),
             zoom_in: zoom_in.upcast::<gtk::Widget>().downgrade(),
             audio: audio.upcast::<gtk::Widget>().downgrade(),
             stop: stop.upcast::<gtk::Widget>().downgrade(),

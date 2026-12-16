@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Space Invaders</title>
+<style>body{margin:0;background:#000;color:#0f0;font-family:system-ui;text-align:center}canvas{margin:1rem;border:1px solid #030}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Score: 0 — ← → Space</div><canvas id="c" width="360" height="400"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');let px=160,shots=[],aliens=[],dir=1,score=0,dead=false,t=0;
+for(let r=0;r<4;r++)for(let c=0;c<8;c++)aliens.push({x:c*36+20,y:r*28+30,on:1});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')px=Math.max(0,px-14);if(e.key==='ArrowRight')px=Math.min(340,px+14);if(e.key===' ')shots.push({x:px+8,y:370});e.preventDefault()});
+setInterval(()=>{if(dead)return;t++;if(t%20===0){let hit=false;aliens.forEach(a=>{if(!a.on)return;a.x+=dir*8;if(a.x<10||a.x>340)hit=true});if(hit){dir*=-1;aliens.forEach(a=>{a.y+=16;a.x+=dir*8})}}
+shots.forEach(s=>s.y-=8);shots=shots.filter(s=>s.y>0);shots.forEach(s=>aliens.forEach(a=>{if(a.on&&s.x>a.x&&s.x<a.x+20&&s.y>a.y&&s.y<a.y+14){a.on=0;s.y=-9;score+=20;document.getElementById('s').textContent='Score: '+score+' — ← → Space'}}));
+if(aliens.some(a=>a.on&&a.y>360)||aliens.filter(a=>a.on).length===0&&aliens.length){if(aliens.every(a=>!a.on)){document.getElementById('s').textContent='Win — '+score;dead=true}else if(aliens.some(a=>a.on&&a.y>360)){document.getElementById('s').textContent='Invaded — '+score;dead=true}}
+X.fillStyle='#000';X.fillRect(0,0,360,400);X.fillStyle='#0f0';aliens.forEach(a=>{if(a.on)X.fillRect(a.x,a.y,20,14)});X.fillStyle='#8f8';X.fillRect(px,380,20,10);shots.forEach(s=>X.fillRect(s.x,s.y,3,8))},33);
+</script></body></html>

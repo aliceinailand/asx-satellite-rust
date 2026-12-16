@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Breakout</title>
+<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}canvas{background:#1a1a1a;margin:1rem;border:1px solid #333}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Score: 0 — ← →</div><canvas id="c" width="360" height="420"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');let px=150,ball={x:180,y:300,vx:3,vy:-3},br=[],score=0,live=true;
+for(let r=0;r<5;r++)for(let c=0;c<8;c++)br.push({x:c*44+8,y:r*18+40,w:40,h:12,on:1});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')px=Math.max(0,px-24);if(e.key==='ArrowRight')px=Math.min(300,px+24);e.preventDefault()});
+setInterval(()=>{if(!live)return;ball.x+=ball.vx;ball.y+=ball.vy;if(ball.x<5||ball.x>355)ball.vx*=-1;if(ball.y<5)ball.vy*=-1;
+if(ball.y>390&&ball.x>px&&ball.x<px+60){ball.vy=-Math.abs(ball.vy);ball.y=390}
+if(ball.y>420){live=false;document.getElementById('s').textContent='Game over — '+score;return}
+br.forEach(b=>{if(!b.on)return;if(ball.x>b.x&&ball.x<b.x+b.w&&ball.y>b.y&&ball.y<b.y+b.h){b.on=0;ball.vy*=-1;score+=10;document.getElementById('s').textContent='Score: '+score+' — ← →'}});
+X.fillStyle='#1a1a1a';X.fillRect(0,0,360,420);X.fillStyle='#6af';br.forEach(b=>{if(b.on)X.fillRect(b.x,b.y,b.w,b.h)});X.fillStyle='#eee';X.fillRect(px,400,60,10);X.beginPath();X.arc(ball.x,ball.y,5,0,7);X.fill()},16);
+</script></body></html>

@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Checkers</title>
+<style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}
+#b{display:inline-grid;grid-template-columns:repeat(8,2.6rem);margin:1rem;border:2px solid #444}
+.sq{width:2.6rem;height:2.6rem;border:0;font-size:1.4rem}.lt{background:#eee}.dk{background:#769656}.sel{outline:2px solid #ff0}
+a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Checkers</h1><p id="s">Red moves first — click piece, then dark square</p><div id="b"></div>
+<script>
+let board=Array(8).fill(null).map(()=>Array(8).fill(null));
+for(let r=0;r<3;r++)for(let c=0;c<8;c++)if((r+c)%2)board[r][c]='b';
+for(let r=5;r<8;r++)for(let c=0;c<8;c++)if((r+c)%2)board[r][c]='r';
+let turn='r',sel=null;const el=document.getElementById('b'),s=document.getElementById('s');
+function draw(){el.innerHTML='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const d=document.createElement('button');d.className='sq '+((r+c)%2?'dk':'lt')+(sel&&sel[0]===r&&sel[1]===c?' sel':'');
+const p=board[r][c];d.textContent=p==='r'?'⬤':p==='R'?'♛':p==='b'?'○':p==='B'?'♕':'';
+d.onclick=()=>{if((r+c)%2===0)return;if(sel){const[sr,sc]=sel;const me=board[sr][sc];if(!me){sel=null;draw();return}
+const dr=r-sr,dc=c-sc;const isRed=me==='r'||me==='R';const dir=isRed?-1:1;const king=me==='R'||me==='B';
+let ok=false;if(Math.abs(dr)===1&&Math.abs(dc)===1&&!board[r][c]&&(king||dr===dir))ok=true;
+if(Math.abs(dr)===2&&Math.abs(dc)===2&&!board[r][c]){const mr=sr+dr/2,mc=sc+dc/2;const mid=board[mr][mc];if(mid&&((isRed&&(mid==='b'||mid==='B'))||(!isRed&&(mid==='r'||mid==='R')))&&(king||dr===2*dir)){board[mr][mc]=null;ok=true}}
+if(ok&&((turn==='r'&&isRed)||(turn==='b'&&!isRed))){board[r][c]=me;board[sr][sc]=null;if(r===0&&me==='r')board[r][c]='R';if(r===7&&me==='b')board[r][c]='B';turn=turn==='r'?'b':'r';s.textContent=(turn==='r'?'Red':'Black')+' to move';sel=null;draw();return}sel=null;draw();return}
+const p2=board[r][c];if(p2&&((turn==='r'&&(p2==='r'||p2==='R'))||(turn==='b'&&(p2==='b'||p2==='B'))))sel=[r,c];draw()};el.appendChild(d)}}
+draw();
+</script></body></html>

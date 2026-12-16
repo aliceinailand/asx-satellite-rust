@@ -1,0 +1,11 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Lights Out</title>
+<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}
+#g{display:inline-grid;grid-template-columns:repeat(5,3rem);gap:.35rem;margin:1rem}
+.b{width:3rem;height:3rem;border:0;border-radius:6px;background:#333;cursor:pointer}.b.on{background:#fd0}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Lights Out</h1><p id="s">Toggle a cell and its neighbors — clear the board</p><div id="g"></div>
+<script>
+const N=5;let g=Array(N*N).fill(0).map(()=>Math.random()>.5?1:0);const el=document.getElementById('g');
+function flip(i){const x=i%N,y=(i/N)|0;[[0,0],[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx,dy])=>{const nx=x+dx,ny=y+dy;if(nx>=0&&ny>=0&&nx<N&&ny<N)g[ny*N+nx]^=1})}
+function draw(){el.innerHTML='';g.forEach((v,i)=>{const b=document.createElement('button');b.className='b'+(v?' on':'');b.onclick=()=>{flip(i);draw();if(g.every(x=>!x))document.getElementById('s').textContent='Cleared!'};el.appendChild(b)})}
+draw();
+</script></body></html>

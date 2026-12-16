@@ -1,0 +1,23 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Solitaire</title>
+<style>body{margin:0;background:#0b5;color:#fff;font-family:system-ui;padding:1rem;text-align:center}
+.row{display:flex;gap:.4rem;justify-content:center;flex-wrap:wrap;margin:.5rem 0}
+.pile{min-width:3.2rem;min-height:4.4rem;background:rgba(0,0,0,.2);border:1px dashed rgba(255,255,255,.4);border-radius:6px;padding:.2rem}
+.card{width:3rem;height:4.2rem;background:#fff;color:#111;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;margin:0 auto .15rem;cursor:pointer;font-size:.85rem}
+.card.red{color:#c00}.card.back{background:#246;color:#246}a{color:#fff}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Solitaire (Klondike lite)</h1><p id="s">Click stock · build A→K on foundations · same-color stacks simplified</p>
+<div class="row"><div class="pile" id="stock"></div><div class="pile" id="waste"></div><div class="pile" id="f0"></div><div class="pile" id="f1"></div><div class="pile" id="f2"></div><div class="pile" id="f3"></div></div>
+<div class="row" id="tabs"></div>
+<script>
+const suits=['♠','♥','♦','♣'],ranks=['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+let deck=[];suits.forEach(s=>ranks.forEach((r,i)=>deck.push({r,s,v:i,red:'♥♦'.includes(s),face:false})));
+deck=deck.sort(()=>Math.random()-0.5);let waste=[],found=[[],[],[],[]],tabs=[];
+for(let i=0;i<7;i++){tabs[i]=deck.splice(0,i+1);tabs[i].forEach((c,j)=>c.face=j===i)}
+function cardEl(c,click){const d=document.createElement('div');d.className='card'+(c.face?'':' back')+(c.red&&c.face?' red':'');d.textContent=c.face?c.r+c.s:'';if(click)d.onclick=click;return d}
+let sel=null;
+function draw(){const st=document.getElementById('stock');st.innerHTML='';if(deck.length){const b=cardEl({face:false,r:'',s:'',red:false},()=>{waste.push(Object.assign(deck.pop(),{face:true}));draw()});st.appendChild(b)}else{st.textContent='↺';st.onclick=()=>{deck=waste.reverse().map(c=>({...c,face:false}));waste=[];draw()}}
+const w=document.getElementById('waste');w.innerHTML='';if(waste.length)w.appendChild(cardEl(waste[waste.length-1],()=>{sel={t:'w'};draw()}));
+for(let i=0;i<4;i++){const f=document.getElementById('f'+i);f.innerHTML='';const top=found[i][found[i].length-1];if(top)f.appendChild(cardEl(top,()=>{}));f.onclick=()=>{if(!sel)return;let c=sel.t==='w'?waste[waste.length-1]:tabs[sel.t][tabs[sel.t].length-1];if(!c)return;const need=found[i].length;if(c.v===need&&(need===0||c.s===found[i][0].s)){c=sel.t==='w'?waste.pop():tabs[sel.t].pop();found[i].push(c);if(sel.t!=='w'&&tabs[sel.t].length)tabs[sel.t][tabs[sel.t].length-1].face=true;sel=null;draw()}}}
+const row=document.getElementById('tabs');row.innerHTML='';tabs.forEach((col,ti)=>{const p=document.createElement('div');p.className='pile';col.forEach((c,ci)=>{p.appendChild(cardEl(c,()=>{if(!c.face)return;if(sel&&sel.t===ti){sel=null;draw();return}if(sel){let moving=sel.t==='w'?[waste[waste.length-1]]:tabs[sel.t].slice(sel.i);const dest=col[col.length-1];const ok=!dest||(dest.face&&dest.red!==moving[0].red&&dest.v===moving[0].v+1);if(ok){if(sel.t==='w')col.push(waste.pop());else{const m=tabs[sel.t].splice(sel.i);col.push(...m);if(tabs[sel.t].length)tabs[sel.t][tabs[sel.t].length-1].face=true}sel=null;draw();return}}sel={t:ti,i:ci};draw()}))});row.appendChild(p)});
+if(found.every(f=>f.length===13))document.getElementById('s').textContent='You win!'}
+draw();
+</script></body></html>

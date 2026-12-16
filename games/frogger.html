@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Frogger</title>
+<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#234}a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Arrows — reach the top</div><canvas id="c" width="360" height="400"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');let f={x:170,y:360},cars=[],logs=[],dead=false,won=false;
+for(let i=0;i<6;i++)cars.push({x:i*80,y:280,w:40,h:18,v:2+(i%2)});
+for(let i=0;i<5;i++)logs.push({x:i*90,y:120,w:60,h:18,v:1.5*(i%2?1:-1)});
+addEventListener('keydown',e=>{if(dead||won)return;if(e.key==='ArrowUp')f.y-=40;if(e.key==='ArrowDown')f.y=Math.min(360,f.y+40);if(e.key==='ArrowLeft')f.x=Math.max(0,f.x-30);if(e.key==='ArrowRight')f.x=Math.min(340,f.x+30);e.preventDefault()});
+setInterval(()=>{if(dead||won)return;cars.forEach(c=>{c.x=(c.x+c.v+400)%400-20;if(f.y===c.y&&f.x+16>c.x&&f.x<c.x+c.w){dead=true;document.getElementById('s').textContent='Splat — reload'}});
+logs.forEach(l=>l.x=(l.x+l.v+400)%400-20);if(f.y===120){const on=logs.some(l=>f.x+16>l.x&&f.x<l.x+l.w);if(!on){dead=true;document.getElementById('s').textContent='Splash — reload'}else f.x+=logs[0].v}
+if(f.y<=40){won=true;document.getElementById('s').textContent='Safe!'}
+X.fillStyle='#234';X.fillRect(0,0,360,400);X.fillStyle='#363';X.fillRect(0,200,360,40);X.fillRect(0,360,360,40);X.fillStyle='#c33';cars.forEach(c=>X.fillRect(c.x,c.y,c.w,c.h));X.fillStyle='#963';logs.forEach(l=>X.fillRect(l.x,l.y,l.w,l.h));X.fillStyle='#6c6';X.fillRect(f.x,f.y,16,16)},33);
+</script></body></html>

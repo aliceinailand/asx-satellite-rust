@@ -92,20 +92,24 @@ impl TopBar {
         plus.update_property(&[gtk::accessible::Property::Label("New tab")]);
         plus.set_action_name(Some("win.new-tab"));
         bar.append(&plus);
-        let menu = gtk::MenuButton::new();
-        menu.set_icon_name("open-menu-symbolic");
-        menu.add_css_class("foot-button");
-        menu.add_css_class("flat");
-        menu.set_valign(gtk::Align::Center);
-        menu.set_tooltip_text(Some("Menu"));
-        let weak = shell.downgrade();
-        menu.set_create_popup_func(move |m| {
-            if let Some(s) = weak.upgrade() {
-                m.set_menu_model(Some(&super::window_menu(&s)));
-            }
-        });
+        // Hamburger retired — Restart + Dashboard replace Menu.
+        let restart = gtk::Button::from_icon_name("view-refresh-symbolic");
+        restart.add_css_class("foot-button");
+        restart.add_css_class("flat");
+        restart.set_valign(gtk::Align::Center);
+        restart.set_tooltip_text(Some("Restart ASX Satellite (keeps session)"));
+        restart.update_property(&[gtk::accessible::Property::Label("Restart")]);
+        restart.set_action_name(Some("win.restart"));
+        let dashboard = gtk::Button::from_icon_name("user-home-symbolic");
+        dashboard.add_css_class("foot-button");
+        dashboard.add_css_class("flat");
+        dashboard.set_valign(gtk::Align::Center);
+        dashboard.set_tooltip_text(Some("Dashboard — asx://overview"));
+        dashboard.update_property(&[gtk::accessible::Property::Label("Dashboard")]);
+        dashboard.set_action_name(Some("win.home"));
         bar.append(&crate::features::door(shell));
-        bar.append(&menu);
+        bar.append(&restart);
+        bar.append(&dashboard);
         bar.append(&gtk::WindowControls::new(gtk::PackType::End));
 
         let widget = gtk::WindowHandle::new();

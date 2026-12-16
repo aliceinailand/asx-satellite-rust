@@ -204,9 +204,12 @@ pub fn refresh_vpn_badge(shell: &Shell) {
     });
 }
 
-/// Scorpion connectivity mark (column foot). Always visible; tinted by
-/// connectivity. Click forces a re-check when offline or portal/limited.
-pub fn active_mark(_shell: &Shell) -> gtk::Widget {
+/// Scorpion mark (column foot): status tint + click opens Alison Scorpion chat
+/// (agent sidebar / native chat). Offline/limited still triggers a connectivity
+/// re-check, then opens chat.
+pub fn active_mark(shell: &Shell) -> gtk::Widget {
+    use crate::shell::GtkShell;
+    use gio::prelude::ActionGroupExt;
     let image = gtk::Image::new();
     image.set_pixel_size(MARK_PX);
     let button = gtk::Button::new();
@@ -215,10 +218,20 @@ pub fn active_mark(_shell: &Shell) -> gtk::Widget {
     button.add_css_class("flat");
     button.add_css_class("asx-active-indicator");
     button.set_valign(gtk::Align::Center);
+    button.set_tooltip_text(Some(
+        "Alison Scorpion chat · connection status (tint)",
+    ));
     button.update_property(&[gtk::accessible::Property::Label(
-        "Connection status",
+        "Alison Scorpion chat",
     )]);
-    button.connect_clicked(|_| on_indicator_click());
+    let weak = shell.downgrade();
+    button.connect_clicked(move |_| {
+        on_indicator_click();
+        if let Some(s) = weak.upgrade() {
+            // Same surface as former hamburger "Alison Scorpion" / Ctrl+E.
+            ActionGroupExt::activate_action(s.window(), "win.toggle-agent", None);
+        }
+    });
 
     STATE.with(|s| {
         let mut s = s.borrow_mut();

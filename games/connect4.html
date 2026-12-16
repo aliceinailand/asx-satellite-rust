@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Connect Four</title>
+<style>body{margin:0;background:#0b1a33;color:#eee;font-family:system-ui;text-align:center}
+#b{display:inline-grid;grid-template-columns:repeat(7,2.8rem);gap:.25rem;background:#135;padding:.5rem;border-radius:8px;margin:1rem}
+.c{width:2.8rem;height:2.8rem;border-radius:50%;background:#062;border:0;cursor:pointer}.c.r{background:#e33}.c.y{background:#ee3}
+a{color:#8af}</style></head><body>
+<p><a href="asx://games">← Games</a></p><h1>Connect Four</h1><p id="s">Red to move — click a column</p><div id="b"></div>
+<script>
+let g=Array(6).fill(null).map(()=>Array(7).fill(0)),turn=1,over=false;const el=document.getElementById('b'),s=document.getElementById('s');
+function win(p){const dirs=[[1,0],[0,1],[1,1],[1,-1]];for(let r=0;r<6;r++)for(let c=0;c<7;c++){if(g[r][c]!==p)continue;for(const[dr,dc]of dirs){let n=1;for(let k=1;k<4;k++){const rr=r+dr*k,cc=c+dc*k;if(rr<0||cc<0||rr>=6||cc>=7||g[rr][cc]!==p)break;n++}if(n>=4)return true}}return false}
+function draw(){el.innerHTML='';for(let r=0;r<6;r++)for(let c=0;c<7;c++){const b=document.createElement('button');b.className='c'+(g[r][c]===1?' r':g[r][c]===2?' y':'');
+b.onclick=()=>{if(over)return;for(let rr=5;rr>=0;rr--)if(!g[rr][c]){g[rr][c]=turn;if(win(turn)){over=true;s.textContent=(turn===1?'Red':'Yellow')+' wins';draw();return}turn=turn===1?2:1;s.textContent=(turn===1?'Red':'Yellow')+' to move';draw();return}};el.appendChild(b)}}
+draw();
+</script></body></html>

@@ -46,7 +46,8 @@ pub fn page(shell: &Shell, path: &str) -> String {
     }
     shell.update_settings(|st| st.set(keys::SETTINGS_PAGE, id));
     match id {
-        "general" => page_general(shell),
+        "general" | "about" => page_general(shell),
+        "appearance" => page_appearance(shell),
         "tabs" => page_tabs(shell),
         "privacy" => page_privacy(shell),
         "features" | "flags" => {
@@ -54,12 +55,13 @@ pub fn page(shell: &Shell, path: &str) -> String {
             crate::features::asx_chrome::page_features_public(shell)
         }
         "accessibility" => page_accessibility(shell),
-        "intelligence" => page_intelligence(shell),
+        "intelligence" | "ai" => page_intelligence(shell),
         "agents" => page_agents(shell),
         "passwords" => page_passwords(shell),
         "cloud" => page_cloud(shell),
         "extensions" => page_extensions(shell),
-        "about" => page_about_settings(shell),
+        "import" => page_import(shell),
+        "notifications" => page_notifications(shell),
         other => unknown(shell, other),
     }
 }
@@ -80,21 +82,54 @@ fn hub(shell: &Shell) -> String {
             .cmp(&b.title.to_ascii_lowercase())
             .then_with(|| a.id.cmp(&b.id))
     });
-    let cards: String = pages
+    // Extra Construct-only pages (hamburger migrations) not in GTK registry.
+    let mut extras: Vec<(String, String)> = vec![
+        ("appearance".into(), "Appearance".into()),
+        ("import".into(), "Import".into()),
+        ("notifications".into(), "Notifications".into()),
+    ];
+    for (id, title) in &extras {
+        if !pages.iter().any(|p| p.id == *id) {
+            let _ = (id, title);
+        }
+    }
+    let mut jump = String::new();
+    let mut card_rows: Vec<(String, String, String)> = pages
         .iter()
+        .filter(|p| p.id != "about") // About folded into General
         .map(|p| {
             let href = if p.id == "features" {
                 "asx://features".into()
             } else {
                 format!("asx://settings/{}", p.id)
             };
+            (p.id.clone(), p.title.clone(), href)
+        })
+        .collect();
+    for (id, title) in extras.drain(..) {
+        if !card_rows.iter().any(|(i, _, _)| i == &id) {
+            card_rows.push((id.clone(), title, format!("asx://settings/{id}")));
+        }
+    }
+    card_rows.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+    let cards: String = card_rows
+        .iter()
+        .map(|(id, title, href)| {
+            let needle = format!("{title} {id} {href}").to_ascii_lowercase();
+            jump.push_str(&format!(
+                r##"<a href="#settings-{id}">{title}</a>"##,
+                id = crate::features::asx_chrome::html_escape_attr_public(id),
+                title = crate::features::asx_chrome::html_escape_lite_public(title),
+            ));
             format!(
-                r#"<a class="card settings-card" href="{href}" style="display:block;text-decoration:none;color:inherit;margin:0.55rem 0;padding:0.85rem 1rem">
+                r##"<a class="card settings-card" id="settings-{id}" data-search="{needle}" href="{href}" style="display:block;text-decoration:none;color:inherit;margin:0.55rem 0;padding:0.85rem 1rem">
   <strong>{title}</strong>
   <div class="mono" style="margin-top:0.25rem;opacity:0.75">{href}</div>
-</a>"#,
-                href = crate::features::asx_chrome::html_escape_attr_public(&href),
-                title = crate::features::asx_chrome::html_escape_lite_public(&p.title),
+</a>"##,
+                id = crate::features::asx_chrome::html_escape_attr_public(id),
+                href = crate::features::asx_chrome::html_escape_attr_public(href),
+                title = crate::features::asx_chrome::html_escape_lite_public(title),
+                needle = crate::features::asx_chrome::html_escape_attr_public(&needle),
             )
         })
         .collect();
@@ -104,23 +139,52 @@ fn hub(shell: &Shell) -> String {
 <h1>Settings</h1>
 <p class="lead">Construct Settings — same role as <code>chrome://settings</code> / <code>brave://settings</code>. Type <code>asx://settings</code> or a page path. The GTK Settings dialog is retired from the product path.</p>
 
+<input class="search-live" id="settings-filter" type="search" placeholder="Live filter settings…" autocomplete="off" />
+<div class="actions" style="margin:0 0 0.75rem">
+  <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('settings-filter').value}})">Search in Construct →</button>
+</div>
+
 <h2>Quick</h2>
 <div class="card">
   <div class="actions">
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-out'}})">Zoom −</button>
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-reset'}})">100%</button>
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-in'}})">Zoom +</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.look::light'}})">Light</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.look::dark'}})">Dark</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.look::system'}})">System</button>
+    <a class="btn" href="asx://settings/appearance">Appearance</a>
+    <a class="btn" href="asx://settings/tabs">Tabs</a>
+    <a class="btn" href="asx://settings/import">Import</a>
+    <a class="btn" href="asx://settings/notifications">Notifications</a>
+    <a class="btn" href="asx://settings/intelligence">AI</a>
+    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.restart'}})">Restart</button>
   </div>
 </div>
+
+<h2 class="sec">Jump</h2>
+<nav class="jump" id="settings-jump">{jump}</nav>
 
 <h2>Pages</h2>
 {cards}
 
 <p class="mono">Also: <a href="asx://features">asx://features</a> · <a href="asx://changelog">asx://changelog</a> · <a href="asx://overview">asx://overview</a></p>
-"#
+<script>
+(function(){{
+  var q=document.getElementById('settings-filter');
+  if(!q) return;
+  function apply(){{
+    var n=(q.value||'').trim().toLowerCase();
+    document.querySelectorAll('.settings-card').forEach(function(c){{
+      var hay=c.getAttribute('data-search')||'';
+      c.hidden = n && hay.indexOf(n) < 0;
+    }});
+    document.querySelectorAll('#settings-jump a').forEach(function(a){{
+      var id=(a.getAttribute('href')||'').replace(/^#/,'');
+      var card=document.getElementById(id);
+      a.style.display = (!card || card.hidden) ? 'none' : '';
+    }});
+  }}
+  q.addEventListener('input', apply);
+}})();
+</script>
+"#,
+        jump = jump,
+        cards = cards,
     );
     wrap("Settings", &body)
 }
@@ -209,8 +273,22 @@ fn page_general(shell: &Shell) -> String {
     <button type="button" class="primary" onclick="asx('makeDefaultBrowser',{{}})">Make ASX default</button>
   </div>
 </div>
+
+<div class="card">
+  <h2>About</h2>
+  <p class="lead">Alison Scorpion Satellite <strong>{ver}</strong> — folded here from the old About settings page.</p>
+  <div class="actions">
+    <a class="btn" href="asx://version">Version</a>
+    <a class="btn" href="asx://changelog">Changelog</a>
+    <a class="btn" href="asx://hardware">Hardware</a>
+    <a class="btn" href="asx://about">About</a>
+    <a class="btn" href="asx://fixes">Fixes</a>
+    <a class="btn" href="asx://games">Games</a>
+  </div>
+</div>
 "#,
         look = crate::features::asx_chrome::html_escape_lite_public(look),
+        ver = crate::features::asx_chrome::html_escape_lite_public(env!("CARGO_PKG_VERSION")),
         splash = bool_row(
             shell,
             keys::SPLASH_ANIMATION,
@@ -236,6 +314,73 @@ fn page_general(shell: &Shell) -> String {
         desk = crate::features::asx_chrome::html_escape_lite_public(&settings_general::desktop_id()),
     );
     wrap("General", &body)
+}
+
+fn page_appearance(shell: &Shell) -> String {
+    let look = match shell.look() {
+        Look::Light => "Light",
+        Look::Dark => "Dark",
+        Look::System => "System",
+    };
+    let body = format!(
+        r#"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>Appearance</h1>
+<p class="lead">Theme and zoom. Current look: <strong>{look}</strong>. Zoom tools also live on the header strip (Zoom − / Actual Size / Zoom +).</p>
+<div class="card">
+  <h2>Theme</h2>
+  <div class="actions">
+    <button type="button" onclick="asx('runWin',{{action:'win.look::light'}})">Light</button>
+    <button type="button" onclick="asx('runWin',{{action:'win.look::dark'}})">Dark</button>
+    <button type="button" onclick="asx('runWin',{{action:'win.look::system'}})">Match System</button>
+  </div>
+</div>
+<div class="card">
+  <h2>Zoom</h2>
+  <div class="actions">
+    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-out'}})">Zoom −</button>
+    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-reset'}})">Actual Size (100%)</button>
+    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-in'}})">Zoom +</button>
+  </div>
+</div>
+"#,
+        look = crate::features::asx_chrome::html_escape_lite_public(look),
+    );
+    wrap("Appearance", &body)
+}
+
+fn page_import(_shell: &Shell) -> String {
+    wrap(
+        "Import",
+        r#"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>Import</h1>
+<p class="lead">Bring bookmarks, history, and passwords from Chrome, Chromium, or Brave.</p>
+<div class="card">
+  <div class="actions">
+    <button type="button" class="primary" onclick="asx('openImport',{})">Open Import…</button>
+  </div>
+  <p class="mono" style="margin-top:0.75rem">Opens the focused import sheet (same as the old Menu → Import).</p>
+</div>
+"#,
+    )
+}
+
+fn page_notifications(_shell: &Shell) -> String {
+    wrap(
+        "Notifications",
+        r#"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>Notifications</h1>
+<p class="lead">Quiet status line and hand-off alerts. Opens the Notifications side panel.</p>
+<div class="card">
+  <div class="actions">
+    <button type="button" class="primary" onclick="asx('openNotifications',{})">Open Notifications</button>
+  </div>
+  <p class="mono" style="margin-top:0.75rem">Shortcut: Ctrl+Shift+N</p>
+</div>
+"#,
+    )
 }
 
 fn page_tabs(shell: &Shell) -> String {
@@ -346,13 +491,14 @@ fn page_intelligence(_shell: &Shell) -> String {
         "Intelligence",
         r#"
 <p><a href="asx://settings">← Settings</a></p>
-<h1>Intelligence</h1>
-<p class="lead">Model keys and router live under Agents / intelligence.json.</p>
+<h1>Intelligence / AI</h1>
+<p class="lead">Model keys, router, and page Summarize. BYOAI stays in JSON + env — not the face ELF.</p>
 <div class="card">
   <div class="actions">
     <a class="btn" href="asx://settings/agents">Open Agents</a>
+    <button type="button" class="primary" onclick="asx('runWin',{action:'win.summarize-page'})">Summarize this page</button>
   </div>
-  <p class="mono" style="margin-top:0.75rem">BYOAI bindings stay out of the face ELF — JSON + env names only.</p>
+  <p class="mono" style="margin-top:0.75rem">Summarize also: tab menu · Ctrl+Alt+M</p>
 </div>
 "#,
     )
@@ -549,6 +695,15 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
         }
         "openExtensionsSettings" => {
             crate::addons::settings::present_editor(shell);
+            true
+        }
+        "openImport" => {
+            crate::forms::import::present(shell);
+            true
+        }
+        "openNotifications" => {
+            use gio::prelude::ActionGroupExt;
+            ActionGroupExt::activate_action(shell.window(), "win.show-notifications", None);
             true
         }
         _ => false,

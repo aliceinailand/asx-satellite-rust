@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Flappy</title>
+<style>body{margin:0;background:#70c5ce;color:#333;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#70c5ce}a{color:#135}</style></head><body>
+<p><a href="asx://games">← Games</a></p><div id="s">Space / ↑ flap</div><canvas id="c" width="320" height="480"></canvas>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');let y=200,vy=0,pipes=[],t=0,score=0,dead=false;
+addEventListener('keydown',e=>{if(e.key===' '||e.key==='ArrowUp'){vy=-6}e.preventDefault()});
+setInterval(()=>{if(dead)return;t++;vy+=0.35;y+=vy;if(t%90===0)pipes.push({x:320,gap:80+Math.random()*200});pipes.forEach(p=>p.x-=3);pipes=pipes.filter(p=>p.x>-50);
+pipes.forEach(p=>{if(p.x<44&&p.x+40>20&&(y<p.gap-60||y>p.gap+60)){dead=true;document.getElementById('s').textContent='Crash — '+score}});
+if(y>460||y<0){dead=true;document.getElementById('s').textContent='Crash — '+score}
+pipes.forEach(p=>{if(p.x===20){score++;document.getElementById('s').textContent='Score: '+score+' — Space / ↑'}});
+X.clearRect(0,0,320,480);X.fillStyle='#5a3';pipes.forEach(p=>{X.fillRect(p.x,0,40,p.gap-60);X.fillRect(p.x,p.gap+60,40,480)});X.fillStyle='#fd0';X.fillRect(20,y,24,24)},20);
+</script></body></html>
