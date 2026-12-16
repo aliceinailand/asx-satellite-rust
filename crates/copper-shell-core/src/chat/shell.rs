@@ -181,6 +181,8 @@ impl<P: Platform> ChatHost for ShellChat<P> {
             for part in content {
                 match part {
                     Content::Text(s) => texts.push(s),
+                    // DataOnly / page-derived: show text; trust tag lives on MCP/ledger path.
+                    Content::TextUntrusted(s) => texts.push(s),
                     Content::Image { data, mime } => {
                         out.pictures.push((data, mime));
                         texts.push("[screenshot attached]".into());

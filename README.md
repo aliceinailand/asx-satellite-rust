@@ -112,13 +112,17 @@ Chrome Web Store extension shopping — WebKitGTK gaps are listed below.
   | URL | Purpose |
   |-----|---------|
   | `asx://fixes` | Live-session remedies (cookies, soft-reload, stop overlay) |
-  | `asx://flags` | Feature toggles |
+  | `asx://features` | All feature toggles (Settings → Features catalog) |
+  | `asx://flags` | Alias of `asx://features` |
+  | `asx://stats` | Local session statistics (live + on-disk; never telemetry) |
+  | `asx://version` | Face / WebKit / binary identity |
+  | `asx://hardware` | CPU / RAM / host from `/proc` |
   | `asx://about` | Face version, WebKit, paths |
   | `asx://help` | Shortcuts |
   | `asx://welcome` | Welcome |
   | `asx://changelog` | Pointer into face history |
 
-### Nav chrome (0.8.57)
+### Nav chrome (0.8.57+)
 
 `Home | ← → ↻ | Print | HH:MM:SS`
 

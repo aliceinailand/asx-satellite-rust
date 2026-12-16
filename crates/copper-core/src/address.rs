@@ -39,7 +39,7 @@ pub fn url_from_typed(typed: &str) -> Option<Url> {
     if let Some(rest) = lower.strip_prefix("asx:") {
         if !rest.starts_with("//") {
             let path = rest.trim_start_matches('/');
-            let host = if path.is_empty() { "about" } else { path };
+            let host = if path.is_empty() { "overview" } else { path };
             return Url::parse(&format!("asx://{host}")).ok();
         }
     }
@@ -92,7 +92,13 @@ fn looks_like_host(host: &str) -> bool {
 /// What the tab says before the page has a title, and the history key
 /// (lowercased): host without `www.`, plus the path unless it is `/`
 /// (`Address.pretty`).
+///
+/// **`asx://` keeps its scheme** in the address bar (chrome:// / brave://
+/// style) — intentional ASX brand signal, not host-only shorthand.
 pub fn pretty(url: &Url) -> String {
+    if url.scheme().eq_ignore_ascii_case("asx") {
+        return pretty_asx(url);
+    }
     let Some(host) = url.host_str() else {
         return url.as_str().to_string();
     };
@@ -103,6 +109,26 @@ pub fn pretty(url: &Url) -> String {
     } else {
         format!("{bare}{path}")
     }
+}
+
+/// Always `asx://host` (+ path/query when present). Empty host → `asx://overview`.
+fn pretty_asx(url: &Url) -> String {
+    let host = url
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "overview".into());
+    let path = url.path();
+    let path = if path.is_empty() || path == "/" {
+        ""
+    } else {
+        path
+    };
+    let query = match url.query() {
+        Some(q) if !q.is_empty() => format!("?{q}"),
+        _ => String::new(),
+    };
+    format!("asx://{host}{path}{query}")
 }
 
 /// [`pretty`] of a string, or the string itself if it does not parse.
@@ -420,5 +446,28 @@ mod tests {
         let u = Url::parse("https://github.com/Foo/bar?x=1").unwrap();
         assert_eq!(history_key(&u), "github.com/foo/bar");
         assert_eq!(strip_typed("  HTTPS://www.Git"), "git");
+    }
+
+    #[test]
+    fn asx_chrome_keeps_scheme_in_address_bar() {
+        assert_eq!(
+            pretty(&Url::parse("asx://features").unwrap()),
+            "asx://features"
+        );
+        assert_eq!(pretty(&Url::parse("asx://stats").unwrap()), "asx://stats");
+        assert_eq!(pretty(&Url::parse("asx://about").unwrap()), "asx://about");
+        assert_eq!(
+            pretty(&Url::parse("asx://flags").unwrap()),
+            "asx://flags"
+        );
+        assert_eq!(
+            pretty_str("asx://version"),
+            "asx://version"
+        );
+        // Still host-only for https (no scheme clutter on the open web).
+        assert_eq!(
+            pretty(&Url::parse("https://example.com/path").unwrap()),
+            "example.com/path"
+        );
     }
 }

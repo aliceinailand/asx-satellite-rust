@@ -341,6 +341,7 @@ pub fn outgoing(content: Vec<Content>) -> Vec<Content> {
         .into_iter()
         .map(|c| match c {
             Content::Text(s) => Content::Text(scrub_with(&s, &needles)),
+            Content::TextUntrusted(s) => Content::TextUntrusted(scrub_with(&s, &needles)),
             other => other,
         })
         .collect()

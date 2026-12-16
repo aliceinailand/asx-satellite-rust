@@ -395,6 +395,18 @@ pub fn register_core(shell: &Shell) {
         &["<Control>comma"],
         crate::window::settings::present,
     );
+    register_action(shell, "open-asx-settings", &[], |s| {
+        s.open(
+            "asx://settings",
+            copper_shell_core::shell::OpenTab::default(),
+        );
+    });
+    register_action(shell, "open-asx-games", &[], |s| {
+        s.open(
+            "asx://games",
+            copper_shell_core::shell::OpenTab::default(),
+        );
+    });
     register_action(shell, "quit", &["<Control>q"], |s| {
         s.shutdown();
         s.app().quit();
@@ -833,16 +845,10 @@ fn print(s: &Shell) {
     }
 }
 
-/// Alt+Home / nav Home: active tab → new-tab page (or blank if New Tab Page off).
+/// Alt+Home / nav Home: active tab → `asx://overview` (chrome hub).
 fn go_home(s: &Shell) {
-    use copper_core::settings::keys;
     let Some(id) = s.active_id() else { return };
-    let url = if crate::features::asx_safety::feature_on(s, keys::FEATURE_NEWTAB) {
-        "about:newtab"
-    } else {
-        "about:blank"
-    };
-    s.navigate(&id, url);
+    s.navigate(&id, "asx://overview");
 }
 
 /// F11: the window takes the screen, or gives it back.

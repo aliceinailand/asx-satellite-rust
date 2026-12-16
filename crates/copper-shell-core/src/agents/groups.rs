@@ -270,6 +270,56 @@ pub fn dissolve<P: Platform>(shell: &Shell<P>, gid: &str) {
 /// Take the tab out of its group.
 pub fn remove<P: Platform>(shell: &Shell<P>, id: &TabId) {
     shell.with_browser(|b| b.set_group(id, None));
+    // with_browser already flushes RowChanged from set_group; explicit refresh
+    // keeps column/topbar group chrome in sync if flush was coalesced.
+    crate::view::ShellView::refresh(
+        shell.view(),
+        shell,
+        &crate::view::Refresh {
+            tabs: true,
+            ..Default::default()
+        },
+    );
+}
+
+/// Make `id` the group parent: first member in row order for its group.
+/// Prior parent is demoted to a child but **stays in the group**.
+/// No-op if the tab is not grouped or already first.
+pub fn make_parent<P: Platform>(shell: &Shell<P>, id: &TabId) -> bool {
+    let (gid, target_index) = {
+        let b = shell.browser();
+        let Some(tab) = b.tab(id) else {
+            return false;
+        };
+        let Some(gid) = tab.group.clone() else {
+            return false;
+        };
+        let row = b.row(&tab.space);
+        let Some(first_pos) = row.iter().position(|t| {
+            t.group
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case(&gid))
+        }) else {
+            return false;
+        };
+        if row.get(first_pos).is_some_and(|t| t.id == *id) {
+            return false;
+        }
+        (gid, first_pos)
+    };
+    let _ = gid;
+    shell.with_browser(|b| {
+        b.move_tab(id, target_index);
+    });
+    crate::view::ShellView::refresh(
+        shell.view(),
+        shell,
+        &crate::view::Refresh {
+            tabs: true,
+            ..Default::default()
+        },
+    );
+    true
 }
 
 /// Remove from Folder (`Groups.takeOut`): out of every folder, onto the

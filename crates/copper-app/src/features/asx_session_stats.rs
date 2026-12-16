@@ -1301,35 +1301,46 @@ fn summary_text(
     let (total_kb, tabs_kb) = container_memory_kb(stats);
     let any_pid = stats.tabs.iter().any(|t| t.web_process_pid.is_some());
     let mem_line = if !any_pid && total_kb == 0 {
-        "Memory: …".to_string()
+        "Memory — … (VmRSS samples when a WebKitWebProcess is attributed)".to_string()
     } else {
         format!(
-            "Memory: {} total (tabs {})",
+            "Memory — {} total · tabs {}",
             format_mem_kb(Some(total_kb)),
             format_mem_kb(Some(tabs_kb))
         )
     };
-    let current_assets = active_tab_id
+    let active_line = active_tab_id
         .and_then(|id| stats.tabs.iter().find(|t| t.tab_id == id))
         .map(|t| {
             let assets = tab_assets_total(t)
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "…".into());
             let weight = tab_weight_line(t).unwrap_or_default();
-            if weight.is_empty() {
-                format!("Current tab assets: {assets}")
+            let title = if t.title.trim().is_empty() {
+                t.url.as_str()
             } else {
-                format!("Current tab assets: {assets} · {weight}")
+                t.title.as_str()
+            };
+            let short = if title.chars().count() > 64 {
+                format!("{}…", title.chars().take(63).collect::<String>())
+            } else {
+                title.to_string()
+            };
+            if weight.is_empty() {
+                format!("Active — {short} · assets {assets}")
+            } else {
+                format!("Active — {short} · assets {assets} · {weight}")
             }
         })
-        .unwrap_or_else(|| "Current tab assets: —".into());
+        .unwrap_or_else(|| "Active — no focused tab".into());
+    let domain_n = stats.domains.len();
     format!(
-        "Opened: {opened}   Duration: {duration}\n\
-         Tabs: {active_n} active / {inactive_n} inactive   Total loads: {loads}\n\
+        "Opened {opened} · duration {duration}\n\
+         Active — {active_n} focused / {inactive_n} background · loads {loads}\n\
          {mem_line}\n\
-         {current_assets}\n\
-         Downloads: {dl} files ({bytes})   Offline saves: {off}   Reading list: {rl}\n\
-         Local data (app share dirs): {data}",
+         {active_line}\n\
+         Graph — {domain_n} domains · downloads {dl} ({bytes}) · offline {off} · reading list {rl}\n\
+         Local data {data}",
         loads = stats.total_page_loads,
         dl = stats.total_downloads,
         bytes = format_bytes(stats.total_download_bytes),
@@ -1386,7 +1397,7 @@ fn present_info(shell: &Shell) {
     let view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     header.set_show_end_title_buttons(true);
-    let title = gtk::Label::new(Some(&format!("Container: “{space_name}”")));
+    let title = gtk::Label::new(Some(&format!("Container: {space_name}")));
     title.add_css_class("heading");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     header.set_title_widget(Some(&title));
@@ -1413,15 +1424,15 @@ fn present_info(shell: &Shell) {
     body.append(&summary);
 
     let note = gtk::Label::new(Some(
-        "Local session stats. Memory is VmRSS (± shared). Assets = network resources on the current tab. RDAP/sitemap refresh in the background when online; cached values show instantly.",
+        "Local session stats only — never sent off-machine. Memory = VmRSS (± shared). Active = focused tab. Graph = domains by visits. RDAP/sitemap refresh in the background when online.",
     ));
     note.add_css_class("dim-label");
     note.set_xalign(0.0);
     note.set_wrap(true);
     body.append(&note);
 
-    // Tab table — SizeGroups keep Dwell / Memory / Assets / Visits lined up.
-    body.append(&section_label("Tabs (by dwell)"));
+    // Active tabs — SizeGroups keep Dwell / Memory / Assets / Visits lined up.
+    body.append(&section_label("Active · tabs by dwell"));
     let tab_list = gtk::ListBox::new();
     tab_list.add_css_class("boxed-list");
     tab_list.set_selection_mode(gtk::SelectionMode::None);
@@ -1461,12 +1472,14 @@ fn present_info(shell: &Shell) {
                 tab_list.append(&row);
                 last_domain = t.domain.clone();
             }
+            let is_active = active_id.as_deref() == Some(t.tab_id.as_str());
             let title = if t.title.trim().is_empty() {
                 t.url.as_str()
             } else {
                 t.title.as_str()
             };
-            let left = format!("{title}\n{}\n{}", t.url, tab_metrics_line(t));
+            let mark = if is_active { "● " } else { "" };
+            let left = format!("{mark}{title}\n{}\n{}", t.url, tab_metrics_line(t));
             let assets = tab_assets_total(t)
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "…".into());
@@ -1489,8 +1502,8 @@ fn present_info(shell: &Shell) {
     let tab_scroller = ui::scroller(&tab_list);
     body.append(&tab_scroller);
 
-    // Domain table
-    body.append(&section_label("Domains"));
+    // Domain graph (visits) — not the parked Cross-tab pattern graph.
+    body.append(&section_label("Graph · domains by visits"));
     let dom_list = gtk::ListBox::new();
     dom_list.add_css_class("boxed-list");
     dom_list.set_selection_mode(gtk::SelectionMode::None);
@@ -1879,7 +1892,8 @@ pub fn handle_high_memory(shell: &Shell, tab_id: u32, rss_mib: u64) {
     shell.toast(&format!("High memory: {title}"));
 }
 
-/// Soft limit: reload the tab (skipped for YouTube / audio / heavy SPA via exemptions).
+/// Soft limit: toast only — never auto-reload (0.8.59+).
+/// Skipped for YouTube / audio / heavy SPA via exemptions (those use HighMemory).
 pub fn handle_soft_limit_exceeded(shell: &Shell, tab_id: u32, rss_mib: u64) {
     MEMORY_MONITOR.with(|m| {
         if let Some(ref handle) = *m.borrow() {
@@ -1888,15 +1902,17 @@ pub fn handle_soft_limit_exceeded(shell: &Shell, tab_id: u32, rss_mib: u64) {
             }
         }
     });
-    let Some(id) = tab_id_for_monitor_key(tab_id) else {
-        eprintln!(
-            "[memory-monitor-ui] soft limit {} MiB for key {} — no matching tab",
-            rss_mib, tab_id
-        );
-        return;
-    };
-    shell.reload(&id);
-    shell.toast(&format!("Reloaded tab after {rss_mib} MiB memory pressure"));
+    let title = tab_id_for_monitor_key(tab_id)
+        .and_then(|id| shell.browser().tab(&id).map(|t| t.title.clone()))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "tab".into());
+    eprintln!(
+        "[memory-monitor-ui] soft limit {} MiB on key {} ({}) — notify only, no reload",
+        rss_mib, tab_id, title
+    );
+    shell.toast(&format!(
+        "High memory ({rss_mib} MiB): {title} — not auto-reloaded"
+    ));
 }
 
 /// Hard limit: process was killed. Clear PID tracking.
@@ -1906,11 +1922,13 @@ pub fn handle_hard_limit_exceeded(tab_id: u32, rss_mib: u64) {
         rss_mib, tab_id
     );
     clear_process_pid(tab_id);
+    untrack_web_process(tab_id);
 }
 
 /// Called by memory monitor when process dies unexpectedly.
 pub fn handle_process_died(tab_id: u32) {
     clear_process_pid(tab_id);
+    untrack_web_process(tab_id);
 }
 
 /// Clear the process PID for a tab (called on process death).

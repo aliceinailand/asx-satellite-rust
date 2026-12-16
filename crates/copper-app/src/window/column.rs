@@ -113,7 +113,7 @@ impl Column {
         top.add_css_class("column-top");
         let controls = gtk::WindowControls::new(gtk::PackType::Start);
         top.append(&controls);
-        let nav = Nav::new();
+        let nav = Nav::new(shell);
         nav.widget.set_valign(gtk::Align::Center);
         top.append(&nav.widget);
         let handle = gtk::WindowHandle::new();
@@ -218,7 +218,7 @@ impl Column {
         body.append(&slot);
         let new_tab = new_tab_row(shell);
         body.append(&new_tab);
-        body.append(&crate::features::asx_workspace::workspace_strip(shell));
+        // Group icon lives on Nav only (not a second strip under New Tab).
         let today = gtk::Box::new(gtk::Orientation::Vertical, 2);
         today.set_margin_top(2);
         body.append(&today);
@@ -247,15 +247,23 @@ impl Column {
         let tabs_pane: gtk::Widget = body_handle.clone().upcast();
         widget.append(&body_handle);
 
-        // Foot: status left (scorpion + VPN + name); chips include Aa
-        // immediately left of New Container +; container tools (Note,
-        // Search); TTS; then engagement (door | reopen | menu).
+        // Foot: scorpion | notch | HH:MM:SS | VPN | name | chips;
+        // container tools (Note, Search); then door | reopen | menu.
+        // Aa / Audio / Stop live only on the header strip (left of address).
+        // Timer is two notches right of the scorpion.
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         foot.add_css_class("column-foot");
+
         let active_ind = crate::features::asx_connectivity::active_mark(shell);
         let name = shell.browser().current_space().name.clone();
         crate::features::asx_connectivity::set_container_name(&name);
         foot.append(&active_ind);
+        // First notch (gap) so the timer sits two notches right of the scorpion.
+        let notch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        notch.set_size_request(16, 1);
+        notch.set_hexpand(false);
+        foot.append(&notch);
+        foot.append(&super::session_uptime_label());
         let vpn_badge = gtk::Label::new(None);
         vpn_badge.add_css_class("vpn-provider-badge");
         vpn_badge.add_css_class("dim-label");
@@ -299,10 +307,6 @@ impl Column {
                 "win.search-all-tabs",
             ));
         }
-        // Idle: one speaker. Playing/paused: pause (or play) + stop.
-        // Extra transport lives in the audio modal (long-press the speaker).
-        foot.append(&crate::features::asx_tts::tts_button(shell));
-        foot.append(&crate::features::asx_tts::tts_stop_button(shell));
         foot.append(&crate::features::door(shell));
         let reopen = gtk::Button::from_icon_name("edit-undo-symbolic");
         reopen.add_css_class("foot-button");

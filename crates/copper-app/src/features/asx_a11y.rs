@@ -10,6 +10,7 @@ use crate::actions::{
 use crate::features::asx_tts;
 use crate::features::reader;
 use crate::features::settings as settings_ui;
+use crate::features::ui;
 use crate::shell::{GtkShell, Shell};
 use copper_core::TabId;
 use copper_engine::{
@@ -34,9 +35,70 @@ const FILE: &str = "accessibility.json";
 pub enum ColorFilter {
     #[default]
     None,
-    Protanopia,
+    /// Red-green (~5% of men). Viénot / Brettel & Mollon 1999.
     Deuteranopia,
+    /// Red-blind (~1% of men).
+    Protanopia,
+    /// Blue-yellow (~0.01%).
     Tritanopia,
+    /// Low vision / light sensitivity (saturate 0).
+    Grayscale,
+}
+
+impl ColorFilter {
+    /// Strip cycle: off → deuteranopia → protanopia → tritanopia → grayscale → off.
+    pub fn cycle_next(self) -> Self {
+        match self {
+            Self::None => Self::Deuteranopia,
+            Self::Deuteranopia => Self::Protanopia,
+            Self::Protanopia => Self::Tritanopia,
+            Self::Tritanopia => Self::Grayscale,
+            Self::Grayscale => Self::None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "CVD off",
+            Self::Deuteranopia => "Deuteranopia",
+            Self::Protanopia => "Protanopia",
+            Self::Tritanopia => "Tritanopia",
+            Self::Grayscale => "Grayscale",
+        }
+    }
+}
+
+/// Which header-strip icons are visible. Entire group can be off via
+/// `show_group` or `features.a11y_header_strip`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StripChrome {
+    /// Master: hide the whole header strip (Aa + tools).
+    pub show_group: bool,
+    pub show_aa: bool,
+    pub show_zoom: bool,
+    pub show_audio: bool,
+    pub show_stop: bool,
+    pub show_cvd: bool,
+    pub show_contrast: bool,
+    pub show_motion: bool,
+    pub show_font: bool,
+}
+
+impl Default for StripChrome {
+    fn default() -> Self {
+        Self {
+            show_group: true,
+            show_aa: true,
+            show_zoom: true,
+            show_audio: true,
+            show_stop: true,
+            show_cvd: true,
+            show_contrast: true,
+            show_motion: true,
+            show_font: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +110,7 @@ pub struct A11yState {
     pub font_family: String,
     pub line_height: f64,
     pub word_spacing: f64,
+    pub letter_spacing: f64,
     pub high_contrast: bool,
     pub force_dark: bool,
     pub reduce_motion: bool,
@@ -59,6 +122,8 @@ pub struct A11yState {
     pub force_aria: bool,
     pub focus_not_obscured: bool,
     pub announce_tab_changes: bool,
+    /// Header strip icon visibility (Aa | tools). Persist in accessibility.json.
+    pub strip: StripChrome,
 }
 
 impl Default for A11yState {
@@ -70,6 +135,7 @@ impl Default for A11yState {
             font_family: "system".into(),
             line_height: 1.5,
             word_spacing: 0.0,
+            letter_spacing: 0.0,
             high_contrast: false,
             force_dark: false,
             reduce_motion: false,
@@ -81,6 +147,7 @@ impl Default for A11yState {
             force_aria: false,
             focus_not_obscured: false,
             announce_tab_changes: false,
+            strip: StripChrome::default(),
         }
     }
 }
@@ -94,6 +161,7 @@ impl A11yState {
             || self.font_family != d.font_family
             || (self.line_height - d.line_height).abs() > 0.01
             || self.word_spacing > 0.0
+            || self.letter_spacing > 0.0
             || self.high_contrast
             || self.force_dark
             || self.reduce_motion
@@ -108,6 +176,13 @@ impl A11yState {
 
     fn build_css(&self) -> String {
         let mut rules = String::new();
+        // Optional bundled fonts (XDG data) as data: URLs — not in the ELF.
+        if matches!(
+            self.font_family.as_str(),
+            "OpenDyslexic" | "Atkinson Hyperlegible"
+        ) {
+            rules.push_str(&bundled_font_face_css());
+        }
         if self.min_font_size > 0 {
             // Prefer native minimum_font_size; CSS is a belt-and-suspenders.
             rules.push_str(&format!(
@@ -128,8 +203,13 @@ impl A11yState {
                 "Arial" => "Arial, Helvetica, sans-serif",
                 other => other,
             };
+            // Safe apply: skip icon-font classes (OpenDyslexic extension pattern).
+            // Naive `* { font-family }` turns FA/Material glyphs into tofu.
             rules.push_str(&format!(
-                "body, p, li, td, th, input, textarea, button, a {{ font-family: {fam} !important; }}\n"
+                r#":not(.fa):not([class*="fa-"]):not(.material-icons):not([class*="material-icons"]):not(.glyphicon):not([class*="glyphicon"]):not(.ionicons):not([class*="ion-"]):not(.mdi):not([class*="mdi-"]):not(.bi):not([class*="bi-"]):not([class*="Icon"]):not([class*="icon-"]) {{
+  font-family: {fam} !important;
+}}
+"#
             ));
         }
         if (self.line_height - 1.5).abs() > 0.01 {
@@ -144,24 +224,34 @@ impl A11yState {
                 self.word_spacing
             ));
         }
-        if self.high_contrast {
-            rules.push_str(
-                ":root { filter: contrast(1.5) brightness(1.1) !important; }\n",
-            );
+        if self.letter_spacing > 0.0 {
+            rules.push_str(&format!(
+                "body, p, li {{ letter-spacing: {}em !important; }}\n",
+                self.letter_spacing
+            ));
         }
-        if self.force_dark {
-            rules.push_str(
-                "html { background-color: #111 !important; filter: invert(1) hue-rotate(180deg) !important; }\n\
-                 img, video, picture, canvas, svg, embed, object, iframe, [style*=\"background-image\"] {\n\
-                   filter: invert(1) hue-rotate(180deg) !important;\n\
-                 }\n",
-            );
+        // Contrast / dark: applied when CVD is off so filters don't fight.
+        if self.color_filter == ColorFilter::None {
+            if self.high_contrast {
+                rules.push_str(
+                    ":root { filter: contrast(1.5) brightness(0.9) !important; }\n",
+                );
+            }
+            if self.force_dark {
+                rules.push_str(
+                    "html { background-color: #111 !important; filter: invert(1) hue-rotate(180deg) !important; }\n\
+                     img, video, picture, canvas, svg, embed, object, iframe, [style*=\"background-image\"] {\n\
+                       filter: invert(1) hue-rotate(180deg) !important;\n\
+                     }\n",
+                );
+            }
         }
         if self.reduce_motion {
             rules.push_str(
                 "*, *::before, *::after {\n\
-                   animation: none !important;\n\
-                   transition: none !important;\n\
+                   animation-duration: 0.01ms !important;\n\
+                   animation-iteration-count: 1 !important;\n\
+                   transition-duration: 0.01ms !important;\n\
                    scroll-behavior: auto !important;\n\
                  }\n",
             );
@@ -183,21 +273,22 @@ impl A11yState {
         rules
     }
 
+    /// Viénot / Brettel & Mollon 1999 matrices (linearRGB). Empty for None/Grayscale.
     fn color_matrix(&self) -> String {
         let full: [f64; 20] = match self.color_filter {
-            ColorFilter::Protanopia => [
-                0.152, 0.848, 0.0, 0.0, 0.0, 0.114, 0.886, 0.0, 0.0, 0.0, 0.0, 0.521, 0.479, 0.0,
+            ColorFilter::Deuteranopia => [
+                0.625, 0.375, 0.0, 0.0, 0.0, 0.700, 0.300, 0.0, 0.0, 0.0, 0.0, 0.300, 0.700, 0.0,
                 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
             ],
-            ColorFilter::Deuteranopia => [
-                0.367, 0.633, 0.0, 0.0, 0.0, 0.189, 0.811, 0.0, 0.0, 0.0, 0.0, 0.42, 0.58, 0.0, 0.0,
-                0.0, 0.0, 0.0, 1.0, 0.0,
+            ColorFilter::Protanopia => [
+                0.567, 0.433, 0.0, 0.0, 0.0, 0.558, 0.442, 0.0, 0.0, 0.0, 0.0, 0.242, 0.758, 0.0,
+                0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
             ],
             ColorFilter::Tritanopia => [
-                0.95, 0.05, 0.0, 0.0, 0.0, 0.0, 0.433, 0.567, 0.0, 0.0, 0.0, 0.475, 0.525, 0.0, 0.0,
-                0.0, 0.0, 0.0, 1.0, 0.0,
+                0.950, 0.050, 0.0, 0.0, 0.0, 0.0, 0.433, 0.567, 0.0, 0.0, 0.0, 0.475, 0.525, 0.0,
+                0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
             ],
-            ColorFilter::None => return String::new(),
+            ColorFilter::None | ColorFilter::Grayscale => return String::new(),
         };
         let identity: [f64; 20] = [
             1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
@@ -214,10 +305,63 @@ impl A11yState {
     }
 }
 
+fn fonts_data_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("asx-satellite").join("fonts")
+}
+
+/// Embed woff2 from `~/.local/share/asx-satellite/fonts/` as data URLs (WebKit-safe).
+fn bundled_font_face_css() -> String {
+    thread_local! {
+        static CACHE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+    CACHE.with(|c| {
+        if let Some(cached) = c.borrow().as_ref() {
+            return cached.clone();
+        }
+        let dir = fonts_data_dir();
+        let mut out = String::new();
+        let faces: &[(&str, &str, &str)] = &[
+            ("OpenDyslexic-Regular.woff2", "OpenDyslexic", "normal"),
+            ("OpenDyslexic-Bold.woff2", "OpenDyslexic", "bold"),
+            ("AtkinsonHyperlegible-Regular.woff2", "Atkinson Hyperlegible", "normal"),
+            ("AtkinsonHyperlegible-Bold.woff2", "Atkinson Hyperlegible", "bold"),
+        ];
+        for (file, family, weight) in faces {
+            let path = dir.join(file);
+            if let Ok(bytes) = std::fs::read(&path) {
+                let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+                out.push_str(&format!(
+                    "@font-face {{\n  font-family: '{family}';\n  src: url('data:font/woff2;base64,{b64}') format('woff2');\n  font-weight: {weight};\n  font-style: normal;\n  font-display: swap;\n}}\n"
+                ));
+            }
+        }
+        *c.borrow_mut() = Some(out.clone());
+        out
+    })
+}
+
+struct StripWidgets {
+    row: glib::WeakRef<gtk::Box>,
+    aa: glib::WeakRef<gtk::Widget>,
+    zoom_out: glib::WeakRef<gtk::Widget>,
+    zoom_in: glib::WeakRef<gtk::Widget>,
+    audio: glib::WeakRef<gtk::Widget>,
+    stop: glib::WeakRef<gtk::Widget>,
+    cvd: glib::WeakRef<gtk::Widget>,
+    contrast: glib::WeakRef<gtk::Widget>,
+    motion: glib::WeakRef<gtk::Widget>,
+    font: glib::WeakRef<gtk::Widget>,
+}
+
 thread_local! {
     static STATE: RefCell<A11yState> = RefCell::new(A11yState::default());
     static SHEETS: RefCell<HashMap<String, StyleSheetId>> = RefCell::new(HashMap::new());
     static BUTTONS: RefCell<Vec<glib::WeakRef<gtk::Button>>> = const { RefCell::new(Vec::new()) };
+    static STRIP: RefCell<Option<StripWidgets>> = const { RefCell::new(None) };
     static SAVE_GEN: Cell<u64> = const { Cell::new(0) };
     static DIALOG: RefCell<Option<glib::WeakRef<adw::Dialog>>> = const { RefCell::new(None) };
 }
@@ -264,6 +408,42 @@ fn update_state(mut f: impl FnMut(&mut A11yState), shell: &Shell) {
     schedule_save();
     refresh_all(shell);
     refresh_buttons();
+    refresh_strip_chrome(shell);
+}
+
+/// Apply master group flag + per-icon visibility to the live header strip.
+pub fn refresh_strip_chrome(shell: &Shell) {
+    use copper_core::settings::keys;
+    let feature_on =
+        crate::features::asx_safety::feature_on(shell, keys::FEATURE_A11Y_HEADER_STRIP);
+    let strip = with_state(|s| s.strip.clone());
+    let group_on = feature_on && strip.show_group;
+    STRIP.with(|slot| {
+        let slot = slot.borrow();
+        let Some(refs) = slot.as_ref() else {
+            return;
+        };
+        if let Some(row) = refs.row.upgrade() {
+            row.set_visible(group_on);
+        }
+        if !group_on {
+            return;
+        }
+        let set = |w: &glib::WeakRef<gtk::Widget>, on: bool| {
+            if let Some(widget) = w.upgrade() {
+                widget.set_visible(on);
+            }
+        };
+        set(&refs.aa, strip.show_aa);
+        set(&refs.zoom_out, strip.show_zoom);
+        set(&refs.zoom_in, strip.show_zoom);
+        set(&refs.audio, strip.show_audio);
+        set(&refs.stop, strip.show_stop);
+        set(&refs.cvd, strip.show_cvd);
+        set(&refs.contrast, strip.show_contrast);
+        set(&refs.motion, strip.show_motion);
+        set(&refs.font, strip.show_font);
+    });
 }
 
 fn schedule_save() {
@@ -320,6 +500,7 @@ fn apply_css(state: &A11yState, page: &impl PageView) {
 fn inject_page_js(state: &A11yState, page: &WebKitPage) {
     let matrix = state.color_matrix();
     let want_cvd = state.color_filter != ColorFilter::None;
+    let grayscale = state.color_filter == ColorFilter::Grayscale;
     let want_focus = state.focus_not_obscured;
     let want_aria = state.force_aria;
     let want_announce = state.announce_tab_changes;
@@ -332,13 +513,19 @@ fn inject_page_js(state: &A11yState, page: &WebKitPage) {
     );
 
     if want_cvd {
+        let filter_inner = if grayscale {
+            r#"<feColorMatrix type="saturate" values="0"/>"#.to_string()
+        } else {
+            format!(r#"<feColorMatrix type="matrix" values="{matrix}"/>"#)
+        };
+        // linearRGB is required — sRGB matrices look washed / wrong hue.
         js.push_str(&format!(
             r#"
   var wrap=document.createElement('div');
   wrap.id='asx-cvd-svg';
   wrap.setAttribute('aria-hidden','true');
-  wrap.innerHTML='<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><filter id="asx-cvd" color-interpolation-filters="linearRGB"><feColorMatrix type="matrix" values="{matrix}"/></filter></defs></svg>';
-  (document.body||document.documentElement).prepend(wrap);
+  wrap.innerHTML='<svg width="0" height="0" style="position:absolute;display:none" aria-hidden="true"><defs><filter id="asx-cvd" color-interpolation-filters="linearRGB">{filter_inner}</filter></defs></svg>';
+  (document.documentElement||document.body).insertAdjacentElement('afterbegin', wrap);
 "#
         ));
     }
@@ -456,6 +643,55 @@ fn refresh_buttons() {
     });
 }
 
+/// WCAG 2.1 AA large touch targets (`features.large_touch_targets`).
+/// Default strip buttons stay ~32×32; flag raises chrome/strip to ≥44×44.
+pub fn apply_large_touch_targets(shell: &Shell) {
+    use copper_core::settings::keys;
+    let large = crate::features::asx_safety::feature_on(shell, keys::FEATURE_LARGE_TOUCH_TARGETS);
+    thread_local!(static PROVIDER: std::cell::RefCell<Option<gtk::CssProvider>> =
+        const { std::cell::RefCell::new(None) });
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    PROVIDER.with(|slot| {
+        if let Some(old) = slot.borrow_mut().take() {
+            gtk::style_context_remove_provider_for_display(&display, &old);
+        }
+        if !large {
+            return;
+        }
+        let provider = gtk::CssProvider::new();
+        provider.load_from_string(
+            r#"
+/* WCAG 2.1 AA minimum touch target 44×44 CSS px */
+.a11y-strip {
+  min-height: 48px;
+}
+.a11y-strip .a11y-strip-btn {
+  min-width: 48px;
+  min-height: 48px;
+  font-size: 18px;
+}
+.a11y-strip .a11y-aa {
+  min-width: 48px;
+  font-size: 18px;
+}
+.nav button, .copper-topbar .nav button,
+.foot-button, menubutton.foot-button > button {
+  min-width: 44px;
+  min-height: 44px;
+}
+"#,
+        );
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+        );
+        *slot.borrow_mut() = Some(provider);
+    });
+}
+
 fn install_css() {
     thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
     if DONE.with(|d| d.replace(true)) {
@@ -469,6 +705,60 @@ fn install_css() {
         r#"
 button.asx-a11y-active {
   box-shadow: inset 0 -2px 0 #a78bfa;
+}
+.a11y-strip {
+  min-height: 32px;
+}
+.a11y-strip .a11y-strip-btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 2px;
+  color: #e8e6e1;
+  opacity: 1;
+}
+.a11y-strip .a11y-strip-btn:hover {
+  color: #ffffff;
+  background-color: rgba(167, 139, 250, 0.22);
+}
+.a11y-strip .a11y-aa {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  color: #ddd6fe;
+  min-width: 36px;
+}
+.a11y-strip .a11y-aa:hover {
+  color: #ffffff;
+  background-color: rgba(167, 139, 250, 0.36);
+}
+.a11y-strip .a11y-zoom {
+  color: #c4b5fd;
+  -gtk-icon-filter: none;
+}
+.a11y-strip .a11y-zoom:hover {
+  color: #ddd6fe;
+  background-color: rgba(167, 139, 250, 0.32);
+}
+.a11y-strip .a11y-zoom image,
+.a11y-strip .a11y-zoom {
+  -gtk-icon-style: symbolic;
+}
+@media (prefers-color-scheme: light) {
+  .a11y-strip .a11y-strip-btn { color: #2a2040; }
+  .a11y-strip .a11y-strip-btn:hover {
+    color: #1a1028;
+    background-color: rgba(109, 40, 217, 0.14);
+  }
+  .a11y-strip .a11y-aa { color: #6d28d9; }
+  .a11y-strip .a11y-aa:hover {
+    color: #5b21b6;
+    background-color: rgba(109, 40, 217, 0.22);
+  }
+  .a11y-strip .a11y-zoom { color: #6d28d9; }
+  .a11y-strip .a11y-zoom:hover {
+    color: #5b21b6;
+    background-color: rgba(109, 40, 217, 0.22);
+  }
 }
 "#,
     );
@@ -515,6 +805,77 @@ fn reset_all(shell: &Shell) {
 /// Shared Tier-1 controls for the Aa modal and Settings › Accessibility.
 pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
+
+    // --- Header strip icons (group + each tool) ---
+    let chrome = adw::PreferencesGroup::new();
+    chrome.set_title("Header strip icons");
+    chrome.set_description(Some(
+        "Toggle the whole strip or each icon. Also: asx://flags → a11y header strip / large touch targets.",
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Show header strip (group)",
+        "Master switch — hides Aa and every tool icon in the address-bar start",
+        with_state(|s| s.strip.show_group),
+        |s, on| update_state(|st| st.strip.show_group = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Aa (Accessibility Options)",
+        "Far-left menu only — not a tool",
+        with_state(|s| s.strip.show_aa),
+        |s, on| update_state(|st| st.strip.show_aa = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Zoom − / +",
+        "Page zoom tools",
+        with_state(|s| s.strip.show_zoom),
+        |s, on| update_state(|st| st.strip.show_zoom = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Audio (Read to Me)",
+        "TTS play / pause on the strip",
+        with_state(|s| s.strip.show_audio),
+        |s, on| update_state(|st| st.strip.show_audio = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Stop audio",
+        "TTS stop on the strip",
+        with_state(|s| s.strip.show_stop),
+        |s, on| update_state(|st| st.strip.show_stop = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "CVD (color vision)",
+        "Cycle color-vision filters",
+        with_state(|s| s.strip.show_cvd),
+        |s, on| update_state(|st| st.strip.show_cvd = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Dark / high contrast",
+        "Cycle contrast modes",
+        with_state(|s| s.strip.show_contrast),
+        |s, on| update_state(|st| st.strip.show_contrast = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Reduce motion",
+        "Kill / restore animations",
+        with_state(|s| s.strip.show_motion),
+        |s, on| update_state(|st| st.strip.show_motion = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Dyslexia font",
+        "Cycle OpenDyslexic / Atkinson / System",
+        with_state(|s| s.strip.show_font),
+        |s, on| update_state(|st| st.strip.show_font = on, s),
+    ));
+    page.add(&chrome);
 
     // --- Text & Display ---
     let text = adw::PreferencesGroup::new();
@@ -592,12 +953,28 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
     text.add(&settings_ui::combo(
         shell,
         "Font",
-        "Install OpenDyslexic / Atkinson on the system for best results",
+        "May improve comfort. Does not improve reading speed (evidence). Optional XDG fonts — not in ELF. Try 5 minutes on a familiar article; switch back if it does not help.",
         &fonts,
         font_sel,
         move |s, i| {
             let id = font_ids.get(i).copied().unwrap_or("system");
-            update_state(|st| st.font_family = id.into(), s);
+            update_state(
+                |st| {
+                    st.font_family = id.into();
+                    if id == "OpenDyslexic" || id == "Atkinson Hyperlegible" {
+                        if st.letter_spacing <= 0.0 {
+                            st.letter_spacing = 0.12;
+                        }
+                        if st.word_spacing <= 0.0 {
+                            st.word_spacing = 0.16;
+                        }
+                        if (st.line_height - 1.5).abs() < 0.01 {
+                            st.line_height = 1.6;
+                        }
+                    }
+                },
+                s,
+            );
         },
     ));
 
@@ -667,24 +1044,32 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
         |s, on| update_state(|st| st.reduce_motion = on, s),
     ));
 
-    let cf_opts = ["None", "Protanopia", "Deuteranopia", "Tritanopia"];
+    let cf_opts = [
+        "None",
+        "Deuteranopia",
+        "Protanopia",
+        "Tritanopia",
+        "Grayscale",
+    ];
     let cf_sel = with_state(|s| match s.color_filter {
         ColorFilter::None => 0,
-        ColorFilter::Protanopia => 1,
-        ColorFilter::Deuteranopia => 2,
+        ColorFilter::Deuteranopia => 1,
+        ColorFilter::Protanopia => 2,
         ColorFilter::Tritanopia => 3,
+        ColorFilter::Grayscale => 4,
     });
     display.add(&settings_ui::combo(
         shell,
         "Color filter",
-        "SVG matrix with linearRGB (Viénot / Machado)",
+        "SVG feColorMatrix + linearRGB (Viénot / Brettel & Mollon 1999)",
         &cf_opts,
         cf_sel,
         move |s, i| {
             let f = match i {
-                1 => ColorFilter::Protanopia,
-                2 => ColorFilter::Deuteranopia,
+                1 => ColorFilter::Deuteranopia,
+                2 => ColorFilter::Protanopia,
                 3 => ColorFilter::Tritanopia,
+                4 => ColorFilter::Grayscale,
                 _ => ColorFilter::None,
             };
             update_state(|st| st.color_filter = f, s);
@@ -876,7 +1261,7 @@ fn present_modal(shell: &Shell) {
     dialog.present(Some(shell.window()));
 }
 
-/// Front-face `Aa` — sits immediately left of New Container +.
+/// `Aa` Accessibility Options button (header strip; foot copy removed 0.8.76).
 pub fn a11y_button(shell: &Shell) -> gtk::Button {
     install_css();
     let btn = gtk::Button::with_label("Aa");
@@ -898,11 +1283,232 @@ pub fn a11y_button(shell: &Shell) -> gtk::Button {
     btn
 }
 
+/// CVD strip cycle: off → deuteranopia → protanopia → tritanopia → grayscale → off.
+pub fn cycle_cvd(shell: &Shell) {
+    let next = with_state(|s| s.color_filter.cycle_next());
+    update_state(|st| st.color_filter = next, shell);
+    shell.toast(next.label());
+}
+
+/// Contrast strip cycle: normal → dark → high contrast → normal.
+pub fn cycle_contrast(shell: &Shell) {
+    let label = with_state(|s| {
+        if !s.force_dark && !s.high_contrast {
+            "Dark"
+        } else if s.force_dark && !s.high_contrast {
+            "High contrast"
+        } else {
+            "Contrast off"
+        }
+    });
+    update_state(
+        |st| {
+            if !st.force_dark && !st.high_contrast {
+                st.force_dark = true;
+                st.high_contrast = false;
+            } else if st.force_dark && !st.high_contrast {
+                st.force_dark = false;
+                st.high_contrast = true;
+            } else {
+                st.force_dark = false;
+                st.high_contrast = false;
+            }
+        },
+        shell,
+    );
+    shell.toast(label);
+}
+
+pub fn toggle_reduce_motion(shell: &Shell) {
+    let on = with_state(|s| !s.reduce_motion);
+    update_state(|st| st.reduce_motion = on, shell);
+    shell.toast(if on {
+        "Reduce motion on"
+    } else {
+        "Reduce motion off"
+    });
+}
+
+/// Dyslexia font strip: system → OpenDyslexic (+spacing) → Atkinson → system.
+pub fn cycle_dyslexia_font(shell: &Shell) {
+    let label = with_state(|s| match s.font_family.as_str() {
+        "OpenDyslexic" => "Atkinson Hyperlegible",
+        "Atkinson Hyperlegible" => "System font",
+        _ => "OpenDyslexic",
+    });
+    update_state(
+        |st| match st.font_family.as_str() {
+            "OpenDyslexic" => {
+                st.font_family = "Atkinson Hyperlegible".into();
+                st.letter_spacing = 0.12;
+                st.word_spacing = 0.16;
+                st.line_height = 1.6;
+            }
+            "Atkinson Hyperlegible" => {
+                st.font_family = "system".into();
+                st.letter_spacing = 0.0;
+                st.word_spacing = 0.0;
+                st.line_height = 1.5;
+            }
+            _ => {
+                st.font_family = "OpenDyslexic".into();
+                st.letter_spacing = 0.12;
+                st.word_spacing = 0.16;
+                st.line_height = 1.6;
+            }
+        },
+        shell,
+    );
+    shell.toast(label);
+}
+
+fn strip_toggle_button(icon: &str, tip: &str) -> gtk::Button {
+    let b = ui::icon_button(icon, tip);
+    b.add_css_class("a11y-strip-btn");
+    b.set_focus_on_click(false);
+    b
+}
+
+/// Header-start strip: **Aa** (Accessibility Options) far left, then tools.
+///
+/// Layout: `Aa | Zoom− Zoom+ Audio Stop CVD ◐ motion font`
+/// Aa alone opens the Accessibility Options menu. Everything after Aa is a
+/// tool. Foot no longer duplicates Aa/Audio (removed 0.8.76).
+pub fn a11y_strip(shell: &Shell) -> gtk::Box {
+    install_css();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    row.add_css_class("a11y-strip");
+    row.set_valign(gtk::Align::Center);
+    row.set_margin_start(4);
+    row.set_margin_end(6);
+
+    // Far left — Accessibility Options only.
+    let aa = gtk::Button::with_label("Aa");
+    aa.add_css_class("flat-icon");
+    aa.add_css_class("a11y-strip-btn");
+    aa.add_css_class("a11y-aa");
+    aa.set_tooltip_text(Some(
+        "Accessibility Options (Ctrl+Shift+A · Ctrl+Super+A)",
+    ));
+    aa.update_property(&[gtk::accessible::Property::Label(
+        "Accessibility Options",
+    )]);
+    aa.set_valign(gtk::Align::Center);
+    aa.set_focus_on_click(false);
+    {
+        let weak = shell.downgrade();
+        aa.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                present_modal(&s);
+            }
+        });
+    }
+
+    // Tools — everything to the right of Aa.
+    let zoom_out = strip_toggle_button("zoom-out-symbolic", "Zoom out");
+    zoom_out.add_css_class("a11y-zoom");
+    zoom_out.set_action_name(Some("win.zoom-out"));
+    let zoom_in = strip_toggle_button("zoom-in-symbolic", "Zoom in");
+    zoom_in.add_css_class("a11y-zoom");
+    zoom_in.set_action_name(Some("win.zoom-in"));
+
+    let audio = asx_tts::tts_button(shell);
+    audio.add_css_class("a11y-strip-btn");
+    let stop = asx_tts::tts_stop_button(shell);
+    stop.add_css_class("a11y-strip-btn");
+
+    let cvd = strip_toggle_button(
+        "preferences-color-symbolic",
+        "Color vision filter (cycle)",
+    );
+    {
+        let weak = shell.downgrade();
+        cvd.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                cycle_cvd(&s);
+            }
+        });
+    }
+
+    let contrast = strip_toggle_button(
+        "weather-clear-night-symbolic",
+        "Dark / high contrast (cycle)",
+    );
+    {
+        let weak = shell.downgrade();
+        contrast.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                cycle_contrast(&s);
+            }
+        });
+    }
+
+    let motion = strip_toggle_button(
+        "preferences-desktop-accessibility-symbolic",
+        "Reduce motion",
+    );
+    {
+        let weak = shell.downgrade();
+        motion.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                toggle_reduce_motion(&s);
+            }
+        });
+    }
+
+    // Dyslexia font is a tool (not the Aa menu).
+    let font = strip_toggle_button(
+        "font-x-generic-symbolic",
+        "Dyslexia font (cycle OpenDyslexic / Atkinson / System)",
+    );
+    {
+        let weak = shell.downgrade();
+        font.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                cycle_dyslexia_font(&s);
+            }
+        });
+    }
+
+    for w in [
+        aa.upcast_ref::<gtk::Widget>(),
+        zoom_out.upcast_ref(),
+        zoom_in.upcast_ref(),
+        audio.upcast_ref(),
+        stop.upcast_ref(),
+        cvd.upcast_ref(),
+        contrast.upcast_ref(),
+        motion.upcast_ref(),
+        font.upcast_ref(),
+    ] {
+        row.append(w);
+    }
+
+    STRIP.with(|slot| {
+        *slot.borrow_mut() = Some(StripWidgets {
+            row: row.downgrade(),
+            aa: aa.upcast::<gtk::Widget>().downgrade(),
+            zoom_out: zoom_out.upcast::<gtk::Widget>().downgrade(),
+            zoom_in: zoom_in.upcast::<gtk::Widget>().downgrade(),
+            audio: audio.upcast::<gtk::Widget>().downgrade(),
+            stop: stop.upcast::<gtk::Widget>().downgrade(),
+            cvd: cvd.upcast::<gtk::Widget>().downgrade(),
+            contrast: contrast.upcast::<gtk::Widget>().downgrade(),
+            motion: motion.upcast::<gtk::Widget>().downgrade(),
+            font: font.upcast::<gtk::Widget>().downgrade(),
+        });
+    });
+    refresh_strip_chrome(shell);
+    row
+}
+
 pub fn register(shell: &Shell) {
     install_css();
+    apply_large_touch_targets(shell);
     let loaded = load_disk();
     STATE.with(|s| *s.borrow_mut() = loaded);
     refresh_buttons();
+    refresh_strip_chrome(shell);
     // Ctrl+Shift+A; Ctrl+Super+A (Windows); Ctrl+Meta+A (Command on macOS /
     // Meta on some Linux layouts).
     register_action(

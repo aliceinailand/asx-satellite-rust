@@ -1,9 +1,10 @@
 //! Read to Me — offline TTS with play/pause/resume/stop.
 //!
 //! Backends (first found wins): `piper` (neural, natural) → `espeak-ng` →
-//! `spd-say`. Foot: one speaker (click = play/pause; playing/paused also
-//! shows stop). Long-press opens the audio modal (rewind / skip / stop /
-//! next-short). Do not pack YouTube transport on the rail or topbar.
+//! `spd-say`. Header strip Audio (and optional Stop): click = play/pause;
+//! playing/paused also shows stop). Long-press opens the audio modal
+//! (rewind / skip / stop / next-short). Do not pack YouTube transport on
+//! the rail strip.
 //! New page selection while speaking cancels to Idle (Brave.ai pattern).
 //! ≥1 token selection → speak selection; otherwise visible page text.
 //! Long text is spoken in lazy sentence-aware chunks of about [`CHUNK_CHARS`].

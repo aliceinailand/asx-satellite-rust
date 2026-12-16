@@ -128,7 +128,8 @@ window.copper { background: transparent; }
   transition: background-color 120ms ease-out, opacity 120ms ease-out;
 }
 .nav button:disabled { opacity: .35; }
-.nav .nav-uptime, .copper-topbar .nav .nav-uptime {
+.nav .nav-uptime, .copper-topbar .nav .nav-uptime,
+.column-foot .nav-uptime, .column-foot .foot-uptime {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-family: monospace;
@@ -240,7 +241,7 @@ button.asx-incognito-toggle.incognito-on:hover {
 }
 
 /* — the header over the page (tabs in the column) — */
-.copper-header { min-height: 46px; padding: 0 8px 0 12px; }
+.copper-header { min-height: 46px; padding: 0 4px 0 8px; }
 .copper-field {
   min-height: 32px; border-radius: 9px; padding: 0 12px;
   transition: background-color 120ms ease-out, box-shadow 120ms ease-out;

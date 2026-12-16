@@ -691,6 +691,7 @@ pub fn letter_chip(text: &str, size: i32) -> gtk::Label {
 }
 
 /// A window menu (the column's foot, the tab row's end).
+/// Mirror lives at `asx://settings` — hamburger stays until that hub replaces it.
 pub fn window_menu(shell: &Shell) -> gio::Menu {
     let menu = gio::Menu::new();
     let new = gio::Menu::new();
@@ -698,6 +699,12 @@ pub fn window_menu(shell: &Shell) -> gio::Menu {
     new.append(Some("New Private Tab"), Some("win.new-private-tab"));
     new.append(Some("New Container"), Some("win.new-space"));
     menu.append_section(None, &new);
+
+    let zoom = gio::Menu::new();
+    zoom.append(Some("Zoom In"), Some("win.zoom-in"));
+    zoom.append(Some("Zoom Out"), Some("win.zoom-out"));
+    zoom.append(Some("Actual Size"), Some("win.zoom-reset"));
+    menu.append_section(Some("Zoom"), &zoom);
 
     let tabs = gio::Menu::new();
     tabs.append(Some("Tabs on Left"), Some("win.layout::left"));
@@ -722,6 +729,7 @@ pub fn window_menu(shell: &Shell) -> gio::Menu {
 
     let app = gio::Menu::new();
     app.append(Some("Settings"), Some("win.settings"));
+    app.append(Some("Games"), Some("win.open-asx-games"));
     app.append(Some("Restart"), Some("win.restart"));
     app.append(Some("Quit"), Some("win.quit"));
     menu.append_section(None, &app);
@@ -732,10 +740,13 @@ pub fn window_menu(shell: &Shell) -> gio::Menu {
     menu
 }
 
-/// Home | Back / Forward / Reload | Print | session uptime.
+/// Home | Back / Forward / Reload | Print | Tab Note | Pin | Star | Group | Incognito.
 ///
-/// Home is Settings → Features → Home Button (default on). Print and the
-/// online timer always show. Uptime is process age since first Nav build.
+/// One Group icon opens the group modal (establish / add / remove / disband /
+/// make parent). Zoom / Aa / Audio / Stop live on the header strip (Zoom also
+/// on hamburger; Settings via `win.settings` or `asx://settings` address).
+/// Session timer is two notches right of the scorpion. Home is Settings →
+/// Features → Home Button (default on). Incognito follows FEATURE_INCOGNITO.
 pub struct Nav {
     pub widget: gtk::Box,
     home: gtk::Button,
@@ -743,18 +754,23 @@ pub struct Nav {
     forward: gtk::Button,
     reload: gtk::Button,
     print: gtk::Button,
-    uptime: gtk::Label,
+    incognito: gtk::Widget,
+    tab_tools: gtk::Box,
 }
 
 impl Nav {
-    pub fn new() -> Nav {
+    pub fn new(shell: &Shell) -> Nav {
+        use copper_core::settings::keys;
+
         let widget = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         widget.add_css_class("nav");
 
         let home = gtk::Button::from_icon_name("go-home-symbolic");
         home.set_action_name(Some("win.home"));
-        home.set_tooltip_text(Some("Home (Alt+Home)"));
-        home.update_property(&[gtk::accessible::Property::Label("Home")]);
+        home.set_tooltip_text(Some("Home — asx://overview (Alt+Home)"));
+        home.update_property(&[gtk::accessible::Property::Label(
+            "Home, asx://overview",
+        )]);
 
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
         back.set_action_name(Some("win.back"));
@@ -771,31 +787,44 @@ impl Nav {
         print.set_tooltip_text(Some("Print (Ctrl+P)"));
         print.update_property(&[gtk::accessible::Property::Label("Print")]);
 
+        // Zoom±: hamburger Zoom section + asx://settings (+ a11y strip).
+        // Not on Nav — symbolic icons were near-invisible on muted chrome.
+
         for b in [&home, &back, &forward, &reload, &print] {
             b.set_valign(gtk::Align::Center);
             b.set_focus_on_click(false);
             widget.append(b);
         }
 
-        let uptime = gtk::Label::new(Some("00:00:00"));
-        uptime.add_css_class("nav-uptime");
-        uptime.set_valign(gtk::Align::Center);
-        uptime.set_margin_start(6);
-        uptime.set_tooltip_text(Some("Time in ASX Satellite this session"));
-        uptime.update_property(&[gtk::accessible::Property::Label(
-            "Session time in ASX Satellite",
-        )]);
-        widget.append(&uptime);
+        // Note / Pin / Star / Group, then Incognito (eye) immediately after Group.
+        let tab_tools = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        tab_tools.add_css_class("nav-tab-tools");
+        tab_tools.set_valign(gtk::Align::Center);
+        if crate::features::asx_safety::feature_on(shell, keys::FEATURE_NOTES) {
+            tab_tools.append(&crate::features::asx_workspace::action_icon(
+                "accessories-text-editor-symbolic",
+                "Tab Note",
+                "win.notes-active",
+            ));
+        }
+        tab_tools.append(&crate::window::tabs::active_pin_button(shell));
+        if crate::features::asx_safety::feature_on(shell, keys::FEATURE_STAR_SYSTEM) {
+            tab_tools.append(&crate::features::asx_workspace::action_icon(
+                "non-starred-symbolic",
+                "Star",
+                "win.toggle-star",
+            ));
+        }
+        tab_tools.append(&crate::features::asx_workspace::action_icon(
+            "folder-new-symbolic",
+            "Group — establish, add/remove children, disband, make parent",
+            "win.group-modal-active",
+        ));
+        widget.append(&tab_tools);
 
-        let started = SESSION_STARTED.get_or_init(std::time::Instant::now);
-        let weak_label = uptime.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
-            let Some(label) = weak_label.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            label.set_text(&format_uptime(started.elapsed()));
-            glib::ControlFlow::Continue
-        });
+        let incognito = crate::features::asx_safety::incognito_foot_button(shell);
+        incognito.set_valign(gtk::Align::Center);
+        widget.append(&incognito);
 
         Nav {
             widget,
@@ -804,7 +833,8 @@ impl Nav {
             forward,
             reload,
             print,
-            uptime,
+            incognito,
+            tab_tools,
         }
     }
 
@@ -813,6 +843,9 @@ impl Nav {
         use copper_engine::PageView;
         let show_home = crate::features::asx_safety::feature_on(shell, keys::FEATURE_HOME_BUTTON);
         self.home.set_visible(show_home);
+        let show_incog =
+            crate::features::asx_safety::feature_on(shell, keys::FEATURE_INCOGNITO);
+        self.incognito.set_visible(show_incog);
         let page = shell.active_page();
         let (b, f, loading) = page
             .as_ref()
@@ -824,6 +857,7 @@ impl Nav {
         self.reload.set_sensitive(has_tab);
         self.print.set_sensitive(has_tab);
         self.home.set_sensitive(has_tab);
+        self.tab_tools.set_sensitive(has_tab);
         if loading {
             self.reload.set_icon_name("process-stop-symbolic");
             self.reload.set_action_name(Some("win.stop"));
@@ -833,11 +867,11 @@ impl Nav {
             self.reload.set_action_name(Some("win.reload"));
             self.reload.set_tooltip_text(Some("Reload"));
         }
-        let _ = &self.uptime;
+        crate::features::asx_safety::refresh_incognito_foot(shell);
     }
 }
 
-/// Process-local session start (first Nav construction = window chrome up).
+/// Process-local session start (first uptime label = window chrome up).
 static SESSION_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn format_uptime(elapsed: std::time::Duration) -> String {
@@ -848,10 +882,28 @@ fn format_uptime(elapsed: std::time::Duration) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
-impl Default for Nav {
-    fn default() -> Self {
-        Self::new()
-    }
+/// Foot session timer — place two notches right of the scorpion.
+pub(crate) fn session_uptime_label() -> gtk::Label {
+    let uptime = gtk::Label::new(Some("00:00:00"));
+    uptime.add_css_class("nav-uptime");
+    uptime.add_css_class("foot-uptime");
+    uptime.set_valign(gtk::Align::Center);
+    uptime.set_margin_start(4);
+    uptime.set_margin_end(6);
+    uptime.set_tooltip_text(Some("Time in ASX Satellite this session"));
+    uptime.update_property(&[gtk::accessible::Property::Label(
+        "Session time in ASX Satellite",
+    )]);
+    let started = SESSION_STARTED.get_or_init(std::time::Instant::now);
+    let weak_label = uptime.downgrade();
+    glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+        let Some(label) = weak_label.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        label.set_text(&format_uptime(started.elapsed()));
+        glib::ControlFlow::Continue
+    });
+    uptime
 }
 
 #[cfg(test)]

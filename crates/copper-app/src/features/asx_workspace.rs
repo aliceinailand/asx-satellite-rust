@@ -1,23 +1,14 @@
 //! ASX Satellite workspace chrome: container Clear/Open/Save, Group, Notes icons,
 //! and top-bar Complexity (auto default).
 //!
-//! Icon strip (unique glyphs + hover tooltips):
-//! - Open container — popover: new window / open here / append
-//! - Save container — named save of current container into `sessions/`
-//! - Group modal — single icon with context-aware actions:
-//!   * Ungrouped, no groups: Establish Group
-//!   * Ungrouped, groups exist: Establish + Join Group [name]
-//!   * Grouped, 1 tab: Ungroup This Tab
-//!   * Grouped, 2+ tabs: Ungroup This Tab, Ungroup One, Ungroup All (this group)
-//!   Ungroup All is never its own strip icon and is never offered when there
-//!   are zero groups / a 1-tab group.
-//! - Notes — edit icon (active tab URL)
-//! - Search All Tabs
-//! - Container Note — whole-container metadata (right of Search)
-//! - Star — Star System (Ctrl+D); Reading List merged away
-//! - Star System — global starred URL references
-//! - Incognito eye — far right of the tool icons
-//! Clear Container (`win.new-session`) stays in the palette; strip icon removed.
+//! Nav (after Print): Note / Pin / Star / **one Group icon** / Incognito eye.
+//! Group modal (context-aware — no duplicate strip icons):
+//!   * Ungrouped: Establish Group Parent; Join existing (add as child)
+//!   * Group parent: Add children…, Remove this tab, Remove a child…,
+//!     Disband Group
+//!   * Group child: Remove this tab, Make Group Parent, Move to Group…,
+//!     Disband Group (when 2+)
+//! Clear Container (`win.new-session`) stays in the palette.
 
 use crate::actions::{Command, register_action, register_command};
 use crate::features::asx_notes;
@@ -84,6 +75,7 @@ pub fn register(shell: &Shell) {
     // Chrome strip: session + group modal + notes.
     register_action(shell, "new-session", &[], new_session);
     register_action(shell, "group-modal-active", &[], show_group_modal);
+    register_action(shell, "ungroup-all-active", &[], ungroup_all_groups);
     register_action(shell, "notes-active", &[], notes_active);
 
     register_command(
@@ -102,6 +94,15 @@ pub fn register(shell: &Shell) {
             "Group Tabs",
             "folder-new-symbolic",
             show_group_modal,
+        ),
+    );
+    register_command(
+        shell,
+        Command::new(
+            "ungroup-all-active",
+            "Ungroup All",
+            "list-remove-all-symbolic",
+            ungroup_all_groups,
         ),
     );
     register_command(
@@ -165,13 +166,50 @@ fn new_session(shell: &Shell) {
     );
 }
 
-/// Modal rows when the active tab is already grouped.
-/// Ungroup One / Ungroup All only when the group has more than one tab.
-fn grouped_modal_labels(group_size: usize, has_other_members: bool) -> Vec<(String, String)> {
-    let mut labels = vec![("ungroup-this".into(), "Ungroup This Tab".into())];
-    if has_other_members && group_size > 1 {
-        labels.push(("ungroup-one".into(), "Ungroup One".into()));
-        labels.push(("ungroup-all".into(), "Ungroup All".into()));
+/// Modal rows when the active tab is **already in a group**.
+/// Ungrouped tabs never call this (no Remove / Make Parent / Move).
+///
+/// Rules (omit unavailable — never show disabled):
+/// - Parent: Add children (if peers), Remove self, Remove a child (if others),
+///   Disband (if 2+), Move (if other groups). Never Make Parent.
+/// - Child: Make Parent, Remove self, Disband (if 2+), Move (if other groups).
+///   Never Add children / Remove a child (parent-only).
+/// - Make Parent demotes prior parent in-place (still in group).
+fn grouped_modal_labels(
+    group_size: usize,
+    has_other_members: bool,
+    has_other_groups: bool,
+    is_leader: bool,
+    has_ungrouped_peers: bool,
+) -> Vec<(String, String)> {
+    let mut labels = Vec::new();
+    if is_leader && has_ungrouped_peers {
+        labels.push(("add-child".into(), "Add Group Children…".into()));
+    }
+    // Only a non-parent member may become parent (prior parent stays in group).
+    if !is_leader {
+        labels.push(("make-parent".into(), "Make Group Parent".into()));
+    }
+    // In a group ⇒ may leave. Never offered when ungrouped.
+    labels.push(("ungroup-this".into(), "Remove from Group".into()));
+    // Parent-only: pick another member to eject.
+    if is_leader && has_other_members && group_size > 1 {
+        labels.push(("ungroup-one".into(), "Remove a Group Child…".into()));
+    }
+    if group_size > 1 {
+        labels.push(("ungroup-all".into(), "Disband Entire Group".into()));
+    }
+    if has_other_groups {
+        labels.push(("move".into(), "Move to Group…".into()));
+    }
+    labels
+}
+
+/// Actions when the active tab is **not** in any group.
+fn ungrouped_modal_labels(groups: &[(usize, String)]) -> Vec<(String, String)> {
+    let mut labels = vec![("establish".into(), "Establish Group Parent".into())];
+    for (i, name) in groups {
+        labels.push((format!("join-{i}"), format!("Add as Child of “{name}”")));
     }
     labels
 }
@@ -203,11 +241,43 @@ fn show_group_modal(shell: &Shell) {
             .row(&space)
             .iter()
             .filter(|t| t.id != id && t.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
-            .map(|t| (t.id.0.clone(), t.title.clone()))
+            .map(|t| {
+                let title = if t.title.trim().is_empty() {
+                    t.url.clone()
+                } else {
+                    t.title.clone()
+                };
+                (t.id.0.clone(), title)
+            })
             .collect()
     } else {
         Vec::new()
     };
+    let is_leader = active_group.as_deref().is_some_and(|gid| {
+        browser
+            .row(&space)
+            .iter()
+            .find(|x| x.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
+            .is_some_and(|first| first.id == id)
+    });
+    let ungrouped_peers: Vec<(String, String)> = browser
+        .row(&space)
+        .iter()
+        .filter(|t| {
+            t.id != id
+                && t.group.is_none()
+                && !t.is_pinned()
+                && !t.private
+        })
+        .map(|t| {
+            let title = if t.title.trim().is_empty() {
+                t.url.clone()
+            } else {
+                t.title.clone()
+            };
+            (t.id.0.clone(), title)
+        })
+        .collect();
     drop(browser);
 
     if is_pinned_or_private {
@@ -219,23 +289,51 @@ fn show_group_modal(shell: &Shell) {
     let mut labels: Vec<(String, String)> = Vec::new();
     let heading: &str;
     let body: &str;
+    let other_groups = active_group.as_ref().map(|gid| {
+        groups
+            .iter()
+            .filter(|g| !g.id.eq_ignore_ascii_case(gid))
+            .count()
+    }).unwrap_or(0);
 
     if let Some(_gid) = &active_group {
         heading = "Tab Groups";
-        body = "This tab is in a group.";
-        labels.extend(grouped_modal_labels(group_size, !other_members.is_empty()));
+        body = if is_leader {
+            "This tab is the Group Parent. Choose an action."
+        } else {
+            "This tab is a Group Child. Choose an action."
+        };
+        labels.extend(grouped_modal_labels(
+            group_size,
+            !other_members.is_empty(),
+            other_groups > 0,
+            is_leader,
+            !ungrouped_peers.is_empty(),
+        ));
     } else if groups.is_empty() {
         heading = "Tab Groups";
-        body = "No groups exist yet.";
-        labels.push(("establish".into(), "Establish Group".into()));
+        body = "No groups exist yet. Establish this tab as Group Parent.";
+        labels.extend(ungrouped_modal_labels(&[]));
     } else {
         heading = "Tab Groups";
-        body = "This tab is not in a group.";
-        labels.push(("establish".into(), "Establish Group".into()));
-        for (i, g) in groups.iter().enumerate() {
-            labels.push((format!("join-{i}"), format!("Join Group {}", g.name)));
-        }
+        body = "This tab is not in a group — join as a child, or start a new group.";
+        let named: Vec<(usize, String)> = groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (i, g.name.clone()))
+            .collect();
+        labels.extend(ungrouped_modal_labels(&named));
     }
+    // Never offer Remove / Make Parent / Move unless active_group is set above.
+    debug_assert!(
+        active_group.is_some()
+            || !labels.iter().any(|(id, _)| {
+                matches!(
+                    id.as_str(),
+                    "ungroup-this" | "ungroup-one" | "ungroup-all" | "make-parent" | "move"
+                )
+            })
+    );
     labels.push(("close".into(), "Close".into()));
 
     let dialog = adw::AlertDialog::new(Some(heading), Some(body));
@@ -246,39 +344,54 @@ fn show_group_modal(shell: &Shell) {
     dialog.add_responses(&response_refs);
     dialog.set_default_response(Some("close"));
     dialog.set_close_response("close");
+    dialog.set_response_appearance("ungroup-all", adw::ResponseAppearance::Destructive);
 
     let shell_clone = shell.clone();
     let id_clone = id.clone();
     let active_group_clone = active_group.clone();
     let groups_snapshot = groups.clone();
     let other_members = other_members;
+    let ungrouped_peers = ungrouped_peers;
 
     dialog.connect_response(None, move |_, response| {
         match response {
             "establish" => {
                 copper_shell_core::agents::groups::establish(&shell_clone, &id_clone);
-                shell_clone.toast("New group established");
+                shell_clone.toast("Group Parent established");
+            }
+            "make-parent" => {
+                if copper_shell_core::agents::groups::make_parent(&shell_clone, &id_clone) {
+                    shell_clone.toast(
+                        "This tab is now the Group Parent — previous parent stays in the group",
+                    );
+                } else {
+                    shell_clone.toast("Already the Group Parent, or not in a group");
+                }
+            }
+            "add-child" => {
+                if let Some(gid) = &active_group_clone {
+                    show_add_child_picker(&shell_clone, gid, &ungrouped_peers);
+                }
             }
             "ungroup-this" => {
                 copper_shell_core::agents::groups::remove(&shell_clone, &id_clone);
-                shell_clone.toast("Ungrouped this tab");
+                shell_clone.toast("Removed from group");
             }
             "ungroup-one" => {
-                if let Some((tid, title)) = other_members.first() {
-                    copper_shell_core::agents::groups::remove(
-                        &shell_clone,
-                        &TabId(tid.clone()),
-                    );
-                    shell_clone.toast(&format!("Ungrouped {title}"));
-                } else {
-                    shell_clone.toast("No other tab in this group");
-                }
+                show_ungroup_one_picker(&shell_clone, &other_members);
             }
             "ungroup-all" => {
                 if let Some(gid) = &active_group_clone {
                     copper_shell_core::agents::groups::dissolve(&shell_clone, gid);
-                    shell_clone.toast("Ungrouped all tabs in this group");
+                    shell_clone.toast("Group disbanded");
                 }
+            }
+            "move" => {
+                show_move_to_group_dialog(
+                    &shell_clone,
+                    &id_clone,
+                    active_group_clone.as_deref(),
+                );
             }
             other if other.starts_with("join-") => {
                 if let Ok(idx) = other.trim_start_matches("join-").parse::<usize>() {
@@ -288,7 +401,7 @@ fn show_group_modal(shell: &Shell) {
                             &id_clone,
                             &g.id,
                         );
-                        shell_clone.toast(&format!("Joined group '{}'", g.name));
+                        shell_clone.toast(&format!("Added as child of '{}'", g.name));
                     }
                 }
             }
@@ -304,40 +417,117 @@ fn show_group_modal(shell: &Shell) {
     dialog.present(Some(&parent));
 }
 
-/// Show dialog to add ungrouped tab to an existing group
-#[allow(dead_code)]
-fn show_add_to_group_dialog(shell: &Shell, id: &TabId) {
-    let groups = copper_shell_core::agents::groups::all(shell);
-    if groups.is_empty() {
-        shell.toast("No groups available");
+/// Pick an ungrouped tab to add as a child of `gid`.
+fn show_add_child_picker(shell: &Shell, gid: &str, peers: &[(String, String)]) {
+    if peers.is_empty() {
+        shell.toast("No ungrouped tabs to add");
+        return;
+    }
+    if peers.len() == 1 {
+        let (tid, title) = &peers[0];
+        copper_shell_core::agents::groups::assign_id(shell, &TabId(tid.clone()), gid);
+        shell.toast(&format!("Added {title} as group child"));
         return;
     }
 
-    let mut responses = Vec::new();
-    for (idx, g) in groups.iter().enumerate() {
-        responses.push((idx.to_string(), g.name.clone()));
+    let mut responses: Vec<(String, String)> = peers
+        .iter()
+        .enumerate()
+        .map(|(i, (_id, title))| {
+            let label = if title.trim().is_empty() {
+                format!("Tab {}", i + 1)
+            } else {
+                title.chars().take(48).collect()
+            };
+            (format!("a-{i}"), label)
+        })
+        .collect();
+    responses.push(("cancel".into(), "Cancel".into()));
+
+    let dialog = adw::AlertDialog::new(
+        Some("Add Group Children"),
+        Some("Choose a tab to add to this group."),
+    );
+    let refs: Vec<(&str, &str)> = responses
+        .iter()
+        .map(|(id, label)| (id.as_str(), label.as_str()))
+        .collect();
+    dialog.add_responses(&refs);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+
+    let shell_c = shell.clone();
+    let gid = gid.to_string();
+    let peers = peers.to_vec();
+    dialog.connect_response(None, move |_, response| {
+        if let Some(i) = response
+            .strip_prefix("a-")
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            if let Some((tid, title)) = peers.get(i) {
+                copper_shell_core::agents::groups::assign_id(&shell_c, &TabId(tid.clone()), &gid);
+                shell_c.toast(&format!("Added {title} as group child"));
+            }
+        }
+    });
+    let parent = shell
+        .window()
+        .visible_dialog()
+        .map(|d| d.upcast::<gtk::Widget>())
+        .unwrap_or_else(|| shell.window().clone().upcast());
+    dialog.present(Some(&parent));
+}
+
+/// Pick which sibling to pull out of the current group.
+fn show_ungroup_one_picker(shell: &Shell, members: &[(String, String)]) {
+    if members.is_empty() {
+        shell.toast("No other tab in this group");
+        return;
+    }
+    if members.len() == 1 {
+        let (tid, title) = &members[0];
+        copper_shell_core::agents::groups::remove(shell, &TabId(tid.clone()));
+        shell.toast(&format!("Ungrouped {title}"));
+        return;
     }
 
-    let dialog = adw::AlertDialog::new(Some("Add to Group"), Some("Select a group:"));
+    let mut responses: Vec<(String, String)> = members
+        .iter()
+        .enumerate()
+        .map(|(i, (_id, title))| {
+            let label = if title.trim().is_empty() {
+                format!("Tab {}", i + 1)
+            } else {
+                title.chars().take(48).collect()
+            };
+            (format!("m-{i}"), label)
+        })
+        .collect();
+    responses.push(("cancel".into(), "Cancel".into()));
 
-    // Convert responses to a format suitable for add_responses
-    let response_refs: Vec<(&str, &str)> = responses.iter().map(|(id, label)| (id.as_str(), label.as_str())).collect();
-    dialog.add_responses(&response_refs);
-    dialog.add_response("cancel", "Cancel");
-    
+    let dialog = adw::AlertDialog::new(
+        Some("Ungroup One"),
+        Some("Choose a tab to remove from this group:"),
+    );
+    let refs: Vec<(&str, &str)> = responses
+        .iter()
+        .map(|(id, label)| (id.as_str(), label.as_str()))
+        .collect();
+    dialog.add_responses(&refs);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
 
     let shell_clone = shell.clone();
-    let id_clone = id.clone();
-    let groups_snapshot = groups.clone();
-
+    let members: Vec<(String, String)> = members.to_vec();
     dialog.connect_response(None, move |_, response| {
-        if response != "cancel" {
-            if let Ok(idx) = response.parse::<usize>() {
-                if let Some(g) = groups_snapshot.get(idx) {
-                    copper_shell_core::agents::groups::assign_id(&shell_clone, &id_clone, &g.id);
-                    shell_clone.toast(&format!("Added to group '{}'", g.name));
+        if let Some(rest) = response.strip_prefix("m-") {
+            if let Ok(idx) = rest.parse::<usize>() {
+                if let Some((tid, title)) = members.get(idx) {
+                    copper_shell_core::agents::groups::remove(
+                        &shell_clone,
+                        &TabId(tid.clone()),
+                    );
+                    shell_clone.toast(&format!("Ungrouped {title}"));
                 }
             }
         }
@@ -351,8 +541,7 @@ fn show_add_to_group_dialog(shell: &Shell, id: &TabId) {
     dialog.present(Some(&parent));
 }
 
-/// Show dialog to move grouped tab to a different group
-#[allow(dead_code)]
+/// Show dialog to move grouped tab to a different group.
 fn show_move_to_group_dialog(shell: &Shell, id: &TabId, current_group: Option<&str>) {
     let groups = copper_shell_core::agents::groups::all(shell);
     let current_group_clone = current_group.map(|s| s.to_string());
@@ -367,35 +556,34 @@ fn show_move_to_group_dialog(shell: &Shell, id: &TabId, current_group: Option<&s
         return;
     }
 
-    let mut responses = Vec::new();
-    for (idx, g) in available.iter().enumerate() {
-        responses.push((idx.to_string(), g.name.clone()));
-    }
+    let mut responses: Vec<(String, String)> = available
+        .iter()
+        .enumerate()
+        .map(|(idx, g)| (idx.to_string(), g.name.clone()))
+        .collect();
+    responses.push(("cancel".into(), "Cancel".into()));
 
     let dialog = adw::AlertDialog::new(Some("Move to Group"), Some("Select destination group:"));
-
-    let response_refs: Vec<(&str, &str)> = responses.iter().map(|(idx, label)| (idx.as_str(), label.as_str())).collect();
+    let response_refs: Vec<(&str, &str)> = responses
+        .iter()
+        .map(|(idx, label)| (idx.as_str(), label.as_str()))
+        .collect();
     dialog.add_responses(&response_refs);
-    dialog.add_response("cancel", "Cancel");
-    
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
 
     let shell_clone = shell.clone();
     let id_clone = id.clone();
     let available_snapshot = available.clone();
-    let current_group_snapshot = current_group_clone.clone();
 
     dialog.connect_response(None, move |_, response| {
-        if response != "cancel" {
-            if let Ok(idx) = response.parse::<usize>() {
-                if let Some(g) = available_snapshot.get(idx) {
-                    if current_group_snapshot.is_some() {
-                        copper_shell_core::agents::groups::remove(&shell_clone, &id_clone);
-                    }
-                    copper_shell_core::agents::groups::assign_id(&shell_clone, &id_clone, &g.id);
-                    shell_clone.toast(&format!("Moved to group '{}'", g.name));
-                }
+        if response == "cancel" {
+            return;
+        }
+        if let Ok(idx) = response.parse::<usize>() {
+            if let Some(g) = available_snapshot.get(idx) {
+                copper_shell_core::agents::groups::assign_id(&shell_clone, &id_clone, &g.id);
+                shell_clone.toast(&format!("Moved to group '{}'", g.name));
             }
         }
     });
@@ -409,7 +597,6 @@ fn show_move_to_group_dialog(shell: &Shell, id: &TabId, current_group: Option<&s
 }
 
 /// Dissolve every group that currently has member tabs.
-#[allow(dead_code)]
 fn ungroup_all_groups(shell: &Shell) {
     let gids: Vec<String> = {
         let browser = shell.browser();
@@ -586,73 +773,65 @@ fn refresh_complexity_label(btn: &gtk::MenuButton, value: &str) {
     btn.set_label(&label);
 }
 
-/// Compact strip under New Tab: tab tools (Group / Tab Note / Star / Zoom / Read).
-/// Container Note + Search live on the column foot.
+/// Legacy stub — Group icon lives on Nav only. Kept for any external callers.
 pub fn workspace_strip(shell: &Shell) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class("asx-workspace-strip");
-    row.set_margin_start(8);
-    row.set_margin_end(8);
-    row.set_margin_bottom(4);
-    row.append(&action_icon(
-        "folder-new-symbolic",
-        "Group Tabs",
-        "win.group-modal-active",
-    ));
-    // Tab Note (per-URL) — distinct icon from foot Container Note.
-    if asx_safety::feature_on(shell, keys::FEATURE_NOTES) {
-        row.append(&action_icon(
-            "accessories-text-editor-symbolic",
-            "Tab Note",
-            "win.notes-active",
-        ));
-    }
-    // Pin = Copper favourites strip (active tab). Left of Star.
-    row.append(&crate::window::tabs::active_pin_button(shell));
-    if asx_safety::feature_on(shell, keys::FEATURE_STAR_SYSTEM) {
-        row.append(&action_icon(
-            "non-starred-symbolic",
-            "Star",
-            "win.toggle-star",
-        ));
-    }
-    row.append(&action_icon(
-        "zoom-out-symbolic",
-        "Zoom Out",
-        "win.zoom-out",
-    ));
-    row.append(&action_icon(
-        "zoom-in-symbolic",
-        "Zoom In",
-        "win.zoom-in",
-    ));
-    // TTS + YouTube transport: foot speaker only. Never pack media_strip.
-    if asx_safety::feature_on(shell, keys::FEATURE_INCOGNITO) {
-        row.append(&crate::features::asx_safety::incognito_foot_button(shell));
-    }
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    row.append(&spacer);
+    let _ = shell;
     row
 }
 
 #[cfg(test)]
 mod tests {
-    use super::grouped_modal_labels;
+    use super::{grouped_modal_labels, ungrouped_modal_labels};
 
     #[test]
-    fn one_tab_group_only_ungroups_this_tab() {
-        let labels = grouped_modal_labels(1, false);
+    fn one_tab_group_parent_only_removes_self() {
+        let labels = grouped_modal_labels(1, false, false, true, false);
         assert_eq!(labels.len(), 1);
         assert_eq!(labels[0].0, "ungroup-this");
         assert!(!labels.iter().any(|(id, _)| id == "ungroup-all"));
         assert!(!labels.iter().any(|(id, _)| id == "ungroup-one"));
+        assert!(!labels.iter().any(|(id, _)| id == "make-parent"));
     }
 
     #[test]
-    fn multi_tab_group_offers_ungroup_one_and_all() {
-        let labels = grouped_modal_labels(3, true);
+    fn multi_tab_group_parent_offers_remove_child_and_disband() {
+        let labels = grouped_modal_labels(3, true, false, true, false);
         let ids: Vec<&str> = labels.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["ungroup-this", "ungroup-one", "ungroup-all"]);
+        assert!(!labels.iter().any(|(id, _)| id == "make-parent"));
+    }
+
+    #[test]
+    fn group_child_offers_make_parent_not_add_or_eject_sibling() {
+        let labels = grouped_modal_labels(3, true, false, false, false);
+        let ids: Vec<&str> = labels.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["make-parent", "ungroup-this", "ungroup-all"]);
+        assert!(!labels.iter().any(|(id, _)| id == "add-child"));
+        assert!(!labels.iter().any(|(id, _)| id == "ungroup-one"));
+    }
+
+    #[test]
+    fn grouped_modal_offers_move_when_other_groups_exist() {
+        let labels = grouped_modal_labels(2, true, true, true, false);
+        let ids: Vec<&str> = labels.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["ungroup-this", "ungroup-one", "ungroup-all", "move"]
+        );
+    }
+
+    #[test]
+    fn ungrouped_never_offers_remove_or_make_parent() {
+        let labels = ungrouped_modal_labels(&[(0, "Case".into())]);
+        assert!(labels.iter().any(|(id, _)| id == "establish"));
+        assert!(labels.iter().any(|(id, _)| id == "join-0"));
+        assert!(!labels.iter().any(|(id, _)| {
+            matches!(
+                id.as_str(),
+                "ungroup-this" | "ungroup-one" | "ungroup-all" | "make-parent" | "move"
+            )
+        }));
     }
 }

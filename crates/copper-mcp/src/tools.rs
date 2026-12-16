@@ -186,7 +186,29 @@ impl<H: Host> Mcp<H> {
         {
             ctx.pinned = Some(named.id);
         }
-        self.dispatch(name, args, ctx).await
+        let tab_hint = ctx
+            .pinned
+            .as_ref()
+            .map(|id| id.to_string())
+            .or_else(|| args.get("tab").and_then(|v| v.as_str()).map(str::to_string));
+        let result = self.dispatch(name, args, ctx).await;
+        match &result {
+            Ok(_) => crate::ops_ledger::record_mcp_tool(
+                name,
+                true,
+                None,
+                tab_hint.as_deref(),
+                Some(serde_json::json!({ "argc": args.len() })),
+            ),
+            Err(e) => crate::ops_ledger::record_mcp_tool(
+                name,
+                false,
+                Some(&e.0),
+                tab_hint.as_deref(),
+                Some(serde_json::json!({ "argc": args.len() })),
+            ),
+        }
+        result
     }
 
     async fn dispatch(
@@ -520,7 +542,8 @@ impl<H: Host> Mcp<H> {
             "browser_evaluate" => {
                 let function = arg_str(args, "function").ok_or("function required")?;
                 let result = js_value(&page, &pj::evaluate(function, arg_str(args, "ref"))).await?;
-                Ok(vec![Content::Text(render(Some(&result)))])
+                // DataOnly: page-derived output is untrusted (never seal-direct).
+                Ok(vec![Content::text_untrusted(render(Some(&result)))])
             }
             "browser_wait_for" => {
                 if let Some(seconds) = arg_f64(args, "time") {
@@ -571,11 +594,11 @@ impl<H: Host> Mcp<H> {
             "browser_get_text" => {
                 let target = locator(args).ok();
                 let result = js_value(&page, &pj::text(target.as_ref())).await?;
-                Ok(vec![Content::Text(render(Some(&result)))])
+                Ok(vec![Content::text_untrusted(render(Some(&result)))])
             }
             "browser_console_messages" => {
                 let result = js_value(&page, &pj::console()).await?;
-                Ok(vec![Content::Text(render(Some(&result)))])
+                Ok(vec![Content::text_untrusted(render(Some(&result)))])
             }
             "browser_find" => {
                 let text = arg_str(args, "text").ok_or("text required")?;

@@ -35,12 +35,14 @@ pub fn is_sso_auth_host(url_or_host: &str) -> bool {
 /// “cookies never stuck.”
 pub fn is_sso_app_host(url_or_host: &str) -> bool {
     let h = host_of(url_or_host);
+    // Do not match bare openai.com — marketing/docs paths are not SSO apps.
+    // Chat lives on chatgpt.com / chat.openai.com; openai.com/chat is handled
+    // in is_memory_sensitive_host separately.
     h == "textnow.com"
         || h.ends_with(".textnow.com")
         || h == "chatgpt.com"
         || h.ends_with(".chatgpt.com")
         || h == "chat.openai.com"
-        || (h == "openai.com")
 }
 
 /// True when a WebsiteDataAccess prompt is for an SSO pair (auto-allow).

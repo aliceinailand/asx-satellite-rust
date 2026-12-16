@@ -247,6 +247,22 @@ fn present_modal(shell: &Shell, title: &str, article_html: &str) {
     zoom_box.append(&zoom_in);
     header.pack_start(&zoom_box);
 
+    // Reading-level badge (Flesch-Kincaid / Fog) — unique vs other browsers.
+    if let Some(lvl) =
+        crate::features::reading_level::analyze(&crate::features::reading_level::plain_from_html(
+            article_html,
+        ))
+    {
+        let badge = gtk::Label::new(Some(&lvl.badge_label()));
+        badge.add_css_class("dim-label");
+        badge.set_tooltip_text(Some(&lvl.summary_lines()));
+        badge.update_property(&[gtk::accessible::Property::Label(&format!(
+            "Reading level: {}",
+            lvl.badge_label()
+        ))]);
+        header.pack_end(&badge);
+    }
+
     view.add_top_bar(&header);
 
     let doc = format!(

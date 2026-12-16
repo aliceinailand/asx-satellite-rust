@@ -10,6 +10,171 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.80 — 2026-12-16
+
+### Changed
+
+- **Group modal conditionals** — omit unavailable actions (no disabled stubs); parent cannot Make Parent again; child Make Parent keeps prior parent in group
+- **`asx://home` / `asx://dashboard`** — aliases of `asx://overview`
+- **`asx://changelog`** — chrome nav + page (embedded `changelogs/*.md`)
+
+## ASX Satellite face 0.8.79 — 2026-12-15
+
+### Added
+
+- **Nav Group** right of Star, Incognito right of Group; **`asx://games`** Construct + Menu → Games
+- Seed games pack under `~/.local/share/asx-satellite/games/`
+
+### Removed
+
+- Duplicate Group icons (topbar / column strip); Settings Hub rows from hamburger
+
+## ASX Satellite face 0.8.76 — 2026-12-14
+
+### Removed
+
+- **Foot Aa / Audio / Stop** left of the scorpion — header strip owns them exclusively
+
+## ASX Satellite face 0.8.75 — 2026-12-14
+
+### Added
+
+- **Header strip toggles** — entire group (`features.a11y_header_strip`) + each icon (Aa panel → Header strip icons; persist `strip.*`)
+
+## ASX Satellite face 0.8.74 — 2026-12-14
+
+### Added
+
+- **`features.large_touch_targets`** — WCAG 2.1 AA ≥44×44 chrome/strip targets (`asx://flags`)
+
+### Changed
+
+- Aa Font subtitle: honest OpenDyslexic claim (comfort ≠ speed)
+
+## ASX Satellite face 0.8.73 — 2026-12-14
+
+### Changed
+
+- **Header strip order** — **Aa** (Accessibility Options) far left; tools (Zoom±, Audio, Stop, CVD, contrast, motion, dyslexia font) to the right
+- **Address bar** — expands further (Clamp max 1400)
+- Dyslexia is a **tool** icon, not a second Aa menu
+
+## ASX Satellite face 0.8.72 — 2026-12-14
+
+### Added
+
+- **`asx://settings`** — hamburger menu mirror + Settings preference pages + Zoom
+- **Hamburger Zoom section** — Zoom In / Out / Actual Size + Settings Hub link
+
+### Changed
+
+- **Nav Zoom± removed** (too faint); Zoom lives on ☰ + `asx://settings` + a11y strip
+- **A11y strip Zoom±** — high-contrast lavender / purple (not muted grey)
+
+## ASX Satellite face 0.8.71 — 2026-12-14
+
+### Added
+
+- **Header a11y strip** — Zoom±, Audio, Stop, CVD, dark/contrast, reduce motion, Aa↔
+- **CVD** — Viénot matrices + grayscale via SVG `feColorMatrix` (`linearRGB`)
+- **OpenDyslexic / Atkinson** — optional XDG fonts (not in ELF); icon-font-safe CSS
+- **Reading level** — Flesch-Kincaid / Gunning Fog / SMOG / ARI badge in Reading Mode
+
+## ASX Satellite face 0.8.70 — 2026-12-14
+
+### Changed
+
+- **Aa** and **Audio** move to the column foot, left of the Scorpion
+  (easy reach). Nav no longer packs them.
+
+## ASX Satellite face 0.8.69 — 2026-12-14
+
+### Added
+
+- **FMS PDF text via `unpdf` 0.57** — `extract_pdf_text` uses `parse_bytes` +
+  `render::to_text`; PDF ingest writes `extract.txt` and seals
+  `extraction_quality` honesty (`is_scan_pdf`, `pages_incomplete`, warnings).
+
+## ASX Satellite face 0.8.68 — 2026-12-14
+
+### Changed
+
+- **Container Info** title is `Container: {name}` (no quotes). Summary and
+  `asx://stats` reorganized into **Memory** / **Active** / **Graph**
+  (domain-visit bars). Local session stats only — not telemetry.
+
+## ASX Satellite face 0.8.67 — 2026-12-14
+
+### Changed
+
+- **Audio** (Read to Me) moves to top Nav, far right; **Aa** is absolute
+  rightmost after Audio. Both leave the column foot.
+
+## ASX Satellite face 0.8.66 — 2026-12-14
+
+### Changed
+
+- **Session timer** moves to the column foot, two notches right of the
+  scorpion (removed from top Nav).
+
+## ASX Satellite face 0.8.65 — 2026-12-14
+
+### Added
+
+- **`asx://overview`** — Home hub (full chrome rollup). Nav Home / Alt+Home
+  opens it; address bar shows `asx://overview`.
+
+## ASX Satellite face 0.8.64 — 2026-12-14
+
+### Fixed
+
+- **Address bar** keeps `asx://…` for chrome pages (About / Features / Stats,
+  etc.) instead of stripping to a bare host like `features`.
+
+## ASX Satellite face 0.8.63 — 2026-12-14
+
+### Changed
+
+- **Nav chrome:** `Aa | Home | timer | history | Print | zoom | Incognito | Note | Pin | Star`.
+  Tab-side strip keeps **Group only**; Aa leaves the foot chips.
+
+## ASX Satellite face 0.8.62 — 2026-12-14
+
+### Added / Fixed
+
+- **Nav zoom + Incognito** right of Print, left of session timer.
+- **Group modal** Ungroup One picker, Move to Group, leader menu parity;
+  palette Ungroup All re-registered. Search Pack Tokio panic remains fixed
+  since 0.8.52 (0.8.45 crash reports are obsolete).
+
+## ASX Satellite face 0.8.61 — 2026-12-14
+
+### Fixed
+
+- **SSO host scope.** Bare `openai.com` is not an SSO app host; chat hosts
+  only. Restores memory-sensitive host unit test.
+
+## ASX Satellite face 0.8.60 — 2026-12-14
+
+### Added
+
+- **`asx://features`** — full feature catalog with toggles (`asx://flags` alias).
+
+## ASX Satellite face 0.8.59 — 2026-12-14
+
+### Fixed
+
+- **Forced tab refresh.** Memory soft limit no longer auto-reloads; uses
+  VmRSS only (not inflated GPU GTT). Dead web-process PIDs untracked.
+
+## ASX Satellite face 0.8.58 — 2026-12-14
+
+### Added
+
+- **`asx://stats`**, **`asx://version`**, **`asx://hardware`.** Live +
+  on-disk session statistics; face/WebKit/binary identity; CPU/RAM/host
+  from `/proc`. Local only.
+
 ## ASX Satellite face 0.8.57 — 2026-12-14
 
 ### Added

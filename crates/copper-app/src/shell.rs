@@ -135,7 +135,7 @@ fn start_memory_monitor(shell: &Shell) {
             match event {
                 MonitorEvent::SoftLimit { tab_id, pid, rss_mb } => {
                     eprintln!(
-                        "[memory-monitor-ui] Tab {} (PID {}): {} MiB soft limit. Reloading.",
+                        "[memory-monitor-ui] Tab {} (PID {}): {} MiB soft limit. Notify only (no reload).",
                         tab_id, pid, rss_mb
                     );
                     crate::features::asx_session_stats::handle_soft_limit_exceeded(

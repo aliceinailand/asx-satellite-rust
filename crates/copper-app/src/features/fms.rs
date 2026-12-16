@@ -94,15 +94,44 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
     let hash_dir = fms_dir.join(&sha256);
     fs::create_dir_all(&hash_dir).await?;
 
-    // Write seal.json
-    let seal_path = hash_dir.join("seal.json");
-    let seal = serde_json::json!({
+    // For PDFs: extract text via unpdf and seal quality honesty alongside metadata.
+    let mut seal = serde_json::json!({
         "path": path.to_string_lossy(),
         "sha256": &sha256,
         "size_bytes": size_bytes,
         "mime": &mime,
         "added_at": &added_at,
     });
+
+    if mime == "application/pdf" {
+        match extract_pdf_report(&fs::read(path).await?) {
+            Ok(report) => {
+                fs::write(hash_dir.join("extract.txt"), &report.text).await?;
+                seal["extraction"] = serde_json::json!({
+                    "engine": "unpdf",
+                    "engine_version": "0.57.0",
+                    "page_count": report.page_count,
+                    "char_count": report.quality.char_count,
+                    "word_count": report.quality.word_count,
+                    "is_scan_pdf": report.quality.is_scan_pdf,
+                    "pages_incomplete": report.quality.pages_incomplete,
+                    "is_good": report.quality.is_good(),
+                    "warning": report.quality.warning_message(),
+                });
+            }
+            Err(e) => {
+                // Ingest still succeeds; seal records that text extract failed.
+                seal["extraction"] = serde_json::json!({
+                    "engine": "unpdf",
+                    "engine_version": "0.57.0",
+                    "error": e.to_string(),
+                });
+            }
+        }
+    }
+
+    // Write seal.json
+    let seal_path = hash_dir.join("seal.json");
     fs::write(&seal_path, serde_json::to_string_pretty(&seal)?).await?;
 
     // Append to activity.jsonl
@@ -288,26 +317,49 @@ pub async fn extract_file_content(path: &Path, mime: &str) -> Result<String, Fms
     }
 }
 
-/// Extract text from a PDF file.
+/// PDF extract result with unpdf quality diagnostics (for seal honesty).
+#[derive(Debug, Clone)]
+pub struct PdfExtractReport {
+    pub text: String,
+    pub page_count: u32,
+    pub quality: unpdf::ExtractionQuality,
+}
+
+/// Extract text from a PDF via unpdf 0.57 (`parse_bytes` + `render::to_text`).
+///
+/// Quality warnings (scan / incomplete / damaged) are prepended so callers that
+/// only consume the string still see honesty about incomplete text layers.
 fn extract_pdf_text(bytes: &[u8]) -> Result<String, FmsError> {
-    // Note: unpdf is a low-level PDF parser. Full text extraction requires
-    // iterating through content streams and collecting glyph positions.
-    // For v1, we'll just validate the PDF and return a placeholder.
-    // Phase 2: integrate with higher-level PDF library or OCR for scanned PDFs.
-    
-    // Try to validate the PDF by checking magic bytes
-    if bytes.starts_with(b"%PDF") {
-        // Count pages (approximate: search for /Type /Pages)
-        let page_count = bytes
-            .windows(10)
-            .filter(|w| w == b"/Type/Page")
-            .count();
-        Ok(format!("[PDF with ~{} pages - full text extraction deferred to Phase 2]", page_count.max(1)))
-    } else {
-        Err(FmsError::FileUnreadable(
-            "Not a valid PDF file (missing %PDF header)".to_string()
-        ))
+    let report = extract_pdf_report(bytes)?;
+    Ok(report.text)
+}
+
+/// Parse PDF bytes and return text + extraction_quality for FMS sealing.
+pub fn extract_pdf_report(bytes: &[u8]) -> Result<PdfExtractReport, FmsError> {
+    if !bytes.starts_with(b"%PDF") {
+        return Err(FmsError::FileUnreadable(
+            "Not a valid PDF file (missing %PDF header)".to_string(),
+        ));
     }
+
+    let doc = unpdf::parse_bytes(bytes).map_err(|e| {
+        FmsError::FileUnreadable(format!("unpdf parse failed: {e}"))
+    })?;
+    let options = unpdf::RenderOptions::default();
+    let mut text = unpdf::render::to_text(&doc, &options).map_err(|e| {
+        FmsError::FileUnreadable(format!("unpdf text render failed: {e}"))
+    })?;
+
+    let quality = doc.extraction_quality.clone();
+    if let Some(warning) = quality.warning_message() {
+        text = format!("[FMS PDF extract quality: {warning}]\n\n{text}");
+    }
+
+    Ok(PdfExtractReport {
+        text,
+        page_count: doc.page_count(),
+        quality,
+    })
 }
 
 /// Extract text from a CSV file.
@@ -493,6 +545,57 @@ mod tests {
         assert!(text.contains("Headers:"));
         assert!(text.contains("name"));
         assert!(text.contains("[CSV with 3 rows]"));
+    }
+
+    /// Minimal one-page PDF with Helvetica "Hello FMS" text layer.
+    fn minimal_text_pdf() -> Vec<u8> {
+        let content = "BT /F1 24 Tf 100 700 Td (Hello FMS) Tj ET";
+        let content_len = content.len();
+        let objects = [
+            "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n".to_string(),
+            "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n".to_string(),
+            "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n".to_string(),
+            format!(
+                "4 0 obj<< /Length {content_len} >>stream\n{content}\nendstream\nendobj\n"
+            ),
+            "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n".to_string(),
+        ];
+        let mut body = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for obj in &objects {
+            offsets.push(body.len());
+            body.push_str(obj);
+        }
+        let xref_pos = body.len();
+        body.push_str(&format!("xref\n0 {}\n", offsets.len() + 1));
+        body.push_str("0000000000 65535 f \n");
+        for off in offsets {
+            body.push_str(&format!("{off:010} 00000 n \n"));
+        }
+        body.push_str(&format!(
+            "trailer<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            objects.len() + 1
+        ));
+        body.into_bytes()
+    }
+
+    #[test]
+    fn test_extract_pdf_text_unpdf() {
+        let pdf = minimal_text_pdf();
+        let report = extract_pdf_report(&pdf).expect("unpdf extract");
+        assert_eq!(report.page_count, 1);
+        assert!(
+            report.text.contains("Hello FMS"),
+            "expected Hello FMS in {:?}",
+            report.text
+        );
+        assert!(report.quality.is_good() || report.quality.char_count > 0);
+    }
+
+    #[test]
+    fn test_extract_pdf_rejects_non_pdf() {
+        let err = extract_pdf_text(b"not a pdf").unwrap_err();
+        assert!(err.to_string().contains("Not a valid PDF"));
     }
 }
 

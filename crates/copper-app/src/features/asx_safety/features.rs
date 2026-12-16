@@ -138,6 +138,19 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         "Page",
         "Page + domain properties popover",
     ),
+    // ── Accessibility ───────────────────────────────────────────────────
+    (
+        keys::FEATURE_A11Y_HEADER_STRIP,
+        true,
+        "Accessibility",
+        "Header strip group (Aa | Zoom | Audio | Stop | CVD | contrast | motion | font). Off hides the whole strip. Per-icon toggles: Aa → Header strip icons.",
+    ),
+    (
+        keys::FEATURE_LARGE_TOUCH_TARGETS,
+        false,
+        "Accessibility",
+        "Large touch targets — header strip / chrome buttons ≥44×44 px (WCAG 2.1 AA). Default 32px.",
+    ),
     // ── Privacy ─────────────────────────────────────────────────────────
     (
         keys::FEATURE_INCOGNITO,

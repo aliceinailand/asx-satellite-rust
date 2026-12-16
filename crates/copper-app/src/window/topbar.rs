@@ -1,7 +1,8 @@
 //! Tabs across the top: the title bar *is* the row of tabs (Mac:
-//! `TabBar.swift`) — Home / back / forward / reload / Print / uptime, the
-//! space, the pins as small squares, then the tabs sharing the width, the
-//! live one on a paper pill.
+//! `TabBar.swift`) — Nav (Home / history / print / zoom / tab tools),
+//! the space, pinned marks, then the tabs sharing the width, the live one
+//! on a paper pill. Group stays after the tab strip. Session
+//! timer live on the column foot (right of the scorpion).
 //!
 //! No horizontal scrollbar, ever: tabs shrink to their mark when the row is
 //! crowded, and when even marks do not fit, the ones furthest from the
@@ -49,7 +50,7 @@ impl TopBar {
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         bar.add_css_class("copper-topbar-inner");
         bar.append(&gtk::WindowControls::new(gtk::PackType::Start));
-        let nav = Nav::new();
+        let nav = Nav::new(shell);
         nav.widget.set_valign(gtk::Align::Center);
         bar.append(&nav.widget);
         let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -81,55 +82,9 @@ impl TopBar {
         bar.append(&overflow);
 
         bar.append(&crate::features::asx_workspace::complexity_button(shell));
-        // Top strip = tab tools. Container Note + Search live on the column foot.
-        bar.append(&crate::features::asx_workspace::action_icon(
-            "folder-new-symbolic",
-            "Group Tabs",
-            "win.group-modal-active",
-        ));
-        // Tab tools live here; Container Note stays on the column foot.
-        if crate::features::asx_safety::feature_on(
-            shell,
-            copper_core::settings::keys::FEATURE_NOTES,
-        ) {
-            bar.append(&crate::features::asx_workspace::action_icon(
-                "accessories-text-editor-symbolic",
-                "Tab Note",
-                "win.notes-active",
-            ));
-        }
-        // Pin = Copper favourites strip (active tab). Left of Star.
-        bar.append(&crate::window::tabs::active_pin_button(shell));
-        if crate::features::asx_safety::feature_on(
-            shell,
-            copper_core::settings::keys::FEATURE_STAR_SYSTEM,
-        ) {
-            bar.append(&crate::features::asx_workspace::action_icon(
-                "non-starred-symbolic",
-                "Star",
-                "win.toggle-star",
-            ));
-        }
-        // YouTube transport lives in the audio modal (long-press the foot speaker).
-        // Do not pack media_strip here — grey Back/Skip/Next ghosts on the rail.
-        bar.append(&crate::features::asx_workspace::action_icon(
-            "zoom-out-symbolic",
-            "Zoom Out",
-            "win.zoom-out",
-        ));
-        bar.append(&crate::features::asx_workspace::action_icon(
-            "zoom-in-symbolic",
-            "Zoom In",
-            "win.zoom-in",
-        ));
-        // Aa lives once on the front face: left of New Container + in the column foot.
-        // TTS button moved to footer only
-        if crate::features::asx_safety::feature_on(
-            shell,
-            copper_core::settings::keys::FEATURE_INCOGNITO,
-        ) {
-            bar.append(&crate::features::asx_safety::incognito_foot_button(shell));
-        }
+        // Group lives on Nav (right of Star, left of Incognito) — one icon only.
+        // Aa / Audio / Stop: header strip only (not foot).
+        // Do not pack media_strip here.
         let plus = gtk::Button::from_icon_name("list-add-symbolic");
         plus.add_css_class("foot-button");
         plus.set_valign(gtk::Align::Center);

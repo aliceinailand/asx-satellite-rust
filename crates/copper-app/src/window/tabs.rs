@@ -298,7 +298,8 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
             place.append_submenu(Some("Move to window"), &windows);
         }
     }
-    // Folders / 1-level groups on `Tab.group` (leader = first member in row).
+    // One Group entry → Nav modal (establish / children / disband / make parent).
+    // Collapse chevron stays for leaders; detailed ops live in the Group icon modal.
     let groups = copper_shell_core::agents::groups::all(shell);
     let is_leader = t.group.as_deref().is_some_and(|gid| {
         b.row(&t.space)
@@ -306,45 +307,18 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
             .find(|x| x.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
             .is_some_and(|first| first.id == *id)
     });
-    if t.group.is_none() && !t.is_pinned() && !t.private {
-        place.append_item(&establish_group_menu_item(&id));
-        if !groups.is_empty() {
-            let add = gio::Menu::new();
-            for g in &groups {
-                add.append(
-                    Some(&g.name),
-                    Some(&format!("win.tab-add-to-group::{id}|{}", g.id)),
-                );
-            }
-            place.append_submenu(Some("Add to Group"), &add);
-        }
+    if !t.is_pinned() && !t.private {
+        let item = gio::MenuItem::new(Some("Group…"), Some("win.group-modal-active"));
+        item.set_icon(&gio::ThemedIcon::new("folder-new-symbolic"));
+        place.append_item(&item);
     }
     if let Some(gid) = t.group.as_deref() {
         if is_leader {
-            // Group Parent
             let collapsed = groups
                 .iter()
                 .find(|g| g.id.eq_ignore_ascii_case(gid))
                 .is_some_and(|g| g.collapsed);
             place.append_item(&toggle_group_menu_item(gid, collapsed));
-            place.append_item(&ungroup_all_menu_item(gid));
-        } else {
-            // Group Child
-            place.append_item(&remove_from_group_menu_item(&id));
-            let others: Vec<_> = groups
-                .iter()
-                .filter(|g| !g.id.eq_ignore_ascii_case(gid))
-                .collect();
-            if !others.is_empty() {
-                let mv = gio::Menu::new();
-                for g in others {
-                    mv.append(
-                        Some(&g.name),
-                        Some(&format!("win.tab-add-to-group::{id}|{}", g.id)),
-                    );
-                }
-                place.append_submenu(Some("Move to Group"), &mv);
-            }
         }
     }
     menu.append_section(None, &place);
@@ -785,12 +759,22 @@ fn throttle_background(shell: &Shell, id: &TabId) {
     if let Ok(view) = widget.downcast::<webkit6::WebView>() {
         view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 1.0));
     }
+    copper_mcp::ops_ledger::record_power_state(
+        "Active",
+        "Throttled",
+        Some(id.0.as_str()),
+        None,
+    );
     glib::spawn_future_local(async move {
         let _ = page.eval(power_state::throttle_js(), &World::Page).await;
     });
 }
 
 /// Hibernate a background tab: capture URI/title/scroll, drop the WebView.
+///
+/// Reap path: store session → `set_sleeping(true)` → shell flush →
+/// `TabChanged` → `drop_page` (stops media + `terminate_web_process`).
+/// Skips when the page still has unsaved typed form fields.
 pub fn hibernate_background(shell: &Shell, id: &TabId) {
     if skip_power(shell, id) {
         return;
@@ -806,11 +790,31 @@ pub fn hibernate_background(shell: &Shell, id: &TabId) {
         shell.with_browser(|b| {
             let _ = b.set_sleeping(id, true);
         });
+        copper_mcp::ops_ledger::record_power_state(
+            "Throttled",
+            "Hibernated",
+            Some(id.0.as_str()),
+            Some(serde_json::json!({ "url": url, "already_asleep": true })),
+        );
         return;
     };
     let weak = shell.downgrade();
     let tid = id.clone();
     glib::spawn_future_local(async move {
+        // Hold tabs with typed-but-unsubmitted form fields (parity with shell put_to_sleep).
+        let unsaved = page
+            .eval(
+                "(function(){try{var els=document.querySelectorAll('input,textarea');for(var i=0;i<els.length;i++){var e=els[i];if(e&&e.value&&e.defaultValue!==undefined&&e.value!==e.defaultValue)return true;}return false;}catch(e){return false;}})()",
+                &World::Page,
+            )
+            .await
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if unsaved {
+            tracing::debug!(tab = %tid.0, "hibernate skipped: unsaved form fields");
+            return;
+        }
         let scroll_y = match page.eval("window.scrollY||0", &World::Page).await {
             Ok(v) => v
                 .as_f64()
@@ -826,9 +830,20 @@ pub fn hibernate_background(shell: &Shell, id: &TabId) {
         if s.active_id().as_ref() == Some(&tid) || skip_power(&s, &tid) {
             return;
         }
+        // with_browser → flush → TabChanged(sleeping) → drop_page (WebView reap).
         s.with_browser(|b| {
             let _ = b.set_sleeping(&tid, true);
         });
+        copper_mcp::ops_ledger::record_power_state(
+            "Throttled",
+            "Hibernated",
+            Some(tid.0.as_str()),
+            Some(serde_json::json!({
+                "url": url,
+                "scroll_y": scroll_y,
+                "reaped": true
+            })),
+        );
     });
 }
 
@@ -837,6 +852,15 @@ pub fn restore_scroll_if_waking(shell: &Shell, id: &TabId) {
     let Some(session) = power_state::take_session(&id.0) else {
         return;
     };
+    copper_mcp::ops_ledger::record_power_state(
+        "Hibernated",
+        "Active",
+        Some(id.0.as_str()),
+        Some(serde_json::json!({
+            "url": session.url,
+            "scroll_y": session.scroll_position.1
+        })),
+    );
     let y = session.scroll_position.1;
     let Some(page) = shell.page(id) else { return };
     glib::spawn_future_local(async move {

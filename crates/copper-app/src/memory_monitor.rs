@@ -29,13 +29,12 @@ type EmitCooldown = Arc<Mutex<HashMap<u32, Instant>>>;
 pub struct MemoryMonitorConfig {
     /// Poll interval (default: 5 seconds)
     pub poll_interval: Duration,
-    /// Soft limit: trigger reload (default: 676 MiB)
+    /// Soft limit: toast only, no auto-reload (default: 676 MiB VmRSS)
     pub soft_limit_kb: u64,
-    /// Hard limit: SIGKILL the process (default: 8192 MiB). Never used on
+    /// Hard limit: SIGKILL the process (default: 8192 MiB VmRSS). Never used on
     /// YouTube watch/shorts, audio tabs, or memory-sensitive SPAs.
     pub hard_limit_kb: u64,
-    /// Minimum gap between soft-reload events for the same tab (default: 180s).
-    /// Without this, a SPA that stays above soft limit reloads every poll.
+    /// Minimum gap between soft-limit toasts for the same tab (default: 180s).
     pub soft_reload_cooldown: Duration,
     /// Minimum gap between high-memory toasts for exempt tabs (default: 60s).
     pub high_memory_cooldown: Duration,
@@ -45,7 +44,7 @@ impl Default for MemoryMonitorConfig {
     fn default() -> Self {
         Self {
             poll_interval: Duration::from_secs(5),
-            soft_limit_kb: 676 * 1024,   // 676 MiB (soft: reload page)
+            soft_limit_kb: 676 * 1024,   // 676 MiB VmRSS (soft: toast only)
             hard_limit_kb: 8192 * 1024,  // 8 GiB (hard: kill runaway non-exempt process)
             soft_reload_cooldown: Duration::from_secs(180),
             high_memory_cooldown: Duration::from_secs(60),
@@ -57,7 +56,7 @@ impl Default for MemoryMonitorConfig {
 /// Plain data only: Send + 'static. No GTK objects.
 #[derive(Debug, Clone)]
 pub enum MonitorEvent {
-    /// Soft limit exceeded: tab should be reloaded (forces GC)
+    /// Soft limit exceeded: toast only (auto-reload removed in 0.8.59)
     SoftLimit { tab_id: u32, pid: i32, rss_mb: u64 },
     /// Hard limit exceeded: process killed (WebKit auto-restarts)
     HardLimit { tab_id: u32, pid: i32, rss_mb: u64 },
@@ -200,26 +199,34 @@ impl MemoryMonitor {
                     let (rss_kb, gtt_kb) = match read_vm_rss_and_gtt(*pid) {
                         Some((r, g)) => (r, g),
                         None => {
-                            // Process already dead
+                            // Process already dead — drop tracking or SoftLimit /
+                            // ProcessDied spam forever every poll (seen: 800+ lines).
+                            if let Ok(mut map) = pid_map_bg.lock() {
+                                map.remove(tab_id);
+                            }
                             let _ = tx.send(MonitorEvent::ProcessDied { tab_id: *tab_id, pid: *pid });
                             continue;
                         }
                     };
 
-                    let total_kb = rss_kb + gtt_kb;
-                    let total_mb = total_kb / 1024;
+                    // Soft/hard decisions use VmRSS only. Intel iGPU drm-*-gtt
+                    // often reports large shared GTT that is not private to the
+                    // tab; adding it (RSS+GTT) false-triggered soft reloads at
+                    // 1–2 GiB while real VmRSS was under the soft ceiling.
+                    let rss_mb = rss_kb / 1024;
+                    let gtt_mb = gtt_kb / 1024;
 
                     if exempt_snap.contains(tab_id) {
                         // YouTube / audio / heavy SPA: toast only, never reload or SIGKILL.
-                        if total_kb > config.soft_limit_kb {
+                        if rss_kb > config.soft_limit_kb {
                             let allow = {
                                 let map = high_cooldown.lock().unwrap();
                                 !in_cooldown(&map, *tab_id, config.high_memory_cooldown)
                             };
                             if allow {
                                 eprintln!(
-                                    "[memory-monitor] Tab {} (PID {}): {} MiB — exempt (media/SPA). Not killing.",
-                                    tab_id, pid, total_mb
+                                    "[memory-monitor] Tab {} (PID {}): {} MiB VmRSS (GTT {} MiB) — exempt (media/SPA). Not killing.",
+                                    tab_id, pid, rss_mb, gtt_mb
                                 );
                                 {
                                     let mut map = high_cooldown.lock().unwrap();
@@ -228,26 +235,30 @@ impl MemoryMonitor {
                                 let _ = tx.send(MonitorEvent::HighMemory {
                                     tab_id: *tab_id,
                                     pid: *pid,
-                                    rss_mb: total_mb,
+                                    rss_mb,
                                 });
                             }
                         }
                         continue;
                     }
 
-                    if total_kb > config.hard_limit_kb {
+                    if rss_kb > config.hard_limit_kb {
                         // HARD LIMIT: kill the web process. WebKit auto-restarts it.
                         eprintln!(
-                            "[memory-monitor] Tab {} (PID {}): {} MiB (RSS + GTT) > {} MiB hard limit. Killing.",
-                            tab_id, pid, total_mb, config.hard_limit_kb / 1024
+                            "[memory-monitor] Tab {} (PID {}): {} MiB VmRSS (GTT {} MiB) > {} MiB hard limit. Killing.",
+                            tab_id, pid, rss_mb, gtt_mb, config.hard_limit_kb / 1024
                         );
                         let _ = signal::kill(Pid::from_raw(*pid), Signal::SIGKILL);
-                        let _ = tx.send(MonitorEvent::HardLimit { tab_id: *tab_id, pid: *pid, rss_mb: total_mb });
+                        if let Ok(mut map) = pid_map_bg.lock() {
+                            map.remove(tab_id);
+                        }
+                        let _ = tx.send(MonitorEvent::HardLimit { tab_id: *tab_id, pid: *pid, rss_mb });
 
-                    } else if total_kb > config.soft_limit_kb {
-                        // SOFT LIMIT: reload — but only once per cooldown window.
-                        // ChatGPT/TextNow sit above 676 MiB after first paint; without
-                        // cooldown the 5s poll becomes an endless refresh loop.
+                    } else if rss_kb > config.soft_limit_kb {
+                        // SOFT LIMIT: notify only — do NOT auto-reload.
+                        // Face ≤0.8.58 reloaded here; with GTT counted that became
+                        // an endless forced refresh on any heavy tab (48 reloads
+                        // in one session log). Toast + log; operator can reload.
                         let allow = {
                             let map = soft_cooldown.lock().unwrap();
                             !in_cooldown(&map, *tab_id, config.soft_reload_cooldown)
@@ -256,14 +267,14 @@ impl MemoryMonitor {
                             continue;
                         }
                         eprintln!(
-                            "[memory-monitor] Tab {} (PID {}): {} MiB (RSS + GTT) > {} MiB soft limit. Sending reload event.",
-                            tab_id, pid, total_mb, config.soft_limit_kb / 1024
+                            "[memory-monitor] Tab {} (PID {}): {} MiB VmRSS (GTT {} MiB) > {} MiB soft limit. Notify only (no auto-reload).",
+                            tab_id, pid, rss_mb, gtt_mb, config.soft_limit_kb / 1024
                         );
                         {
                             let mut map = soft_cooldown.lock().unwrap();
                             mark_emitted(&mut map, *tab_id);
                         }
-                        let _ = tx.send(MonitorEvent::SoftLimit { tab_id: *tab_id, pid: *pid, rss_mb: total_mb });
+                        let _ = tx.send(MonitorEvent::SoftLimit { tab_id: *tab_id, pid: *pid, rss_mb });
                     }
                 }
 

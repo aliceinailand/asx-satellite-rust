@@ -65,9 +65,14 @@ pub struct GroupInfo {
 }
 
 /// What a tool answers: text, or a picture (base64 on the wire).
+///
+/// Page-derived text carries [`TrustTag::Untrusted`] (`asx_trust` on the wire)
+/// so agents cannot treat extracts as sealed fact (DataOnly).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
     Text(String),
+    /// Page extract / evaluate — tagged untrusted on the MCP wire.
+    TextUntrusted(String),
     Image { data: Vec<u8>, mime: String },
 }
 
@@ -76,11 +81,20 @@ impl Content {
         Content::Text(s.into())
     }
 
+    pub fn text_untrusted(s: impl Into<String>) -> Self {
+        Content::TextUntrusted(s.into())
+    }
+
     /// The MCP content block.
     pub fn json(&self) -> Value {
         use base64::Engine as _;
         match self {
             Content::Text(s) => serde_json::json!({ "type": "text", "text": s }),
+            Content::TextUntrusted(s) => serde_json::json!({
+                "type": "text",
+                "text": s,
+                "asx_trust": "untrusted",
+            }),
             Content::Image { data, mime } => serde_json::json!({
                 "type": "image",
                 "data": base64::engine::general_purpose::STANDARD.encode(data),

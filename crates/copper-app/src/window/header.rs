@@ -2,7 +2,8 @@
 //! field, centred, and the window's own buttons at the end.
 //!
 //! At rest the field shows where the page is (`example.com/path`, no
-//! scheme); focused (`Ctrl+L` or a click) it holds the whole address,
+//! scheme for http(s); **`asx://page` keeps its scheme** — chrome://-style
+//! brand). Focused (`Ctrl+L` or a click) it holds the whole address,
 //! selected. Typing completes inline and lists suggestions under it;
 //! nothing is fetched or sent before Return.
 
@@ -12,7 +13,6 @@ use crate::shell::GtkShell;
 use crate::shell::Shell;
 use gtk4 as gtk;
 use gtk4::prelude::*;
-use libadwaita as adw;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -31,12 +31,18 @@ pub struct Header {
 
 impl Header {
     pub fn new(shell: &Shell) -> Rc<Header> {
-        let bar = gtk::CenterBox::new();
+        // Horizontal fill: strip | address (claims all leftover) | window controls.
+        // No Clamp / CenterBox — those left a dead gap before the title buttons.
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         bar.add_css_class("copper-header");
 
         let field = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         field.add_css_class("copper-field");
         field.set_valign(gtk::Align::Center);
+        field.set_hexpand(true);
+        field.set_halign(gtk::Align::Fill);
+        field.set_margin_start(2);
+        field.set_margin_end(2);
         let tag = gtk::Label::new(Some("Private"));
         tag.add_css_class("private-tag");
         tag.set_valign(gtk::Align::Center);
@@ -44,15 +50,15 @@ impl Header {
         field.append(&tag);
         let core = FieldCore::new(shell);
         field.append(&core.text);
-        let clamp = adw::Clamp::new();
-        clamp.set_maximum_size(680);
-        clamp.set_tightening_threshold(400);
-        clamp.set_child(Some(&field));
-        clamp.set_hexpand(true);
-        clamp.set_margin_start(56);
-        clamp.set_margin_end(8);
-        bar.set_center_widget(Some(&clamp));
-        bar.set_end_widget(Some(&gtk::WindowControls::new(gtk::PackType::End)));
+        // Header-start: Aa (Accessibility Options) far left, then tools.
+        // Foot no longer duplicates Aa/Audio (0.8.76).
+        let strip = crate::features::asx_a11y::a11y_strip(shell);
+        strip.set_hexpand(false);
+        let controls = gtk::WindowControls::new(gtk::PackType::End);
+        controls.set_hexpand(false);
+        bar.append(&strip);
+        bar.append(&field);
+        bar.append(&controls);
 
         let dropdown = gtk::Box::new(gtk::Orientation::Vertical, 0);
         dropdown.add_css_class("copper-dropdown");

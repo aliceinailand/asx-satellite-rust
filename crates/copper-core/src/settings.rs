@@ -164,6 +164,11 @@ pub mod keys {
     pub const FEATURE_READING_LIST: &str = "features.reading_list";
     /// Star System — global starred URL references (no article cache).
     pub const FEATURE_STAR_SYSTEM: &str = "features.star_system";
+    /// WCAG 2.1 AA touch targets — strip/chrome buttons ≥44×44 CSS px.
+    pub const FEATURE_LARGE_TOUCH_TARGETS: &str = "features.large_touch_targets";
+    /// Show the header a11y/tool strip (Aa | tools) as a group. Per-icon
+    /// visibility lives in accessibility.json (`strip.*`).
+    pub const FEATURE_A11Y_HEADER_STRIP: &str = "features.a11y_header_strip";
     /// Crash report consent: `ask` (default) | `always` | `never`.
     /// Local reports always save; network submit only when Ask→Submit or Always.
     pub const CRASH_REPORTS_MODE: &str = "crash_reports.mode";

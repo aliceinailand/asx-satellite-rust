@@ -44,6 +44,12 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
                 if key == keys::FEATURE_REMEMBER_CONTAINERS && !on {
                     s.save_now();
                 }
+                if key == keys::FEATURE_LARGE_TOUCH_TARGETS {
+                    crate::features::asx_a11y::apply_large_touch_targets(s);
+                }
+                if key == keys::FEATURE_A11Y_HEADER_STRIP {
+                    crate::features::asx_a11y::refresh_strip_chrome(s);
+                }
                 let _ = default;
             }
         });

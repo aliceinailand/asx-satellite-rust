@@ -64,6 +64,7 @@ pub mod palette_theme;
 
 pub mod panels;
 pub mod reader;
+pub mod reading_level;
 pub mod settings;
 pub mod shield;
 pub mod updates;
