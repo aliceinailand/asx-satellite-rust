@@ -77,7 +77,8 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             shell.open("asx://features", OpenTab::default());
         }
         "openSettingsPage" => {
-            shell.open("asx://settings", OpenTab::default());
+            let page = body.get("page").and_then(|v| v.as_str());
+            crate::features::asx_settings_chrome::open(&shell, page);
         }
         "reloadFlags" => {
             if let Some(id) = shell.active_id() {
@@ -90,14 +91,14 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             };
             run_win_action(&shell, action);
         }
+        // Legacy name — Construct Settings, not GTK dialog.
         "openSettingsDialog" => {
-            if let Some(page) = body.get("page").and_then(|v| v.as_str()) {
-                let page = page.to_string();
-                shell.update_settings(|st| st.set(keys::SETTINGS_PAGE, page));
-            }
-            crate::window::settings::present(&shell);
+            let page = body.get("page").and_then(|v| v.as_str());
+            crate::features::asx_settings_chrome::open(&shell, page);
         }
-        _ => {}
+        other => {
+            let _ = crate::features::asx_settings_chrome::on_message(&shell, other, body);
+        }
     }
 }
 
@@ -135,9 +136,14 @@ fn install_scheme(shell: &Shell) {
 
 fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
     let uri = &request.uri;
-    let host = url::Url::parse(uri)
-        .ok()
+    let parsed = url::Url::parse(uri).ok();
+    let host = parsed
+        .as_ref()
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    let path = parsed
+        .as_ref()
+        .map(|u| u.path().trim_matches('/').to_ascii_lowercase())
         .unwrap_or_default();
     let shell = copper_shell_core::shell::current::<Gtk>().ok_or("no window")?;
     let html = match host.as_str() {
@@ -145,7 +151,8 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "overview" | "home" | "dashboard" | "" => page_overview(&shell),
         "fixes" => page_fixes(&shell),
         "features" | "flags" => page_features(&shell),
-        "settings" => page_settings(&shell),
+        // chrome://settings / brave://settings style — hub + /page path.
+        "settings" => crate::features::asx_settings_chrome::page(&shell, &path),
         "games" => page_games(),
         "about" => page_about(&shell),
         "help" => page_help(),
@@ -156,7 +163,7 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "hardware" => page_hardware(),
         other => {
             return Err(format!(
-                "nothing at asx://{other} — try overview (home/dashboard), fixes, features, flags, settings, games, changelog, about, help, welcome, stats, version, hardware"
+                "nothing at asx://{other} — try overview (home/dashboard), fixes, features, flags, settings[/page], games, changelog, about, help, welcome, stats, version, hardware"
             ));
         }
     };
@@ -322,6 +329,22 @@ fn nav_html(active: &str) -> String {
     format!("<nav class=\"links\">{links}</nav>")
 }
 
+pub(crate) fn page_shell_public(title: &str, host: &str, body: &str) -> String {
+    page_shell(title, host, body)
+}
+
+pub(crate) fn page_features_public(shell: &Shell) -> String {
+    page_features(shell)
+}
+
+pub(crate) fn html_escape_lite_public(s: &str) -> String {
+    html_escape_lite(s)
+}
+
+pub(crate) fn html_escape_attr_public(s: &str) -> String {
+    html_escape_attr(s)
+}
+
 fn page_shell(title: &str, host: &str, body: &str) -> String {
     format!(
         r#"<!DOCTYPE html>
@@ -398,7 +421,7 @@ fn page_fixes(shell: &Shell) -> String {
 <h2>Quick links</h2>
 <ul class="plain">
   <li><a href="asx://features"><code>asx://features</code></a> — all feature toggles</li>
-  <li><a href="asx://settings"><code>asx://settings</code></a> — hamburger + Settings hub (incl. Zoom)</li>
+  <li><a href="asx://settings"><code>asx://settings</code></a> — Construct Settings hub (chrome:// style)</li>
   <li><a href="asx://stats"><code>asx://stats</code></a> — local session statistics</li>
   <li><a href="asx://version"><code>asx://version</code></a> — face / WebKit / binary</li>
   <li><a href="asx://hardware"><code>asx://hardware</code></a> — CPU / RAM / host</li>
@@ -479,128 +502,6 @@ fn page_features(shell: &Shell) -> String {
         off = total.saturating_sub(on_count),
     );
     page_shell("Features", "features", &body)
-}
-
-/// Hamburger / Settings hub — every window-menu item + registered Settings
-/// preference pages. Zoom lives here (and in the hamburger) while we retire
-/// the hard-to-see Nav icons. Hamburger stays until a later pass.
-fn page_settings(shell: &Shell) -> String {
-    let tools: String = {
-        let extra = shell.registry().borrow().menu_items.clone();
-        if extra.is_empty() {
-            String::new()
-        } else {
-            let rows: String = extra
-                .iter()
-                .map(|(label, action)| {
-                    format!(
-                        r#"<button type="button" onclick="asx('runWin',{{action:'{action}'}})">{label}</button>"#,
-                        label = html_escape_lite(label),
-                        action = html_escape_attr(action),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n    ");
-            format!(
-                r#"
-<h2>Tools</h2>
-<div class="card">
-  <div class="actions">
-    {rows}
-  </div>
-</div>"#,
-                rows = rows
-            )
-        }
-    };
-
-    let mut pages = shell.registry().borrow().settings_pages.clone();
-    pages.sort_by(|a, b| {
-        a.title
-            .to_ascii_lowercase()
-            .cmp(&b.title.to_ascii_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    let settings_rows: String = pages
-        .iter()
-        .map(|p| {
-            format!(
-                r#"<button type="button" onclick="asx('openSettingsDialog',{{page:'{id}'}})">{title}</button>"#,
-                id = html_escape_attr(&p.id),
-                title = html_escape_lite(&p.title),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n    ");
-
-    let body = format!(
-        r#"
-<h1>Settings</h1>
-<p class="lead">Same items as the hamburger menu (☰), plus Zoom and every Settings preference page. Type <code>asx://settings</code> anytime. Hamburger stays for now — this page is the eventual home.</p>
-
-<h2>Zoom</h2>
-<div class="card">
-  <p>Page zoom for the active tab (moved here from Nav — icons there were too faint).</p>
-  <div class="actions">
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-out'}})">Zoom Out (−)</button>
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-reset'}})">Reset (100%)</button>
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-in'}})">Zoom In (+)</button>
-  </div>
-  <p class="mono" style="margin-top:0.65rem">Shortcuts: Ctrl+− · Ctrl+0 · Ctrl+=</p>
-</div>
-
-<h2>New</h2>
-<div class="card">
-  <div class="actions">
-    <button type="button" onclick="asx('runWin',{{action:'win.new-tab'}})">New Tab</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.new-private-tab'}})">New Private Tab</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.new-space'}})">New Container</button>
-  </div>
-</div>
-
-<h2>Tabs layout</h2>
-<div class="card">
-  <div class="actions">
-    <button type="button" onclick="asx('runWin',{{action:'win.layout::left'}})">Tabs on Left</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.layout::top'}})">Tabs on Top</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.layout::right'}})">Tabs on Right</button>
-  </div>
-</div>
-
-<h2>Appearance</h2>
-<div class="card">
-  <div class="actions">
-    <button type="button" onclick="asx('runWin',{{action:'win.look::light'}})">Light</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.look::dark'}})">Dark</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.look::system'}})">Match System</button>
-  </div>
-</div>
-{tools}
-
-<h2>Settings pages</h2>
-<div class="card">
-  <p>Opens the GTK Settings dialog on that page (same as ☰ → Settings).</p>
-  <div class="actions">
-    <button type="button" class="primary" onclick="asx('openSettingsDialog',{{}})">Open Settings…</button>
-    {settings_rows}
-  </div>
-</div>
-
-<h2>App</h2>
-<div class="card">
-  <div class="actions">
-    <button type="button" onclick="asx('openSettingsDialog',{{}})">Settings dialog</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.restart'}})">Restart</button>
-    <button type="button" onclick="asx('runWin',{{action:'win.quit'}})">Quit</button>
-  </div>
-</div>
-
-<p class="mono">Also: <a href="asx://features">asx://features</a> · <a href="asx://fixes">asx://fixes</a> · <a href="asx://overview">asx://overview</a></p>
-"#,
-        tools = tools,
-        settings_rows = settings_rows,
-    );
-    page_shell("Settings", "settings", &body)
 }
 
 /// Games Construct — reads `~/.local/share/{asx-satellite,copper}/games/manifest.json`.

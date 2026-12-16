@@ -11,6 +11,7 @@ pub mod asx_a11y;
 pub mod asx_agent_registry;
 pub mod asx_activity;
 pub mod asx_chrome;
+pub mod asx_settings_chrome;
 pub mod asx_clear_urls;
 pub mod asx_connectivity;
 pub mod asx_construct;

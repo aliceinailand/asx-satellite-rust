@@ -413,7 +413,7 @@ fn popup_proton(shell: &Shell, space_id: &str) {
                 set_vpn(&s, &sid, true);
             }
             "settings" => {
-                crate::window::settings::dialog(&s).set_visible_page_name("privacy");
+                crate::features::asx_settings_chrome::open(&s, Some("privacy"));
             }
             _ => {}
         }
@@ -459,7 +459,7 @@ fn popup_vpn_error(shell: &Shell, space_id: &str, p: Provider, err: &str) {
         match response {
             "edit" => popup_guardwire(&s, &sid),
             "privacy" => {
-                crate::window::settings::dialog(&s).set_visible_page_name("privacy");
+                crate::features::asx_settings_chrome::open(&s, Some("privacy"));
             }
             _ => {}
         }

@@ -1,7 +1,7 @@
-//! Settings: every page a lane registered
-//! ([`crate::actions::register_settings_page`]), in **A–Z title order**
-//! (Alice: all menu items ABC). It opens at the page it was last on
-//! (`settings.page`); adw's search finds rows by title.
+//! Settings: product surface is **`asx://settings`** Construct (chrome:// style).
+//! Lane pages still register for the Construct hub index and for rare focused
+//! editors. The GTK PreferencesDialog remains as `dialog()` for vault/list
+//! helpers only — Menu / Ctrl+, / Settings open Construct.
 
 use crate::shell::GtkShell;
 use crate::shell::Shell;
@@ -11,9 +11,9 @@ use gtk4 as gtk;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-/// Open Settings over the window.
+/// Open Settings Construct (`asx://settings` / last page).
 pub fn present(shell: &Shell) {
-    dialog(shell);
+    crate::features::asx_settings_chrome::open(shell, None);
 }
 
 /// [`present`], returning the dialog (tests close it).

@@ -348,7 +348,7 @@ impl ShellView<Gtk> for GtkView {
     }
 
     fn open_settings(&self, shell: &Shell, page: &str) {
-        crate::window::settings::dialog(shell).set_visible_page_name(page);
+        crate::features::asx_settings_chrome::open(shell, Some(page));
     }
 
     fn resize_window(&self, width: i32, height: i32) {

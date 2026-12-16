@@ -393,7 +393,7 @@ pub fn register_core(shell: &Shell) {
         shell,
         "settings",
         &["<Control>comma"],
-        crate::window::settings::present,
+        |s| crate::features::asx_settings_chrome::open(s, None),
     );
     register_action(shell, "open-asx-settings", &[], |s| {
         s.open(
@@ -829,7 +829,7 @@ pub fn register_core(shell: &Shell) {
         .shortcut("Ctrl+Shift+I")
         .when(|s| s.active_page().is_some()),
         Command::new("settings", "Settings", "emblem-system-symbolic", |s| {
-            crate::window::settings::present(s)
+            crate::features::asx_settings_chrome::open(s, None)
         })
         .shortcut("Ctrl+,"),
     ];

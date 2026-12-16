@@ -133,7 +133,7 @@ pub fn register(shell: &Shell) {
     register_command(
         shell,
         Command::new("passwords", "Passwords", "dialog-password-symbolic", |s| {
-            settings::present(s)
+            crate::features::asx_settings_chrome::open(s, Some("passwords"))
         }),
     );
 

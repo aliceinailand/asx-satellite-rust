@@ -10,6 +10,13 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.81 — 2026-12-16
+
+### Changed
+
+- **Settings** — product surface is `asx://settings` Construct (`/general`, `/privacy`, …); GTK dialog retired from Menu / Ctrl+,
+- Hub indexes every registered Settings page; bool/string toggles via chrome bridge
+
 ## ASX Satellite face 0.8.80 — 2026-12-16
 
 ### Changed

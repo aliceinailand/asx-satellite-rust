@@ -39,9 +39,13 @@ pub mod settings;
 pub mod updates;
 pub mod view;
 
-use crate::actions::{Command, register_action, register_command, register_menu_item};
+use crate::actions::{
+    Command, SettingsPage, register_action, register_command, register_menu_item,
+    register_settings_page,
+};
 use crate::shell::{Shell, WeakShell};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The slot's id (CONTRACT §1).
 pub const SLOT: &str = "agent-sidebar";
@@ -84,6 +88,16 @@ pub fn register(shell: &Shell) {
         .shortcut("Ctrl+E"),
     );
     register_menu_item(shell, SLOT_NAME, &format!("win.{ACTION}"));
+
+    register_settings_page(
+        shell,
+        SettingsPage {
+            id: settings::PAGE_ID.into(),
+            title: "Extensions".into(),
+            icon: "application-x-addon-symbolic".into(),
+            build: Rc::new(settings::page),
+        },
+    );
 
     core_glue::start(shell, changed);
     view::watch_shell(shell);

@@ -51,8 +51,13 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
     page
 }
 
-/// Open Settings on this page.
+/// Open Settings Construct on Extensions (`asx://settings/extensions`).
 pub fn present(shell: &Shell) {
+    crate::features::asx_settings_chrome::open(shell, Some(PAGE_ID));
+}
+
+/// Focused GTK helper for the Extensions list (vault-style editor).
+pub fn present_editor(shell: &Shell) {
     let dialog = crate::window::settings::dialog(shell);
     dialog.set_visible_page_name(PAGE_ID);
 }
