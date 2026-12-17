@@ -89,10 +89,19 @@ pub struct Column {
     /// Foot: reopen last closed tab (`win.reopen-tab` / Ctrl+Shift+T).
     reopen: gtk::Button,
     chips: gtk::Box,
-    /// Password lock affordance (opens Set / Unlock / Remove modal).
-    lock_btn: gtk::Button,
     /// Tiny VPN / VPS provider badge when routing is on (click → asx://settings/vps).
     vpn_badge: gtk::Button,
+    /// Column top bar (window controls + nav + collapse).
+    top_bar: gtk::Box,
+    /// CSD window controls (hidden when collapsed).
+    window_controls: gtk::WindowControls,
+    window_controls_sep: gtk::Separator,
+    /// Collapse / expand (side layouts only; hidden for Tabs on Top).
+    collapse_btn: gtk::Button,
+    /// Pushes collapse to the far right when expanded; hidden when collapsed.
+    collapse_spacer: gtk::Box,
+    /// Foot chrome box (orientation flips when collapsed).
+    foot: gtk::Box,
     rows: RefCell<HashMap<TabId, Row>>,
     /// Saved's then Today's lines as drawn, in order: in Saved, the widget,
     /// and the line a drag reads (its place filled in when it asks).
@@ -103,8 +112,6 @@ pub struct Column {
     /// The tab being dragged, from the moment its row is picked up.
     dragging: RefCell<Option<TabId>>,
     collapsed: Cell<bool>,
-    /// Expand chevron + scorpion when the column is collapsed to a strip.
-    collapsed_strip: gtk::Box,
 }
 
 impl Column {
@@ -119,25 +126,32 @@ impl Column {
         widget.update_property(&[gtk::accessible::Property::Label("Tabs")]);
 
         // The top: window buttons (when the desktop puts them on the left),
-        // back, forward, reload.
+        // back, forward, reload. Collapse hugs the far right.
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.add_css_class("column-top");
-        let controls = gtk::WindowControls::new(gtk::PackType::Start);
-        top.append(&controls);
-        let wc_sep = gtk::Separator::new(gtk::Orientation::Vertical);
-        wc_sep.set_margin_start(4);
-        wc_sep.set_margin_end(2);
-        wc_sep.set_valign(gtk::Align::Center);
-        top.append(&wc_sep);
+        let window_controls = gtk::WindowControls::new(gtk::PackType::Start);
+        top.append(&window_controls);
+        let window_controls_sep = gtk::Separator::new(gtk::Orientation::Vertical);
+        window_controls_sep.set_margin_start(4);
+        window_controls_sep.set_margin_end(2);
+        window_controls_sep.set_valign(gtk::Align::Center);
+        top.append(&window_controls_sep);
         let nav = Nav::new(shell);
         nav.widget.set_valign(gtk::Align::Center);
         nav.widget.set_margin_start(2);
+        nav.widget.set_hexpand(true);
         top.append(&nav.widget);
         top.set_hexpand(true);
+        // Spacer pushes collapse to the far right of the menu area.
+        let collapse_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        collapse_spacer.set_hexpand(true);
+        collapse_spacer.add_css_class("column-collapse-spacer");
+        top.append(&collapse_spacer);
         let collapse = gtk::Button::from_icon_name("sidebar-show-symbolic");
         collapse.add_css_class("flat");
         collapse.add_css_class("column-collapse");
         collapse.set_valign(gtk::Align::Center);
+        collapse.set_halign(gtk::Align::End);
         collapse.set_tooltip_text(Some("Collapse sidebar (Ctrl+Shift+B)"));
         collapse.update_property(&[gtk::accessible::Property::Label("Collapse sidebar")]);
         collapse.set_action_name(Some("win.toggle-sidebar-collapse"));
@@ -273,9 +287,9 @@ impl Column {
         let tabs_pane: gtk::Widget = body_handle.clone().upcast();
         widget.append(&body_handle);
 
-        // Foot: scorpion | notch | HH:MM:SS | VPN | lock | chips | Search |
+        // Foot: scorpion | notch | HH:MM:SS | VPN | chips | Search |
         // door | reopen | restart | dashboard.
-        // Incognito + Container Note → Edit Container dialog (not foot).
+        // Password / Incognito / Container Note → Edit Container (not foot).
         // Container overflow menu retired — New Container stays on chips (+);
         // VPS → asx://settings/vps.
         // Aa / Audio / Stop live only on the header strip (left of address).
@@ -310,23 +324,7 @@ impl Column {
             }
         });
         foot.append(&vpn_badge);
-        let lock_btn = gtk::Button::from_icon_name(crate::features::asx_container_lock::ICON_LOCKED);
-        lock_btn.add_css_class("flat");
-        lock_btn.add_css_class("foot-button");
-        lock_btn.add_css_class("asx-container-lock");
-        lock_btn.set_valign(gtk::Align::Center);
-        lock_btn.set_tooltip_text(Some("Container password lock"));
-        lock_btn.update_property(&[gtk::accessible::Property::Label(
-            "Container password lock",
-        )]);
-        let weak_lock = shell.downgrade();
-        lock_btn.connect_clicked(move |_| {
-            let Some(s) = weak_lock.upgrade() else { return };
-            let id = s.browser().current_space_id().to_string();
-            crate::features::asx_container_lock::open_password_dialog(&s, &id);
-        });
-        foot.append(&lock_btn);
-        // Incognito + Container Note live in Edit Container (not foot) as of 0.8.97.
+        // Password lock + Incognito + Container Note → Edit Container only.
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         chips.set_hexpand(true);
         chips.set_valign(gtk::Align::Center);
@@ -379,25 +377,6 @@ impl Column {
         let foot_chrome: gtk::Widget = foot_handle.clone().upcast();
         widget.append(&foot_handle);
 
-        let collapsed_strip = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        collapsed_strip.add_css_class("column-collapsed-strip");
-        collapsed_strip.set_visible(false);
-        let expand = gtk::Button::from_icon_name("pan-end-symbolic");
-        expand.add_css_class("flat");
-        expand.add_css_class("column-expand");
-        expand.set_tooltip_text(Some("Expand sidebar (Ctrl+Shift+B)"));
-        expand.update_property(&[gtk::accessible::Property::Label("Expand sidebar")]);
-        expand.set_action_name(Some("win.toggle-sidebar-collapse"));
-        collapsed_strip.append(&expand);
-        let strip_spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        strip_spacer.set_vexpand(true);
-        collapsed_strip.append(&strip_spacer);
-        let strip_scorpion = crate::features::asx_connectivity::active_mark(shell);
-        strip_scorpion.set_halign(gtk::Align::Center);
-        strip_scorpion.set_valign(gtk::Align::End);
-        collapsed_strip.append(&strip_scorpion);
-        widget.append(&collapsed_strip);
-
         let folder_css = gtk::CssProvider::new();
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&widget),
@@ -424,14 +403,18 @@ impl Column {
             marker,
             reopen,
             chips,
-            lock_btn,
             vpn_badge,
+            top_bar: top,
+            window_controls,
+            window_controls_sep,
+            collapse_btn: collapse,
+            collapse_spacer,
+            foot,
             rows: RefCell::default(),
             lines: RefCell::default(),
             folder_css,
             dragging: RefCell::default(),
             collapsed: Cell::new(shell.settings().sidebar_collapsed()),
-            collapsed_strip,
         });
         me.apply_collapsed(me.collapsed.get());
         me.wire_drop(shell);
@@ -442,19 +425,95 @@ impl Column {
         self.collapsed.get()
     }
 
-    /// Collapsed strip vs full column (width comes from the parent paned).
+    /// Icon-only mini bar (nav + tabs + foot stacked vertically) vs full column.
+    /// Width comes from the parent paned (Left) or right tabs host (Right).
     pub fn apply_collapsed(&self, collapsed: bool) {
         self.collapsed.set(collapsed);
-        self.collapsed_strip.set_visible(collapsed);
-        self.head_chrome.set_visible(!collapsed);
-        self.tabs_pane.set_visible(!collapsed);
-        self.foot_chrome.set_visible(!collapsed);
+        // Always keep chrome visible — collapsed only reorients + CSS icon-only.
+        self.head_chrome.set_visible(true);
+        self.tabs_pane.set_visible(true);
+        self.foot_chrome.set_visible(true);
         if collapsed {
             self.widget.add_css_class("sidebar-collapsed");
             self.widget.set_size_request(COLLAPSED_WIDTH, -1);
+            self.top_bar.set_orientation(gtk::Orientation::Vertical);
+            self.nav.widget.set_orientation(gtk::Orientation::Vertical);
+            self.nav.tab_tools.set_orientation(gtk::Orientation::Vertical);
+            self.foot.set_orientation(gtk::Orientation::Vertical);
+            self.chips.set_orientation(gtk::Orientation::Vertical);
+            self.window_controls.set_visible(false);
+            self.window_controls_sep.set_visible(false);
+            self.collapse_btn.set_icon_name("pan-end-symbolic");
+            self.collapse_btn
+                .set_tooltip_text(Some("Expand sidebar (Ctrl+Shift+B)"));
+            self.collapse_btn
+                .update_property(&[gtk::accessible::Property::Label("Expand sidebar")]);
+            self.collapse_btn.set_halign(gtk::Align::Center);
+            self.collapse_spacer.set_visible(false);
+            self.collapse_spacer.set_hexpand(false);
+            // Expand control at the top of the mini bar.
+            self.top_bar
+                .reorder_child_after(&self.collapse_btn, Option::<&gtk::Widget>::None);
+            self.nav.widget.set_halign(gtk::Align::Center);
+            self.nav.widget.set_hexpand(false);
+            self.foot.set_halign(gtk::Align::Center);
+            self.chips.set_hexpand(false);
         } else {
             self.widget.remove_css_class("sidebar-collapsed");
+            self.top_bar.set_orientation(gtk::Orientation::Horizontal);
+            self.nav.widget.set_orientation(gtk::Orientation::Horizontal);
+            self.nav.tab_tools.set_orientation(gtk::Orientation::Horizontal);
+            self.foot.set_orientation(gtk::Orientation::Horizontal);
+            self.chips.set_orientation(gtk::Orientation::Horizontal);
+            self.window_controls.set_visible(true);
+            self.window_controls_sep.set_visible(true);
+            self.collapse_btn.set_icon_name("sidebar-show-symbolic");
+            self.collapse_btn
+                .set_tooltip_text(Some("Collapse sidebar (Ctrl+Shift+B)"));
+            self.collapse_btn
+                .update_property(&[gtk::accessible::Property::Label("Collapse sidebar")]);
+            self.collapse_btn.set_halign(gtk::Align::End);
+            self.collapse_spacer.set_visible(true);
+            self.collapse_spacer.set_hexpand(true);
+            // Collapse hugs the far right (after the spacer).
+            self.top_bar
+                .reorder_child_after(&self.collapse_btn, Some(&self.collapse_spacer));
+            self.nav.widget.set_halign(gtk::Align::Fill);
+            self.nav.widget.set_hexpand(true);
+            self.foot.set_halign(gtk::Align::Fill);
+            self.chips.set_hexpand(true);
         }
+        self.sync_collapsed_chrome();
+    }
+
+    /// Collapse control is for Tabs Left / Tabs Right only — not Tabs on Top.
+    pub fn set_collapse_visible(&self, visible: bool) {
+        self.collapse_btn.set_visible(visible);
+    }
+
+    /// Hide title/close/name labels so the mini bar stays icon-only (CSS opacity
+    /// still reserves space in GTK — visibility is authoritative).
+    fn sync_collapsed_chrome(&self) {
+        let show_text = !self.collapsed.get();
+        for row in self.rows.borrow().values() {
+            row.title.set_visible(show_text);
+            let mut child = row.root.first_child();
+            while let Some(w) = child {
+                if w.has_css_class("close") || w.has_css_class("badge") {
+                    // Badge stays if it has an icon (audio/private); close hides.
+                    if w.has_css_class("close") {
+                        w.set_visible(show_text);
+                    }
+                }
+                child = w.next_sibling();
+            }
+        }
+        // Space header name + New Tab label.
+        hide_descendants_with_class(self.head.upcast_ref(), "name", show_text);
+        hide_descendants_with_class(self.new_tab.upcast_ref(), "title", show_text);
+        // Session timer is too wide for 44px.
+        hide_descendants_with_class(self.foot.upcast_ref(), "foot-uptime", show_text);
+        hide_descendants_with_class(self.foot.upcast_ref(), "nav-uptime", show_text);
     }
 
     /// One drop target for the whole body: the header, Saved, the seam,
@@ -698,24 +757,6 @@ impl Column {
             self.vpn_badge.set_label("");
             self.vpn_badge.set_visible(false);
         }
-        let locked = crate::features::asx_container_lock::is_write_locked(shell, &space.id);
-        let icon = crate::features::asx_container_lock::chrome_icon_name(
-            space.has_password_lock(),
-            locked,
-        );
-        self.lock_btn.set_icon_name(icon);
-        if space.has_password_lock() {
-            self.lock_btn.set_tooltip_text(Some(if locked {
-                "Password locked — click to unlock"
-            } else {
-                "Unlocked this session — click for password options"
-            }));
-            self.lock_btn.add_css_class("suggested-action");
-        } else {
-            self.lock_btn
-                .set_tooltip_text(Some("Set container password lock"));
-            self.lock_btn.remove_css_class("suggested-action");
-        }
         let space_id = shell.browser().current_space_id().to_string();
         let can_reopen = shell.browser().has_closed_in_space(&space_id);
         let show_disabled = crate::features::asx_safety::feature_on(
@@ -839,6 +880,7 @@ impl Column {
         self.lines.replace(lines);
         self.update_seam(shell);
         self.reveal_live(shell);
+        self.sync_collapsed_chrome();
     }
 
     /// The seam shows under Saved rows, or while there is something to
@@ -916,6 +958,20 @@ impl Column {
 fn clear(b: &gtk::Box) {
     while let Some(c) = b.first_child() {
         b.remove(&c);
+    }
+}
+
+fn hide_descendants_with_class(root: &gtk::Widget, class: &str, visible: bool) {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if w.has_css_class(class) {
+            w.set_visible(visible);
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            stack.push(c.clone());
+            child = c.next_sibling();
+        }
     }
 }
 
@@ -1274,14 +1330,17 @@ fn fill(shell: &Shell, row: &Row, t: &TabView) {
         .set_tooltip_text(Some(tip).filter(|t| !t.is_empty()));
     crate::agents::paint_badge(&t.id, &row.badge);
     let mut name = t.label.clone();
-    if t.sleeping {
+    let tip = if t.sleeping {
         name.push_str(", hibernated");
-        row.root
-            .set_tooltip_text(Some("Hibernated — click to wake"));
-    }
+        "Hibernated — click to wake".to_string()
+    } else {
+        t.label.clone()
+    };
     if t.private {
         name.push_str(", private");
     }
+    // Hover tooltip always carries the title (critical when sidebar is collapsed).
+    row.root.set_tooltip_text(Some(&tip));
     row.root
         .update_property(&[gtk::accessible::Property::Label(&name)]);
 }
@@ -1313,6 +1372,7 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     label.set_hexpand(true);
     label.set_xalign(0.0);
     root.append(&label);
+    root.set_tooltip_text(Some("New Tab"));
     root.update_property(&[gtk::accessible::Property::Label("New tab")]);
     let click = gtk::GestureClick::new();
     let weak = shell.downgrade();

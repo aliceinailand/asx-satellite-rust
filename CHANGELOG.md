@@ -10,6 +10,15 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.99 — 2026-12-17
+
+### Changed
+
+- **Collapsed sidebar** — vertical mini bar with nav icons, tab favicons, and
+  foot icons (Left + Right); collapse control right-justified when expanded
+- **Foot** — password lock icon removed (Edit Container only)
+- **Tabs on Top** — no collapse control / mini bar
+
 ## ASX Satellite face 0.8.98 — 2026-12-16
 
 ### Added

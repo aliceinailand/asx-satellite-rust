@@ -116,12 +116,59 @@ window.copper { background: transparent; }
 .copper-column .column-foot { min-height: 44px; padding: 0 8px 0 10px; }
 .copper-column scrollbar { background: transparent; }
 .copper-column.sidebar-collapsed { min-width: 0; padding: 0; }
-.copper-column .column-collapsed-strip {
-  padding: 6px 0;
-  min-width: 0;
+/* Collapsed mini bar: icon-only vertical stack (nav → tabs → foot). */
+.copper-column.sidebar-collapsed .column-top {
+  min-height: 0;
+  padding: 4px 0;
+  spacing: 2px;
 }
-.copper-column .column-collapsed-strip .column-expand {
-  margin: 0 4px;
+.copper-column.sidebar-collapsed .column-body { padding: 2px 0 4px 0; }
+.copper-column.sidebar-collapsed .column-foot {
+  min-height: 0;
+  padding: 4px 0;
+}
+.copper-column.sidebar-collapsed .title,
+.copper-column.sidebar-collapsed .close,
+.copper-column.sidebar-collapsed .foot-uptime,
+.copper-column.sidebar-collapsed .clear-seam,
+.copper-column.sidebar-collapsed .hairline,
+.copper-column.sidebar-collapsed .count,
+.copper-column.sidebar-collapsed .space-head .name,
+.copper-column.sidebar-collapsed .vpn-provider-badge {
+  opacity: 0;
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.copper-column.sidebar-collapsed .vpn-provider-badge {
+  /* Keep the badge hittable via icon/tooltip; hide text label width. */
+  font-size: 0;
+  min-width: 28px;
+  max-width: 36px;
+  opacity: 1;
+}
+.copper-column.sidebar-collapsed .copper-row {
+  min-height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  justify-content: center;
+}
+.copper-column.sidebar-collapsed .copper-row .favicon,
+.copper-column.sidebar-collapsed .copper-row > * {
+  margin-left: auto;
+  margin-right: auto;
+}
+.copper-column.sidebar-collapsed .column-collapse {
+  margin: 2px 0 4px 0;
+}
+.copper-column.sidebar-collapsed .nav button,
+.copper-column.sidebar-collapsed .foot-button {
+  min-width: 32px;
+  min-height: 32px;
+}
+.copper-column .column-collapse-spacer {
+  min-width: 0;
 }
 .asx-sidebar-paned > separator {
   background: alpha(@copper_ink, 0.08);

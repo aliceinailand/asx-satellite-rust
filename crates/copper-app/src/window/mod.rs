@@ -367,39 +367,42 @@ impl Ui {
         match p {
             TabsPosition::Right if show_side => {
                 // Three-pane layout: [left sidebar HIDDEN] | [webview] | [right tabs+nav]
-                // Left rail: hidden to maximize webview space (icons all moved to right)
-                // Right tabs: nav on top, tabs in middle, footer at bottom.
-                
-                let rail_w = 0;  // Hide the left rail - no width needed
-                self.right_rail.set_size_request(rail_w, -1);
-                self.right_rail.set_visible(false);  // Hide it completely
+                // Right tabs: nav on top, tabs in middle, footer at bottom
+                // (same collapse mini-bar as Left).
 
-                let tabs_w = column::sidebar_width_px(shell);
+                let rail_w = 0; // Hide the left rail — no width needed
+                self.right_rail.set_size_request(rail_w, -1);
+                self.right_rail.set_visible(false);
+
+                let tabs_w = if self.sidebar_collapsed.get() {
+                    column::COLLAPSED_WIDTH
+                } else {
+                    column::sidebar_width_px(shell)
+                };
                 while let Some(child) = self.right_tabs_host.first_child() {
                     self.right_tabs_host.remove(&child);
                 }
-                
-                // Ensure head_chrome has correct size and is not expanded
+
                 self.column.head_chrome.set_hexpand(false);
                 self.column.head_chrome.set_vexpand(false);
-                
-                // Right panel: head_chrome (nav) on top, then tabs_pane (expandable), then foot at bottom
+
+                // Right panel: head (nav) → tabs → foot (collapse keeps all three).
                 self.right_tabs_host.append(&self.column.head_chrome);
                 self.column.tabs_pane.set_size_request(tabs_w, -1);
                 self.column.tabs_pane.set_hexpand(true);
-                self.column.tabs_pane.set_vexpand(true);  // Expand to fill space
+                self.column.tabs_pane.set_vexpand(true);
                 self.right_tabs_host.set_size_request(tabs_w, -1);
-                
-                // Create a wrapper box for tabs and footer to manage layout
+
                 let tabs_foot_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 tabs_foot_box.set_vexpand(true);
                 tabs_foot_box.append(&self.column.tabs_pane);
-                
-                // Add footer with vexpand=false to keep it at bottom
+
                 self.column.foot_chrome.set_vexpand(false);
                 tabs_foot_box.append(&self.column.foot_chrome);
-                
+
                 self.right_tabs_host.append(&tabs_foot_box);
+                self.column.apply_collapsed(self.sidebar_collapsed.get());
+                self.column.set_collapse_visible(true);
 
                 self.right_inner.set_start_child(Some(&self.main));
                 self.right_inner.set_end_child(Some(&self.right_tabs_host));
@@ -480,7 +483,16 @@ impl Ui {
                     self.left_paned.set_end_child(Some(&self.main));
                 }
                 self.column.tabs_pane.set_size_request(-1, -1);
-                self.column.apply_collapsed(self.sidebar_collapsed.get());
+                // Collapse is Left-only here; Top keeps a full-width column chrome hidden.
+                self.column.set_collapse_visible(p == TabsPosition::Left);
+                if p == TabsPosition::Top && self.sidebar_collapsed.get() {
+                    // Tabs on Top never uses the mini bar.
+                    self.sidebar_collapsed.set(false);
+                    shell.update_settings(|st| st.set_sidebar_collapsed(false));
+                }
+                self.column.apply_collapsed(
+                    p == TabsPosition::Left && self.sidebar_collapsed.get(),
+                );
                 if show_side {
                     self.sync_sidebar_paned(shell);
                     self.left_paned.set_visible(true);
@@ -509,7 +521,7 @@ impl Ui {
         self.left_paned.set_position(w);
     }
 
-    /// Persisted narrow strip (chevron + scorpion) vs full column.
+    /// Persisted icon-only mini bar vs full column (Tabs Left / Right only).
     pub fn toggle_sidebar_collapsed(&self, shell: &Shell) {
         if !self.layout.get().is_side() || self.folded.get() {
             return;
@@ -522,8 +534,29 @@ impl Ui {
             self.column.widget.set_size_request(w, -1);
         }
         self.column.apply_collapsed(next);
-        self.sync_sidebar_paned(shell);
+        match self.layout.get() {
+            TabsPosition::Left => self.sync_sidebar_paned(shell),
+            TabsPosition::Right => self.sync_right_tabs_width(shell),
+            TabsPosition::Top => {}
+        }
         self.column.rebuild_tabs(shell);
+    }
+
+    fn sync_right_tabs_width(&self, shell: &Shell) {
+        let w = if self.sidebar_collapsed.get() {
+            column::COLLAPSED_WIDTH
+        } else {
+            column::sidebar_width_px(shell)
+        };
+        self.column.tabs_pane.set_size_request(w, -1);
+        self.right_tabs_host.set_size_request(w, -1);
+        let inner = self.right_inner.clone();
+        glib::idle_add_local_once(move || {
+            let total = inner.width();
+            if total > w + 40 {
+                inner.set_position((total - w).max(80));
+            }
+        });
     }
 
     /// Ctrl+S (Mac ⌘S `toggleFold`): the column goes, the page takes its room;
@@ -815,7 +848,7 @@ pub fn window_menu(_shell: &Shell) -> gio::Menu {
 /// make parent). Zoom / Aa / Audio / Stop live on the header strip (Zoom also
 /// on Settings Construct). Session timer is two notches right of the scorpion.
 /// Home is Settings → Features → Home Button (default on).
-/// Incognito Container lives on the **column foot** (Secret Agent glyph).
+/// Incognito / password lock live in Edit Container (not Nav / foot).
 pub struct Nav {
     pub widget: gtk::Box,
     home: gtk::Button,
@@ -823,7 +856,7 @@ pub struct Nav {
     forward: gtk::Button,
     reload: gtk::Button,
     print: gtk::Button,
-    tab_tools: gtk::Box,
+    pub(crate) tab_tools: gtk::Box,
 }
 
 impl Nav {
