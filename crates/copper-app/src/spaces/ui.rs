@@ -4,8 +4,8 @@
 //! - Header: the space's mark and name; click opens the editor dialog.
 //! - Chips: every space at the column's foot, the current one on a soft
 //!   square; click to switch, drag to reorder, drop a tab on one to move
-//!   it there. `+` confirms then makes a new container; trash confirms
-//!   then removes the current one.
+//!   it there. New Container lives on the split New Tab row (`+`); trash
+//!   confirms then removes the current one.
 //! - Editor (`adw::Dialog`): name, icon, colour, activity (created), notes,
 //!   own cookies, Incognito, VPN (`asx://settings/vps`).
 //! - Delete: confirms; remove cannot be undone (tabs and reopen stack go).
@@ -153,20 +153,13 @@ pub fn chips(shell: &Shell) -> gtk::Box {
         let b = shell.browser();
         Tint::of(b.current_space(), dark).ink()
     };
-    // One space: nothing to switch between; only "+" and (disabled) trash.
+    // One space: nothing to switch between; only trash (may be disabled).
+    // New Container is on the split New Tab row (not foot — File Manager later).
     if spaces.len() > 1 {
         for sp in &spaces {
             strip.append(&chip(shell, sp, sp.id == current, dark, ink));
         }
     }
-    // Aa lives on Nav (left of Home). Chips keep New Container + / trash.
-    let add = gtk::Button::from_icon_name("list-add-symbolic");
-    add.add_css_class("foot-button");
-    add.add_css_class("asx-new-container");
-    add.set_tooltip_text(Some("New Container"));
-    add.update_property(&[gtk::accessible::Property::Label("New Container")]);
-    add.set_action_name(Some("win.new-space"));
-    strip.append(&add);
     let trash = gtk::Button::from_icon_name("user-trash-symbolic");
     trash.add_css_class("foot-button");
     trash.add_css_class("asx-remove-container");

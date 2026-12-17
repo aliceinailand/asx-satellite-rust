@@ -511,6 +511,12 @@ impl Column {
         // Space header name + New Tab label.
         hide_descendants_with_class(self.head.upcast_ref(), "name", show_text);
         hide_descendants_with_class(self.new_tab.upcast_ref(), "title", show_text);
+        // Split New Container | New Tab → stack when collapsed.
+        self.new_tab.set_orientation(if show_text {
+            gtk::Orientation::Horizontal
+        } else {
+            gtk::Orientation::Vertical
+        });
         // Session timer is too wide for 44px.
         hide_descendants_with_class(self.foot.upcast_ref(), "foot-uptime", show_text);
         hide_descendants_with_class(self.foot.upcast_ref(), "nav-uptime", show_text);
@@ -1358,25 +1364,73 @@ fn pin_letter(t: &TabView) -> String {
     }
 }
 
-/// "New Tab", between the kept rows and today's.
+/// Split row: **New Container** | **New Tab** (only two spelled-out labels
+/// in the column). Between Saved and Today. Foot `+` retired — File Manager
+/// will own that strip later.
 fn new_tab_row(shell: &Shell) -> gtk::Box {
-    let root = tabs::focusable_button(gtk::Orientation::Horizontal, 9);
-    root.add_css_class("copper-row");
+    let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     root.add_css_class("new-tab-row");
+    root.set_hexpand(true);
+
+    // Left half: + New Container
+    let container = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
+    container.add_css_class("copper-row");
+    container.add_css_class("new-container-cell");
+    container.set_hexpand(true);
     let plus = gtk::Image::from_icon_name("list-add-symbolic");
     plus.set_pixel_size(14);
     plus.set_size_request(16, 16);
-    root.append(&plus);
-    let label = gtk::Label::new(Some("New Tab"));
-    label.add_css_class("title");
-    label.set_hexpand(true);
-    label.set_xalign(0.0);
-    root.append(&label);
-    root.set_tooltip_text(Some("New Tab"));
-    root.update_property(&[gtk::accessible::Property::Label("New tab")]);
-    let click = gtk::GestureClick::new();
+    container.append(&plus);
+    let c_label = gtk::Label::new(Some("New Container"));
+    c_label.add_css_class("title");
+    c_label.set_hexpand(true);
+    c_label.set_xalign(0.0);
+    c_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    container.append(&c_label);
+    container.set_tooltip_text(Some("New Container"));
+    container.update_property(&[gtk::accessible::Property::Label("New Container")]);
     let weak = shell.downgrade();
-    click.connect_released(move |_, _, _, _| {
+    let c_click = gtk::GestureClick::new();
+    c_click.connect_released(move |_, _, _, _| {
+        if let Some(s) = weak.upgrade() {
+            crate::spaces::ui::new_space(&s);
+        }
+    });
+    container.add_controller(c_click);
+    let weak = shell.downgrade();
+    let c_keys = gtk::EventControllerKey::new();
+    c_keys.connect_key_pressed(move |_, key, _, _| {
+        use gtk::gdk::Key;
+        if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
+            if let Some(s) = weak.upgrade() {
+                crate::spaces::ui::new_space(&s);
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    container.add_controller(c_keys);
+
+    // Right half: New Tab
+    let tab = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
+    tab.add_css_class("copper-row");
+    tab.add_css_class("new-tab-cell");
+    tab.set_hexpand(true);
+    let tab_icon = gtk::Image::from_icon_name("tab-new-symbolic");
+    tab_icon.set_pixel_size(14);
+    tab_icon.set_size_request(16, 16);
+    tab.append(&tab_icon);
+    let t_label = gtk::Label::new(Some("New Tab"));
+    t_label.add_css_class("title");
+    t_label.set_hexpand(true);
+    t_label.set_xalign(0.0);
+    t_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    tab.append(&t_label);
+    tab.set_tooltip_text(Some("New Tab"));
+    tab.update_property(&[gtk::accessible::Property::Label("New Tab")]);
+    let weak = shell.downgrade();
+    let t_click = gtk::GestureClick::new();
+    t_click.connect_released(move |_, _, _, _| {
         if let Some(s) = weak.upgrade() {
             if crate::features::asx_container_lock::refuse_current(&s, "create a tab") {
                 return;
@@ -1384,10 +1438,10 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
             s.ui().card.open(&s, Mode::Launch);
         }
     });
-    root.add_controller(click);
-    let keys = gtk::EventControllerKey::new();
+    tab.add_controller(t_click);
     let weak = shell.downgrade();
-    keys.connect_key_pressed(move |_, key, _, _| {
+    let t_keys = gtk::EventControllerKey::new();
+    t_keys.connect_key_pressed(move |_, key, _, _| {
         use gtk::gdk::Key;
         if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
             if let Some(s) = weak.upgrade() {
@@ -1400,9 +1454,12 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
         }
         glib::Propagation::Proceed
     });
-    root.add_controller(keys);
-    // A tab dropped on it lands through the column's own target: its upper
-    // half ends Saved, its lower half starts Today.
+    tab.add_controller(t_keys);
+
+    root.append(&container);
+    root.append(&tab);
+    // A tab dropped on this strip lands through the column's own target:
+    // upper half ends Saved, lower half starts Today.
     root
 }
 

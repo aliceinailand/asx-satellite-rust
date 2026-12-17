@@ -10,6 +10,13 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.100 — 2026-12-17
+
+### Changed
+
+- **New Container | New Tab** — split row (two columns); foot `+` removed
+  (chips trash remains; File Manager planned for that strip)
+
 ## ASX Satellite face 0.8.99 — 2026-12-17
 
 ### Changed

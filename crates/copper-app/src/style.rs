@@ -245,8 +245,22 @@ window.copper { background: transparent; }
   box-shadow: inset 3px 0 0 @copper_accent;
 }
 
-.new-tab-row .title { font-size: 14px; }
+.new-tab-row { min-height: 34px; }
+.new-tab-row .new-container-cell,
+.new-tab-row .new-tab-cell {
+  min-height: 34px; padding: 0 6px 0 8px; border-radius: 9px;
+  transition: background-color 120ms ease-out;
+}
+.new-tab-row .title { font-size: 13px; }
 .new-tab-row image { opacity: .8; }
+.copper-column.sidebar-collapsed .new-tab-row {
+  flex-direction: column;
+}
+.copper-column.sidebar-collapsed .new-container-cell,
+.copper-column.sidebar-collapsed .new-tab-cell {
+  padding: 0;
+  justify-content: center;
+}
 
 /* — dragging a tab in the column: where it will land — */
 .column-body:drop(active) { box-shadow: none; outline: none; }
