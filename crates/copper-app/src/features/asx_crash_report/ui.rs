@@ -132,7 +132,7 @@ fn show_view(shell: &Shell, report_path: PathBuf) {
         &name,
         &text,
         true,
-        false, // Alice: no Copy in crash report — Submit only
+        true, // Copy restored (0.8.97); TextView click also selects-all
         Some((
             "Submit",
             std::rc::Rc::new(move |s: &Shell| {

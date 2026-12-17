@@ -30,6 +30,8 @@ pub mod keys {
     pub const SPLASH_ANIMATION: &str = "splash.animation";
     /// Column width in points.
     pub const SIDEBAR_WIDTH: &str = "sidebar.width";
+    /// Left tab column collapsed to the narrow strip (not fully hidden).
+    pub const SIDEBAR_COLLAPSED: &str = "sidebar.collapsed";
     /// `letters` | `icons`. Default `icons`: a site's own mark, its letter
     /// only where it has none.
     pub const GLYPH: &str = "glyph";
@@ -141,6 +143,9 @@ pub mod keys {
     pub const FEATURE_NEWTAB: &str = "features.newtab";
     /// Show Home in the nav chrome (left of Back). Default on.
     pub const FEATURE_HOME_BUTTON: &str = "features.home_button";
+    /// When true, inactive chrome (Back/Forward/Reopen/…) stays visible but
+    /// greyed. When false (default), those controls are hidden until they work.
+    pub const FEATURE_SHOW_INACTIVE_CHROME: &str = "features.show_inactive_chrome";
     /// Vimium-style keyboard shortcuts for tabs.
     pub const FEATURE_VIMIUM: &str = "features.vimium";
     /// Cloudflare WARP / free VPN per container (Compatibility Container).
@@ -172,6 +177,9 @@ pub mod keys {
     /// Crash report consent: `ask` (default) | `always` | `never`.
     /// Local reports always save; network submit only when Ask→Submit or Always.
     pub const CRASH_REPORTS_MODE: &str = "crash_reports.mode";
+    /// Experimental flag: keep the machine awake via `systemd-inhibit`
+    /// while Satellite is open (`asx://flags/experimental`). Default false.
+    pub const FLAGS_STAY_AWAKE: &str = "flags.stay_awake";
 }
 
 /// The keys the cloud `settings` document may carry (`CloudSettingsKeys.allowed`).
@@ -392,6 +400,13 @@ impl Settings {
     }
     pub fn set_sidebar_width(&mut self, w: f64) {
         self.set(keys::SIDEBAR_WIDTH, w);
+    }
+
+    pub fn sidebar_collapsed(&self) -> bool {
+        self.bool_or(keys::SIDEBAR_COLLAPSED, false)
+    }
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool) {
+        self.set(keys::SIDEBAR_COLLAPSED, collapsed);
     }
 
     pub fn glyph(&self) -> Glyph {

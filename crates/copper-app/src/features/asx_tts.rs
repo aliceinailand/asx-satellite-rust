@@ -2,9 +2,9 @@
 //!
 //! Backends (first found wins): `piper` (neural, natural) → `espeak-ng` →
 //! `spd-say`. Header strip Audio (and optional Stop): click = play/pause;
-//! playing/paused also shows stop). Long-press opens the audio modal
-//! (rewind / skip / stop / next-short). Do not pack YouTube transport on
-//! the rail strip.
+//! Stop/eject is visible only while Playing (hidden Idle and Paused).
+//! Long-press opens the audio modal (rewind / skip / stop / next-short).
+//! Do not pack YouTube transport on the rail strip.
 //! New page selection while speaking cancels to Idle (Brave.ai pattern).
 //! ≥1 token selection → speak selection; otherwise visible page text.
 //! Long text is spoken in lazy sentence-aware chunks of about [`CHUNK_CHARS`].
@@ -633,7 +633,10 @@ fn set_state(s: TtsState) {
     STATE.with(|c| c.set(s));
     eprintln!("[TTS] State transition: {:?} → {:?}", old_state, s);
     refresh_buttons();
-    update_tts_control_visibility();  // ← CRITICAL: sync button visibility after state change
+    update_tts_control_visibility();
+    if let Some(shell) = get_shell() {
+        crate::features::asx_a11y::refresh_strip_chrome(&shell);
+    }
 }
 
 fn current_state() -> TtsState {
@@ -1345,7 +1348,7 @@ pub fn tts_button(shell: &Shell) -> gtk::Button {
     btn
 }
 
-/// Stop (eject) — packed on the foot, visible only while playing or paused.
+/// Stop (eject) — packed on the foot; hidden by default; visible only while Playing.
 pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
     let btn = gtk::Button::from_icon_name("media-eject-symbolic");
     btn.add_css_class("foot-button");
@@ -1353,6 +1356,7 @@ pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
     btn.set_valign(gtk::Align::Center);
     btn.set_tooltip_text(Some("Stop"));
     btn.update_property(&[gtk::accessible::Property::Label("Stop")]);
+    // Conditional: no audio playing → no eject. Prefer hide over grayed disable.
     btn.set_visible(false);
 
     btn.connect_clicked(move |_| {
@@ -1369,8 +1373,9 @@ pub fn tts_stop_button(_shell: &Shell) -> gtk::Button {
     btn
 }
 
-/// Audio modal: rewind 5s, skip to end, stop, next short.
+/// Audio modal: rewind 5s, skip to end, stop (Playing only), next short.
 /// Transport buttons are enabled while TTS is playing/paused OR when viewing YouTube.
+/// Stop is omitted when idle (and when paused) — no grayed-out eject.
 pub fn show_audio_modal(shell: &Shell) {
     let dialog = adw::Dialog::new();
     dialog.set_title("Audio");
@@ -1384,6 +1389,7 @@ pub fn show_audio_modal(shell: &Shell) {
 
     // Enable transport buttons if TTS is playing/paused OR if viewing YouTube
     let is_tts_active = !is_idle();
+    let show_stop = is_playing();
     let is_youtube = shell.active_id()
         .and_then(|id| shell.browser().tab(&id).map(|t| t.url.clone()))
         .map(|url| crate::features::asx_youtube::is_youtube_watch_or_shorts(&url))
@@ -1410,16 +1416,6 @@ pub fn show_audio_modal(shell: &Shell) {
             }
         },
     );
-    let stop = modal_action_button(
-        "media-eject-symbolic",
-        "Stop",
-        live,
-        || {
-            if let Some(s) = get_shell() {
-                stop_reading(&s);
-            }
-        },
-    );
     let next = modal_action_button(
         "go-down-symbolic",
         "Next Short",
@@ -1432,7 +1428,20 @@ pub fn show_audio_modal(shell: &Shell) {
     );
     col.append(&rewind);
     col.append(&skip);
-    col.append(&stop);
+    // Prefer omit over disabled Stop when not Playing.
+    if show_stop {
+        let stop = modal_action_button(
+            "media-eject-symbolic",
+            "Stop",
+            true,
+            || {
+                if let Some(s) = get_shell() {
+                    stop_reading(&s);
+                }
+            },
+        );
+        col.append(&stop);
+    }
     col.append(&next);
 
     let close = gtk::Button::with_label("Close");
@@ -1491,9 +1500,9 @@ fn get_tts_main_button() -> gtk::Button {
     })
 }
 
-/// Foot: idle = speaker only; playing/paused = speaker (pause/play) + stop.
+/// Foot: idle/paused = speaker only; Playing = speaker (pause) + eject/stop.
 fn update_tts_control_visibility() {
-    let show_stop = matches!(current_state(), TtsState::Playing | TtsState::Paused);
+    let show_stop = matches!(current_state(), TtsState::Playing);
     STOP_BUTTON.with(|sb| {
         if let Some(stop) = sb.borrow().as_ref().and_then(|w| w.upgrade()) {
             stop.set_visible(show_stop);

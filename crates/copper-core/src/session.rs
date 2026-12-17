@@ -117,10 +117,37 @@ pub struct Space {
     /// (SOCKS5 proxy mode on 127.0.0.1:40000).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vpn_enabled: bool,
+    /// ASX: write-guard password lock (argon2id hash). View OK; mutate blocked
+    /// until session unlock. Migration-safe top-level metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<SpaceLock>,
+    /// Unix seconds when this container was created (`Space::new`). Missing on
+    /// pre-0.8.97 session rows → edit UI shows "Created: unknown".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    /// Unix seconds of last switch / focus into this container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_active_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<SpaceTheme>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Password write-guard on a Container (`chmod 444` analogue).
+/// Hash never reversible; hint is plaintext (user's machine).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SpaceLock {
+    /// 16-byte salt, hex-encoded.
+    pub salt: String,
+    /// argon2id output, hex-encoded.
+    pub hash: String,
+    /// Optional reminder; shown via `?` tooltip only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// RFC3339 when the lock was set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub set_at: String,
 }
 
 fn default_ops_ceiling() -> u32 {
@@ -131,18 +158,33 @@ fn is_default_ops_ceiling(val: &u32) -> bool {
     *val == default_ops_ceiling()
 }
 
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 impl Space {
     /// A new space with a fresh id and ASX container metadata.
     pub fn new(name: impl Into<String>) -> Self {
         let id = crate::ids::new_uuid();
+        let now = unix_now_secs();
         Space {
             container_id: id.clone(),
             ledger_root: format!("ledger_{}", id.to_ascii_lowercase()),
             ops_ceiling: default_ops_ceiling(),
             id,
             name: name.into(),
+            created_at: Some(now),
+            last_active_at: Some(now),
             ..Default::default()
         }
+    }
+
+    /// Record that this container was just focused / switched to.
+    pub fn touch_active(&mut self) {
+        self.last_active_at = Some(unix_now_secs());
     }
 
     /// Resolved container id (falls back to `id` for pre-ASX sessions).
@@ -161,6 +203,11 @@ impl Space {
         } else {
             self.ledger_root.clone()
         }
+    }
+
+    /// True when a password lock is stored on this container.
+    pub fn has_password_lock(&self) -> bool {
+        self.lock.as_ref().is_some_and(|l| !l.hash.is_empty() && !l.salt.is_empty())
     }
 
     /// What stands for the space in the column: the icon if it is an emoji,

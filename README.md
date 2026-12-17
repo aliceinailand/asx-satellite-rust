@@ -23,11 +23,11 @@ Binary id: `com.alison.ASX`. Product name in the UI: **Alison Scorpion Satellite
 
 ASX Satellite is **not** Chrome, Brave, Firefox, Arc, or Electron. It is a
 native GTK 4 / libadwaita application on **WebKitGTK** (the same engine family
-Safari uses). The codebase forked from Copper for Linux and has been rebuilt
-as an Alison Scorpion product: Containers instead of “just spaces,” Star
-System, session stats, crash JSONL, memory discipline for heavy SPAs, first-
-party `asx://` chrome pages, and research features that stay local unless you
-explicitly ask for a network hop.
+Safari uses). The codebase forked from the upstream Copper-for-Linux engine
+tree and has been rebuilt as the **Alison Scorpion / ASX** product: Containers
+instead of “just spaces,” Star System, session stats, crash JSONL, memory
+discipline for heavy SPAs, first-party `asx://` chrome pages, and research
+features that stay local unless you explicitly ask for a network hop.
 
 Think of it as:
 
@@ -57,10 +57,10 @@ browser edge has to:
 5. **Refuse Chromium-as-product** — Playwright/Chromium may inform automation
    elsewhere; Satellite’s product engine is WebKitGTK.
 
-Copper’s quiet chrome (one field, spaces, pins, Saved tabs) was the right
-starting shell. ASX Satellite is that shell pointed at Alison Scorpion’s
-mission: evidence, provenance, and long research sessions that do not melt
-down when a SPA sits above 676 MiB RSS.
+The upstream shell’s quiet chrome (one field, spaces, pins, Saved tabs) was
+the right starting point. ASX Satellite is that shell pointed at Alison
+Scorpion’s mission: evidence, provenance, and long research sessions that do
+not melt down when a SPA sits above 676 MiB RSS.
 
 ---
 
@@ -111,16 +111,14 @@ Chrome Web Store extension shopping — WebKitGTK gaps are listed below.
 
   | URL | Purpose |
   |-----|---------|
-  | `asx://fixes` | Live-session remedies (cookies, soft-reload, stop overlay) |
-  | `asx://features` | All feature toggles (Settings → Features catalog) |
-  | `asx://flags` | Alias of `asx://features` |
-  | `asx://stats` | Local session statistics (live + on-disk; never telemetry) |
-  | `asx://version` | Face / WebKit / binary identity |
-  | `asx://hardware` | CPU / RAM / host from `/proc` |
-  | `asx://about` | Face version, WebKit, paths |
-  | `asx://help` | Shortcuts |
-  | `asx://welcome` | Welcome |
-  | `asx://changelog` | Pointer into face history |
+  | `asx://overview` | Home hub |
+  | `asx://settings` | Settings Construct (+ `/fixes`, `/vps`, `/appearance`, …) |
+  | `asx://settings/fixes` | Live-session remedies (alias `asx://fixes`) |
+  | `asx://settings/vps` | Container VPS / VPN (alias `asx://vps`) |
+  | `asx://stats` | Session stats + Hardware section (alias `asx://hardware`) |
+  | `asx://about` | Alison Scorpion · Changelog · Help · Features · Version · Welcome |
+  | `asx://about/features` | Feature toggles (aliases `asx://features` / `asx://flags`) |
+  | `asx://games` | Games Construct |
 
 ### Nav chrome (0.8.57+)
 
@@ -138,9 +136,9 @@ bearer token. Details: [docs/agents.md](docs/agents.md),
 
 ### Optional Cloud
 
-Copper Cloud pairing remains available for multi-device spaces/bookmarks if
-you run your own instance. Passwords never travel through Cloud.
-Details: [docs/cloud.md](docs/cloud.md).
+Optional multi-device sync remains available for spaces/bookmarks if you run
+your own instance. Passwords never travel through Cloud. Not required for
+local ASX. Details: [docs/cloud.md](docs/cloud.md).
 
 ---
 
@@ -175,15 +173,17 @@ cargo build --release -p copper-app
 WebKit’s sandbox needs an AppArmor user-namespace profile for local
 `target/` binaries — see [docs/engine.md](docs/engine.md).
 
-Data locations (core Copper paths still use the `copper` folder name; ASX
-overlays use `asx-satellite`):
+Data locations (product name **ASX**; engine session folders still use the
+legacy `copper` path name for WebKit compatibility):
 
 | What | Where |
 |------|--------|
-| Settings | `~/.config/copper/settings.json` |
-| Tabs, history, profiles | `~/.local/share/copper/` |
-| Star System, stats, crash JSONL, memory CSV | `~/.local/share/asx-satellite/` |
+| ASX workspace (ops, stats, games index, profiles) | `~/.local/share/asx-satellite/` |
+| ASX config (when used) | `~/.config/asx-satellite/` |
+| Engine settings (legacy path) | `~/.config/copper/settings.json` |
+| Engine tabs, history, cookies (legacy path) | `~/.local/share/copper/` |
 | Passwords | Secret Service (items tagged for the app) |
+| Debug nav Allow | `ASX_DEBUG_WEB=1` (legacy `COPPER_DEBUG_WEB`) |
 
 ---
 
@@ -260,13 +260,13 @@ MIT — see [LICENSE](LICENSE).
 | Path | Role |
 |------|------|
 | `crates/copper-app` | GTK shell; binary **`asx-satellite`** |
-| `crates/copper-shell-core` | Shared shell model (also used conceptually with Windows Copper) |
+| `crates/copper-shell-core` | Shared shell model (crate path name; product is ASX) |
 | `crates/copper-core` | Models, settings, address bar, persistence |
 | `crates/copper-engine` + `copper-engine-webkitgtk` | Page/engine traits + WebKitGTK |
 | `crates/copper-mcp` | MCP server + CLI tools |
 | `crates/copper-asx-*` | ASX gates, pillars, profile, soft-delete, shell polish |
 | `docs/` | Engine, agents, cloud, container model |
 
-Upstream Copper docs remain useful for Shield, BotPass, Calendar, and Cloud
-behaviour; when product copy conflicts, **ASX Satellite** naming and
+Upstream engine docs remain useful for Shield, BotPass, Calendar, and optional
+Cloud behaviour; when product copy conflicts, **ASX Satellite** naming and
 `com.alison.ASX` win.

@@ -50,13 +50,20 @@ fn autoplay_for_uri(uri: &str) -> AutoplayPolicy {
         return AutoplayPolicy::Deny;
     }
     let u = uri.to_ascii_lowercase();
+    if u.contains("googlevideo.com") || u.contains("youtube.com/shorts") {
+        return AutoplayPolicy::Allow;
+    }
+    if u.contains("youtube.com/watch") || u.contains("youtu.be/") {
+        // Watch: start muted autoplay policy — less aggressive GPU/EGL bring-up
+        // (NVIDIA + WebKitGTK 2.52.x segfault on heavy Allow + decode).
+        return AutoplayPolicy::AllowWithoutSound;
+    }
     if u.contains("youtube.com")
         || u.contains("youtu.be")
         || u.contains("youtube-nocookie.com")
-        || u.contains("googlevideo.com")
         || u.contains("ytimg.com")
     {
-        AutoplayPolicy::Allow
+        AutoplayPolicy::AllowWithoutSound
     } else {
         AutoplayPolicy::AllowWithoutSound
     }

@@ -192,11 +192,7 @@ pub struct DomainStats {
 fn data_root() -> PathBuf {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let base = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| copper_core::platform::home_dir().map(|h| h.join(".local/share")))
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
-        return base.join("asx-satellite");
+        return copper_mcp::local_profiles::profile_data_root(None);
     }
     #[allow(unreachable_code)]
     {
@@ -1831,7 +1827,8 @@ pub fn refresh_memory_exemptions(shell: &Shell) {
         for st in c.borrow().values() {
             for t in &st.tabs {
                 let Some(pid) = t.web_process_pid else { continue };
-                let yt = crate::features::asx_youtube::is_youtube_watch_or_shorts(&t.url);
+                let yt = crate::features::asx_youtube::is_youtube_watch_or_shorts(&t.url)
+                    || crate::features::asx_youtube::is_youtube_url(&t.url);
                 let spa = is_memory_sensitive_host(&t.url);
                 let audio = shell
                     .tab_view(&TabId(t.tab_id.clone()))

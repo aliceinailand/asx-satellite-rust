@@ -114,13 +114,22 @@ window.copper { background: transparent; }
 .copper-column .column-top { min-height: 46px; padding: 0 10px 0 10px; }
 .copper-column .column-body { padding: 0 10px 8px 10px; }
 .copper-column .column-foot { min-height: 44px; padding: 0 8px 0 10px; }
-.copper-column .column-foot .container-name {
-    font-size: 12px;
-    font-weight: 500;
-    margin-left: 2px;
-    opacity: 0.85;
-}
 .copper-column scrollbar { background: transparent; }
+.copper-column.sidebar-collapsed { min-width: 0; padding: 0; }
+.copper-column .column-collapsed-strip {
+  padding: 6px 0;
+  min-width: 0;
+}
+.copper-column .column-collapsed-strip .column-expand {
+  margin: 0 4px;
+}
+.asx-sidebar-paned > separator {
+  background: alpha(@copper_ink, 0.08);
+  min-width: 5px;
+}
+.asx-sidebar-paned > separator:hover {
+  background: alpha(@accent_color, 0.35);
+}
 
 .nav button, .copper-topbar .nav button {
   min-width: 28px; min-height: 28px; padding: 0; border-radius: 7px;
@@ -232,12 +241,19 @@ button.clear-seam {
   min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px;
   background: transparent; box-shadow: none;
 }
-/* Incognito eye on: lilac accent so the "secret agent" state is obvious. */
+/* Incognito Container ON: stealth glyph + lilac pill (off = plain face-cool). */
 button.asx-incognito-toggle.incognito-on {
-  color: #A78BFA;
+  color: #C4B5FD;
+  background-color: rgba(167, 139, 250, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.45);
 }
 button.asx-incognito-toggle.incognito-on:hover {
-  color: #C4B5FD;
+  color: #DDD6FE;
+  background-color: rgba(167, 139, 250, 0.32);
+}
+button.space-head.incognito-container,
+button.space-chip.incognito-container {
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.35);
 }
 
 /* — the header over the page (tabs in the column) — */

@@ -1,13 +1,18 @@
-//! Space widgets: the header in the column, the chips at its foot, the menu,
+//! Space widgets: the header in the column, the chips at its foot,
 //! the editor and the delete question (Mac: `Fork/SpacesUI.swift`).
 //!
-//! - Header: the space's mark and name; click for the space menu.
+//! - Header: the space's mark and name; click opens the editor dialog.
 //! - Chips: every space at the column's foot, the current one on a soft
-//!   square; click to switch, right-click for its menu, drag to reorder,
-//!   drop a tab on one to move it there. `+` confirms then makes a new
-//!   container; trash confirms then removes the current one.
-//! - Editor (`adw::Dialog`): name, icon, colour, own cookies, Incognito Container.
+//!   square; click to switch, drag to reorder, drop a tab on one to move
+//!   it there. `+` confirms then makes a new container; trash confirms
+//!   then removes the current one.
+//! - Editor (`adw::Dialog`): name, icon, colour, activity (created), notes,
+//!   own cookies, Incognito, VPN (`asx://settings/vps`).
 //! - Delete: confirms; remove cannot be undone (tabs and reopen stack go).
+//!
+//! The old container overflow menu (New Container / VPN / Incognito /
+//! Edit / Move / Remove) was retired in 0.8.89. Foot Incognito + Container
+//! Note moved into this editor in 0.8.97.
 
 use super::colour::{Rgb, SpaceColour, Tint};
 use crate::shell::GtkShell;
@@ -19,109 +24,6 @@ use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-
-/// The space menu for `space` (a `gio::MenuModel` over `win.*` actions).
-pub fn menu(shell: &Shell, space: &str) -> gio::Menu {
-    let b = shell.browser();
-    let menu = gio::Menu::new();
-    let many = b.spaces().count() > 1;
-    if many {
-        let switch = gio::Menu::new();
-        for sp in b.spaces() {
-            let label = if sp.id == b.current_space_id() {
-                format!("{}  ✓", sp.name)
-            } else {
-                sp.name.clone()
-            };
-            switch.append(Some(&label), Some(&format!("win.space-switch::{}", sp.id)));
-        }
-        menu.append_section(None, &switch);
-    }
-    let edit = gio::Menu::new();
-    edit.append(
-        Some("Edit Container"),
-        Some(&format!("win.space-edit::{space}")),
-    );
-    edit.append(Some("New Container"), Some("win.new-space"));
-    menu.append_section(None, &edit);
-
-    // Privacy / VPN provider pick (WARP · Proton · GuardWire) for this container.
-    let privacy = gio::Menu::new();
-    if let Some(sp) = b.space(space) {
-        if crate::features::asx_safety::feature_on(shell, keys::FEATURE_WARP) {
-            let current = crate::features::asx_warp::provider(shell);
-            let vpn_sub = gio::Menu::new();
-            let off_mark = if !sp.vpn_enabled { " ✓" } else { "" };
-            vpn_sub.append(
-                Some(&format!("Off{off_mark}")),
-                Some(&format!("win.space-vpn-pick::{space}|off")),
-            );
-            for p in crate::features::asx_warp::Provider::ALL {
-                let mark = if sp.vpn_enabled && current == p {
-                    " ✓"
-                } else {
-                    ""
-                };
-                vpn_sub.append(
-                    Some(&format!("{}{mark}", p.menu_label())),
-                    Some(&format!("win.space-vpn-pick::{space}|{}", p.as_str())),
-                );
-            }
-            let vpn_title = if sp.vpn_enabled {
-                format!("VPN · {}", current.badge())
-            } else {
-                "VPN · Off".into()
-            };
-            privacy.append_submenu(Some(&vpn_title), &vpn_sub);
-        }
-        if crate::features::asx_safety::feature_on(shell, keys::FEATURE_INCOGNITO) {
-            let label = if sp.incognito {
-                "Incognito Container ✓"
-            } else {
-                "Incognito Container"
-            };
-            privacy.append(
-                Some(label),
-                Some(&format!("win.space-incognito::{space}")),
-            );
-        }
-    }
-    if privacy.n_items() > 0 {
-        menu.append_section(Some("Privacy"), &privacy);
-    }
-
-    if many {
-        let order = gio::Menu::new();
-        let at = b.spaces().position(|s| s.id == space).unwrap_or(0);
-        if at > 0 {
-            order.append(Some("Move Left"), Some(&format!("win.space-left::{space}")));
-        }
-        if at + 1 < b.spaces().count() {
-            order.append(
-                Some("Move Right"),
-                Some(&format!("win.space-right::{space}")),
-            );
-        }
-        order.append(
-            Some("Remove Container"),
-            Some(&format!("win.space-delete::{space}")),
-        );
-        menu.append_section(None, &order);
-    }
-    menu
-}
-
-/// A popover menu for `space`, anchored on `parent`.
-pub fn popover(shell: &Shell, space: &str, parent: &impl IsA<gtk::Widget>) -> gtk::PopoverMenu {
-    let pop = gtk::PopoverMenu::from_model(Some(&menu(shell, space)));
-    pop.set_parent(parent);
-    pop.set_has_arrow(false);
-    pop.connect_closed(|p| {
-        let p = p.clone();
-        glib::idle_add_local_once(move || p.unparent());
-    });
-    pop
-}
 
 /// The space's mark: its emoji, else a dot in its colour (`alpha` 0…1).
 pub fn mark_widget(space: &Space, colour: Rgb, alpha: f64, size: i32) -> gtk::Label {
@@ -165,10 +67,6 @@ pub fn header(shell: &Shell) -> gtk::Button {
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     name.set_xalign(0.0);
     row.append(&name);
-    let chevron = gtk::Image::from_icon_name("pan-down-symbolic");
-    chevron.add_css_class("faint");
-    chevron.set_pixel_size(12);
-    row.append(&chevron);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     row.append(&spacer);
@@ -179,12 +77,24 @@ pub fn header(shell: &Shell) -> gtk::Button {
         lock.set_pixel_size(12);
         row.append(&lock);
     }
+    if space.has_password_lock() {
+        let pw = gtk::Image::from_icon_name(crate::features::asx_container_lock::ICON_LOCKED);
+        pw.add_css_class("muted");
+        let tip = if crate::features::asx_container_lock::is_write_locked(shell, &space.id) {
+            "Password locked — click Edit to unlock"
+        } else {
+            "Password set — unlocked this session"
+        };
+        pw.set_tooltip_text(Some(tip));
+        pw.set_pixel_size(12);
+        row.append(&pw);
+    }
     if space.incognito {
-        let eye = gtk::Image::from_icon_name("view-conceal-symbolic");
-        eye.add_css_class("muted");
-        eye.set_tooltip_text(Some("Incognito Container — tabs are Private"));
-        eye.set_pixel_size(12);
-        row.append(&eye);
+        let mark = gtk::Image::from_icon_name("user-invisible-symbolic");
+        mark.add_css_class("asx-incognito-mark");
+        mark.set_tooltip_text(Some("Incognito Container — tabs are Private"));
+        mark.set_pixel_size(12);
+        row.append(&mark);
     }
 
     let button = gtk::Button::new();
@@ -194,16 +104,16 @@ pub fn header(shell: &Shell) -> gtk::Button {
     }
     button.set_child(Some(&row));
     let tip = match (space.incognito, count) {
-        (true, 0) => "Incognito Container — no tabs".to_string(),
-        (true, 1) => "Incognito Container — 1 Private tab".to_string(),
-        (true, n) => format!("Incognito Container — {n} Private tabs"),
-        (false, 0) => "No tabs".to_string(),
-        (false, 1) => "1 tab".to_string(),
-        (false, n) => format!("{n} tabs"),
+        (true, 0) => "Edit container — Incognito, no tabs".to_string(),
+        (true, 1) => "Edit container — Incognito, 1 Private tab".to_string(),
+        (true, n) => format!("Edit container — Incognito, {n} Private tabs"),
+        (false, 0) => "Edit container — no tabs".to_string(),
+        (false, 1) => "Edit container — 1 tab".to_string(),
+        (false, n) => format!("Edit container — {n} tabs"),
     };
     button.set_tooltip_text(Some(&tip));
     button.update_property(&[gtk::accessible::Property::Label(&format!(
-        "Container {}{}, menu",
+        "Edit container {}{}",
         space.name,
         if space.incognito {
             ", Incognito"
@@ -213,9 +123,9 @@ pub fn header(shell: &Shell) -> gtk::Button {
     ))]);
     let weak = shell.downgrade();
     let id = space.id.clone();
-    button.connect_clicked(move |b| {
+    button.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            popover(&s, &id, b).popup();
+            edit_space(&s, &id);
         }
     });
     // A tab dropped on the header lands at the top of Saved, through the
@@ -260,23 +170,29 @@ pub fn chips(shell: &Shell) -> gtk::Box {
     let trash = gtk::Button::from_icon_name("user-trash-symbolic");
     trash.add_css_class("foot-button");
     trash.add_css_class("asx-remove-container");
-    let can_remove = spaces.len() > 1;
-    // Actionable buttons follow the action's enabled flag — `set_sensitive`
-    // alone is overridden while `win.delete-space` stays enabled. Unbind the
-    // action when this is the only container so the trash greys out.
+    let locked = crate::features::asx_container_lock::is_write_locked(shell, &current);
+    let can_remove = spaces.len() > 1 && !locked;
+    let show_disabled = crate::features::asx_safety::feature_on(
+        shell,
+        copper_core::settings::keys::FEATURE_SHOW_INACTIVE_CHROME,
+    );
     if can_remove {
         trash.set_action_name(Some("win.delete-space"));
     } else {
         trash.set_action_name(None::<&str>);
     }
-    trash.set_sensitive(can_remove);
-    trash.set_tooltip_text(Some(if can_remove {
+    crate::window::apply_actionable(&trash, can_remove, show_disabled);
+    trash.set_tooltip_text(Some(if locked {
+        "Unlock password to remove this Container"
+    } else if spaces.len() > 1 {
         "Remove this Container"
     } else {
         "Cannot remove the only Container"
     }));
     trash.update_property(&[gtk::accessible::Property::Label(if can_remove {
         "Remove this Container"
+    } else if locked {
+        "Unlock password to remove this Container"
     } else {
         "Cannot remove the only Container"
     })]);
@@ -325,23 +241,20 @@ fn chip(shell: &Shell, sp: &Space, current: bool, dark: bool, column_ink: Rgb) -
     ))]);
     let weak = shell.downgrade();
     let id = sp.id.clone();
-    button.connect_clicked(move |b| {
+    button.connect_clicked(move |_| {
         let Some(s) = weak.upgrade() else { return };
-        if s.browser().current_space_id() == id {
-            popover(&s, &id, b).popup();
-        } else {
+        if s.browser().current_space_id() != id {
             s.switch_space(&id);
         }
     });
+    // Right-click opens the editor (container overflow menu retired).
     let right = gtk::GestureClick::new();
     right.set_button(3);
     let weak = shell.downgrade();
     let id = sp.id.clone();
-    right.connect_pressed(move |g, _, _, _| {
-        let (Some(s), Some(w)) = (weak.upgrade(), g.widget()) else {
-            return;
-        };
-        popover(&s, &id, &w).popup();
+    right.connect_pressed(move |_, _, _, _| {
+        let Some(s) = weak.upgrade() else { return };
+        edit_space(&s, &id);
     });
     button.add_controller(right);
 
@@ -368,6 +281,27 @@ fn chip(shell: &Shell, sp: &Space, current: bool, dark: bool, column_ink: Rgb) -
                 s.move_space(space, to);
             }
         } else {
+            // Moving a tab into a locked container is blocked.
+            if crate::features::asx_container_lock::refuse_if_locked(
+                &s,
+                &target,
+                "move tabs into it",
+            ) {
+                return true;
+            }
+            // Moving a tab out of a locked container (current) is blocked.
+            let from = s
+                .browser()
+                .tab(&TabId(v.clone()))
+                .map(|t| t.space.clone())
+                .unwrap_or_default();
+            if crate::features::asx_container_lock::refuse_if_locked(
+                &s,
+                &from,
+                "move tabs out of it",
+            ) {
+                return true;
+            }
             s.move_to_space(&TabId(v), &target);
         }
         true
@@ -385,6 +319,7 @@ pub fn new_space(shell: &Shell) {
 pub fn create_space_now(shell: &Shell) {
     let name = super::fresh_name(shell.browser().spaces());
     let id = shell.add_space(&name);
+    crate::features::asx_container_activity::on_container_created(shell, &id);
     edit_space(shell, &id);
 }
 
@@ -429,16 +364,33 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
 
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
+    let write_locked = crate::features::asx_container_lock::is_write_locked(shell, id);
     let name = adw::EntryRow::new();
     name.set_title("Name");
     name.set_text(&space.name);
+    name.set_sensitive(!write_locked);
     group.add(&name);
     let icon = adw::EntryRow::new();
     icon.set_title("Emoji (optional)");
     if let Some(i) = space.icon.as_deref().filter(|i| !i.starts_with("sf:")) {
         icon.set_text(i);
     }
+    icon.set_sensitive(!write_locked);
     group.add(&icon);
+
+    let created_row = adw::ActionRow::new();
+    created_row.set_title(&format_created_line(space.created_at));
+    created_row.set_activatable(false);
+    group.add(&created_row);
+    if let Some(last) = space.last_active_at {
+        let active_row = adw::ActionRow::new();
+        active_row.set_title(&format!(
+            "Last active: {}",
+            format_activity_instant(last)
+        ));
+        active_row.set_activatable(false);
+        group.add(&active_row);
+    }
     page.add(&group);
 
     let colours = adw::PreferencesGroup::new();
@@ -489,13 +441,16 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
         let all = all.clone();
         let c = *c;
         b.connect_clicked(move |me| {
+            let Some(s) = weak.upgrade() else { return };
+            if crate::features::asx_container_lock::refuse_if_locked(&s, &id, "change its colour")
+            {
+                return;
+            }
             for x in &all {
                 x.remove_css_class("chosen");
             }
             me.add_css_class("chosen");
-            if let Some(s) = weak.upgrade() {
-                s.set_space_colour(&id, c);
-            }
+            s.set_space_colour(&id, c);
         });
     }
     let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -512,6 +467,74 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
     own.set_active(space.profile.is_some());
     cookies.add(&own);
     page.add(&cookies);
+
+    let lock_group = adw::PreferencesGroup::new();
+    lock_group.set_title("Password lock");
+    let lock_row = adw::ActionRow::new();
+    lock_row.set_title(if space.has_password_lock() {
+        "Unlock or remove password"
+    } else {
+        "Set password"
+    });
+    lock_row.set_subtitle(
+        "Write guardrail: blocks new tabs, rename, move, and remove. Viewing tabs stays allowed.",
+    );
+    let lock_btn = gtk::Button::from_icon_name(crate::features::asx_container_lock::ICON_LOCKED);
+    lock_btn.add_css_class("flat");
+    lock_btn.set_valign(gtk::Align::Center);
+    lock_btn.set_tooltip_text(Some(if space.has_password_lock() {
+        "Password…"
+    } else {
+        "Set password…"
+    }));
+    let weak_lock = shell.downgrade();
+    let sid_lock = id.to_string();
+    let dlg_lock = dialog.downgrade();
+    lock_btn.connect_clicked(move |_| {
+        if let Some(d) = dlg_lock.upgrade() {
+            d.close();
+        }
+        if let Some(s) = weak_lock.upgrade() {
+            crate::features::asx_container_lock::open_password_dialog(&s, &sid_lock);
+        }
+    });
+    lock_row.add_suffix(&lock_btn);
+    lock_row.set_activatable_widget(Some(&lock_btn));
+    lock_group.add(&lock_row);
+    page.add(&lock_group);
+
+    let notes_on = crate::features::asx_safety::feature_on(shell, keys::FEATURE_NOTES);
+    let notes_view = gtk::TextView::new();
+    notes_view.set_wrap_mode(gtk::WrapMode::WordChar);
+    notes_view.set_left_margin(8);
+    notes_view.set_right_margin(8);
+    notes_view.set_top_margin(6);
+    notes_view.set_bottom_margin(6);
+    notes_view.set_editable(notes_on && !write_locked);
+    notes_view.set_accepts_tab(false);
+    if notes_on {
+        notes_view
+            .buffer()
+            .set_text(&crate::features::asx_notes::container_note_text(id));
+    } else {
+        notes_view
+            .buffer()
+            .set_text("Notes is off in Settings → Features");
+    }
+    let notes_scroll = gtk::ScrolledWindow::new();
+    notes_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    notes_scroll.set_min_content_height(120);
+    notes_scroll.set_child(Some(&notes_view));
+    let notes_group = adw::PreferencesGroup::new();
+    notes_group.set_title("Notes");
+    notes_group.set_description(Some(
+        "Whole-container note — saved when you close this dialog.",
+    ));
+    let notes_holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    notes_holder.set_margin_top(4);
+    notes_holder.append(&notes_scroll);
+    notes_group.add(&notes_holder);
+    page.add(&notes_group);
 
     let privacy = adw::PreferencesGroup::new();
     privacy.set_title("Privacy");
@@ -566,6 +589,10 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
         delete.add_css_class("flat");
         delete.add_css_class("error");
         delete.set_halign(gtk::Align::Center);
+        delete.set_sensitive(!write_locked);
+        if write_locked {
+            delete.set_tooltip_text(Some("Unlock password to remove this container"));
+        }
         let weak = shell.downgrade();
         let sid = id.to_string();
         let dlg = dialog.downgrade();
@@ -595,24 +622,44 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
         });
     }
 
-    // Apply on the way out: name, icon, profile, Incognito Container.
+    // Apply on the way out: name, icon, notes, profile, Incognito Container.
     let weak = shell.downgrade();
     let sid = id.to_string();
     let original_profile = space.profile.clone();
     let was_incognito = space.incognito;
     let was_vpn = space.vpn_enabled;
     let was_provider = prov;
+    let was_name = space.name.clone();
+    let was_icon = space.icon.clone();
+    let notes_view_save = notes_view.clone();
     dialog.connect_closed(move |_| {
         gtk::style_context_remove_provider_for_display(&display, &provider);
         let Some(s) = weak.upgrade() else { return };
-        s.rename_space(&sid, &name.text());
+        let locked = crate::features::asx_container_lock::is_write_locked(&s, &sid);
+        let new_name = name.text().to_string();
         let icon_text = icon.text().to_string();
-        s.set_space_icon(
-            &sid,
-            Some(&icon_text)
-                .filter(|t| !t.trim().is_empty())
-                .map(|t| t.as_str()),
-        );
+        let icon_wanted = Some(icon_text.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| t.to_string());
+        if locked {
+            let renamed = new_name.trim() != was_name.trim();
+            let icon_changed = icon_wanted != was_icon;
+            if renamed || icon_changed {
+                crate::features::asx_container_lock::refuse_if_locked(&s, &sid, "rename it");
+            }
+        } else {
+            s.rename_space(&sid, &new_name);
+            s.set_space_icon(&sid, icon_wanted.as_deref());
+        }
+        if notes_on && !locked {
+            let buf = notes_view_save.buffer();
+            let text = buf
+                .text(&buf.start_iter(), &buf.end_iter(), false)
+                .to_string();
+            if let Err(e) = crate::features::asx_notes::set_container_note_text(&sid, &text) {
+                s.toast(&format!("Container note save failed: {e}"));
+            }
+        }
         let wanted = if own.is_active() {
             Some(original_profile.clone().unwrap_or_else(|| {
                 let n = name.text().trim().to_string();
@@ -630,7 +677,6 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
             } else {
                 s.toast("Incognito Container off — tabs are normal again");
             }
-            crate::features::asx_safety::refresh_incognito_foot(&s);
             // Private tabs drop out of crash recovery / session.
             crate::features::asx_safety::snapshot_now(&s);
         }
@@ -650,9 +696,70 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
     Some(dialog)
 }
 
+/// `Created: December 1, 2026 4:05 PM (15 days ago)` — or unknown if unset.
+fn format_created_line(created_at: Option<u64>) -> String {
+    match created_at {
+        Some(secs) => format!("Created: {}", format_activity_instant(secs)),
+        None => "Created: unknown".into(),
+    }
+}
+
+/// `December 1, 2026 4:05 PM (15 days ago)`.
+fn format_activity_instant(unix_secs: u64) -> String {
+    let Some(utc) = chrono::DateTime::from_timestamp(unix_secs as i64, 0) else {
+        return "unknown".into();
+    };
+    let local = utc.with_timezone(&chrono::Local);
+    let pretty = local.format("%B %-d, %Y %-I:%M %p").to_string();
+    let ago = relative_ago(&local);
+    format!("{pretty} ({ago})")
+}
+
+fn relative_ago(when: &chrono::DateTime<chrono::Local>) -> String {
+    let now = chrono::Local::now();
+    let dur = now.signed_duration_since(*when);
+    let secs = dur.num_seconds().abs();
+    if secs < 60 {
+        return "just now".into();
+    }
+    let mins = dur.num_minutes().abs();
+    if mins < 60 {
+        return format!(
+            "{mins} minute{} ago",
+            if mins == 1 { "" } else { "s" }
+        );
+    }
+    let hours = dur.num_hours().abs();
+    if hours < 24 {
+        return format!(
+            "{hours} hour{} ago",
+            if hours == 1 { "" } else { "s" }
+        );
+    }
+    let days = dur.num_days().abs();
+    if days < 45 {
+        return format!("{days} day{} ago", if days == 1 { "" } else { "s" });
+    }
+    let months = (days as f64 / 30.44).round() as i64;
+    if months < 18 {
+        return format!(
+            "{months} month{} ago",
+            if months == 1 { "" } else { "s" }
+        );
+    }
+    let years = (days as f64 / 365.25).round() as i64;
+    format!(
+        "{years} year{} ago",
+        if years == 1 { "" } else { "s" }
+    )
+}
+
 /// Confirm before removing a container. Tabs and that container's reopen
 /// stack are discarded — cannot be undone.
 pub fn ask_delete(shell: &Shell, id: &str) {
+    if crate::features::asx_container_lock::refuse_if_locked(shell, id, "remove it") {
+        return;
+    }
     let name = {
         let b = shell.browser();
         let Some(sp) = b.space(id) else { return };

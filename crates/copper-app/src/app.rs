@@ -68,6 +68,8 @@ fn restart_target_exe(current: &std::path::Path) -> std::path::PathBuf {
 /// Without a new session, the child dies with the parent (SIGHUP) and Restart
 /// looks like a plain Quit — that was the relaunch bug.
 pub fn restart(shell: &Shell) {
+    // Drop Stay Awake inhibitor before quitting so sleep is not left blocked.
+    crate::features::asx_flags::release_stay_awake();
     shell.shutdown();
     match std::env::current_exe() {
         Ok(current) => {

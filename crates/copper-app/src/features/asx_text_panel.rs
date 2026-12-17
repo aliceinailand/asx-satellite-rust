@@ -114,6 +114,15 @@ impl TextPanel {
         view.set_bottom_margin(10);
         view.set_vexpand(true);
         view.set_hexpand(true);
+        // Click anywhere in the report → select all (easy Copy / Ctrl+C).
+        let select_all = gtk::GestureClick::new();
+        select_all.set_button(1);
+        let view_sel = view.clone();
+        select_all.connect_released(move |_, _, _, _| {
+            let buf = view_sel.buffer();
+            buf.select_range(&buf.start_iter(), &buf.end_iter());
+        });
+        view.add_controller(select_all);
 
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);

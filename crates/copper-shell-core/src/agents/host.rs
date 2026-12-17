@@ -166,13 +166,17 @@ impl<P: Platform> Host for AppHost<P> {
 
     fn go_back(&self, id: &TabId) {
         if let Some(p) = self.shell().and_then(|s| s.page(id)) {
-            p.back();
+            if p.can_go_back() {
+                p.back();
+            }
         }
     }
 
     fn go_forward(&self, id: &TabId) {
         if let Some(p) = self.shell().and_then(|s| s.page(id)) {
-            p.forward();
+            if p.can_go_forward() {
+                p.forward();
+            }
         }
     }
 

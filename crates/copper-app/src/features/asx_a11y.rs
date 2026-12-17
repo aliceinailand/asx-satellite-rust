@@ -442,7 +442,12 @@ pub fn refresh_strip_chrome(shell: &Shell) {
         set(&refs.zoom_reset, strip.show_zoom);
         set(&refs.zoom_in, strip.show_zoom);
         set(&refs.audio, strip.show_audio);
-        set(&refs.stop, strip.show_stop);
+        // Stop/eject only while TTS is actually Playing (strip.show_stop = user may
+        // include the control when playing; never show at idle/paused).
+        set(
+            &refs.stop,
+            strip.show_stop && asx_tts::is_playing(),
+        );
         set(&refs.cvd, strip.show_cvd);
         set(&refs.contrast, strip.show_contrast);
         set(&refs.motion, strip.show_motion);

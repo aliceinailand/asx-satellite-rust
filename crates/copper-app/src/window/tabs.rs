@@ -68,7 +68,12 @@ pub fn refresh_active_pin(shell: &Shell) {
             btn.set_icon_name(pin_icon_name(pinned));
             btn.set_tooltip_text(Some(tip));
             btn.update_property(&[gtk::accessible::Property::Label(tip)]);
-            btn.set_sensitive(has && !private);
+            let pin_ok = has && !private;
+            let show_disabled = crate::features::asx_safety::feature_on(
+                shell,
+                copper_core::settings::keys::FEATURE_SHOW_INACTIVE_CHROME,
+            );
+            crate::window::apply_actionable(&btn, pin_ok, show_disabled);
             if pinned {
                 btn.add_css_class("asx-pin-on");
             } else {

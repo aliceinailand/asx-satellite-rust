@@ -65,6 +65,12 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         "Home button left of Back / Forward / Reload (opens new-tab / blank)",
     ),
     (
+        keys::FEATURE_SHOW_INACTIVE_CHROME,
+        false, // default: hide until actionable (no grey ghosts)
+        "Tabs",
+        "Show inactive buttons as disabled — Back / Forward / Reopen stay visible but greyed when they can't act (off = hide them)",
+    ),
+    (
         keys::FEATURE_VIMIUM,
         true,
         "Tabs",

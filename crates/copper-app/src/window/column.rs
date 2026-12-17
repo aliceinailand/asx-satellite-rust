@@ -24,12 +24,25 @@ use copper_shell_core::folders::{self, FolderRow};
 use copper_shell_core::sidedrop::{self, Kind, Line, Target};
 use gtk4 as gtk;
 use gtk4::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Default column width (points, like the Mac's `sidebar.width`).
 pub const WIDTH: f64 = 256.0;
+pub const WIDTH_MIN: f64 = 200.0;
+pub const WIDTH_MAX: f64 = 420.0;
+/// Narrow strip when [`keys::SIDEBAR_COLLAPSED`] is on (expand chevron + scorpion).
+pub const COLLAPSED_WIDTH: i32 = 44;
+
+pub fn sidebar_width_px(shell: &Shell) -> i32 {
+    shell
+        .settings()
+        .get(keys::SIDEBAR_WIDTH)
+        .and_then(|v| v.as_f64())
+        .unwrap_or(WIDTH)
+        .clamp(WIDTH_MIN, WIDTH_MAX) as i32
+}
 
 /// How far a folder's rows step in (Windows: `FOLDER_STEP`).
 /// Child indent under a group head (Style Guide 8px rhythm → 16px).
@@ -55,7 +68,7 @@ pub struct Column {
     pub head_chrome: gtk::Widget,
     /// Scrollable tab list (reparented to the inner paned end for Right).
     pub tabs_pane: gtk::Widget,
-    /// Foot: scorpion, container name, chips, menu (stays left for Right).
+    /// Foot: scorpion, timer, VPN, name, Incognito, chips, tools (stays left for Right).
     pub foot_chrome: gtk::Widget,
     nav: Nav,
     scroller: gtk::ScrolledWindow,
@@ -76,10 +89,10 @@ pub struct Column {
     /// Foot: reopen last closed tab (`win.reopen-tab` / Ctrl+Shift+T).
     reopen: gtk::Button,
     chips: gtk::Box,
-    /// Read-only active container name beside the scorpion (header above edits it).
-    container_name: gtk::Label,
-    /// Tiny VPN provider badge (WARP / Proton / GuardWire) when VPN is on.
-    vpn_badge: gtk::Label,
+    /// Password lock affordance (opens Set / Unlock / Remove modal).
+    lock_btn: gtk::Button,
+    /// Tiny VPN / VPS provider badge when routing is on (click → asx://settings/vps).
+    vpn_badge: gtk::Button,
     rows: RefCell<HashMap<TabId, Row>>,
     /// Saved's then Today's lines as drawn, in order: in Saved, the widget,
     /// and the line a drag reads (its place filled in when it asks).
@@ -89,6 +102,9 @@ pub struct Column {
     folder_css: gtk::CssProvider,
     /// The tab being dragged, from the moment its row is picked up.
     dragging: RefCell<Option<TabId>>,
+    collapsed: Cell<bool>,
+    /// Expand chevron + scorpion when the column is collapsed to a strip.
+    collapsed_strip: gtk::Box,
 }
 
 impl Column {
@@ -98,12 +114,7 @@ impl Column {
         // Rows expand inside the column; the column itself never takes
         // the page's room.
         widget.set_hexpand(false);
-        let width = shell
-            .settings()
-            .get(keys::SIDEBAR_WIDTH)
-            .and_then(|v| v.as_f64())
-            .unwrap_or(WIDTH)
-            .clamp(200.0, 420.0);
+        let width = f64::from(sidebar_width_px(shell));
         widget.set_size_request(width as i32, -1);
         widget.update_property(&[gtk::accessible::Property::Label("Tabs")]);
 
@@ -113,9 +124,24 @@ impl Column {
         top.add_css_class("column-top");
         let controls = gtk::WindowControls::new(gtk::PackType::Start);
         top.append(&controls);
+        let wc_sep = gtk::Separator::new(gtk::Orientation::Vertical);
+        wc_sep.set_margin_start(4);
+        wc_sep.set_margin_end(2);
+        wc_sep.set_valign(gtk::Align::Center);
+        top.append(&wc_sep);
         let nav = Nav::new(shell);
         nav.widget.set_valign(gtk::Align::Center);
+        nav.widget.set_margin_start(2);
         top.append(&nav.widget);
+        top.set_hexpand(true);
+        let collapse = gtk::Button::from_icon_name("sidebar-show-symbolic");
+        collapse.add_css_class("flat");
+        collapse.add_css_class("column-collapse");
+        collapse.set_valign(gtk::Align::Center);
+        collapse.set_tooltip_text(Some("Collapse sidebar (Ctrl+Shift+B)"));
+        collapse.update_property(&[gtk::accessible::Property::Label("Collapse sidebar")]);
+        collapse.set_action_name(Some("win.toggle-sidebar-collapse"));
+        top.append(&collapse);
         let handle = gtk::WindowHandle::new();
         handle.set_child(Some(&top));
         let head_chrome: gtk::Widget = handle.clone().upcast();
@@ -247,10 +273,12 @@ impl Column {
         let tabs_pane: gtk::Widget = body_handle.clone().upcast();
         widget.append(&body_handle);
 
-        // Foot: scorpion | notch | HH:MM:SS | VPN | name | chips;
-        // container tools (Note, Search); then door | reopen | menu.
+        // Foot: scorpion | notch | HH:MM:SS | VPN | lock | chips | Search |
+        // door | reopen | restart | dashboard.
+        // Incognito + Container Note → Edit Container dialog (not foot).
+        // Container overflow menu retired — New Container stays on chips (+);
+        // VPS → asx://settings/vps.
         // Aa / Audio / Stop live only on the header strip (left of address).
-        // Timer is two notches right of the scorpion.
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         foot.add_css_class("column-foot");
 
@@ -264,39 +292,45 @@ impl Column {
         notch.set_hexpand(false);
         foot.append(&notch);
         foot.append(&super::session_uptime_label());
-        let vpn_badge = gtk::Label::new(None);
+        let vpn_badge = gtk::Button::new();
         vpn_badge.add_css_class("vpn-provider-badge");
+        vpn_badge.add_css_class("foot-button");
+        vpn_badge.add_css_class("flat");
         vpn_badge.add_css_class("dim-label");
         vpn_badge.set_valign(gtk::Align::Center);
         vpn_badge.set_visible(false);
-        vpn_badge.set_tooltip_text(Some("VPN"));
+        vpn_badge.set_tooltip_text(Some("VPS / VPN — asx://settings/vps"));
+        let weak_vpn = shell.downgrade();
+        vpn_badge.connect_clicked(move |_| {
+            if let Some(s) = weak_vpn.upgrade() {
+                s.open(
+                    "asx://settings/vps",
+                    copper_shell_core::shell::OpenTab::default(),
+                );
+            }
+        });
         foot.append(&vpn_badge);
-        let container_name = gtk::Label::new(Some(&name));
-        container_name.add_css_class("container-name");
-        container_name.add_css_class("dim-label");
-        container_name.set_valign(gtk::Align::Center);
-        container_name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        container_name.set_max_width_chars(14);
-        container_name.set_xalign(0.0);
-        container_name.set_tooltip_text(Some("Active container"));
-        container_name.update_property(&[gtk::accessible::Property::Label(&format!(
-            "Active container {name}"
-        ))]);
-        foot.append(&container_name);
+        let lock_btn = gtk::Button::from_icon_name(crate::features::asx_container_lock::ICON_LOCKED);
+        lock_btn.add_css_class("flat");
+        lock_btn.add_css_class("foot-button");
+        lock_btn.add_css_class("asx-container-lock");
+        lock_btn.set_valign(gtk::Align::Center);
+        lock_btn.set_tooltip_text(Some("Container password lock"));
+        lock_btn.update_property(&[gtk::accessible::Property::Label(
+            "Container password lock",
+        )]);
+        let weak_lock = shell.downgrade();
+        lock_btn.connect_clicked(move |_| {
+            let Some(s) = weak_lock.upgrade() else { return };
+            let id = s.browser().current_space_id().to_string();
+            crate::features::asx_container_lock::open_password_dialog(&s, &id);
+        });
+        foot.append(&lock_btn);
+        // Incognito + Container Note live in Edit Container (not foot) as of 0.8.97.
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         chips.set_hexpand(true);
         chips.set_valign(gtk::Align::Center);
         foot.append(&chips);
-        if crate::features::asx_safety::feature_on(
-            shell,
-            copper_core::settings::keys::FEATURE_NOTES,
-        ) {
-            foot.append(&crate::features::asx_workspace::action_icon(
-                "x-office-document-symbolic",
-                "Container Note",
-                "win.container-note",
-            ));
-        }
         if crate::features::asx_safety::feature_on(
             shell,
             copper_core::settings::keys::FEATURE_SEARCH_ALL_TABS,
@@ -315,17 +349,23 @@ impl Column {
         reopen.set_tooltip_text(Some("Reopen"));
         reopen.set_action_name(Some("win.reopen-tab"));
         let space = shell.browser().current_space_id().to_string();
-        reopen.set_sensitive(shell.browser().has_closed_in_space(&space));
+        let can_reopen = shell.browser().has_closed_in_space(&space);
+        let show_disabled = crate::features::asx_safety::feature_on(
+            shell,
+            copper_core::settings::keys::FEATURE_SHOW_INACTIVE_CHROME,
+        );
+        crate::window::apply_actionable(&reopen, can_reopen, show_disabled);
         foot.append(&reopen);
         // Hamburger retired — Restart + Dashboard (same as topbar end).
-        let restart = gtk::Button::from_icon_name("view-refresh-symbolic");
+        // Unique icons: Restart ≠ Reload (view-refresh); Dashboard ≠ Home (go-home).
+        let restart = gtk::Button::from_icon_name("system-reboot-symbolic");
         restart.add_css_class("foot-button");
         restart.add_css_class("flat");
         restart.set_valign(gtk::Align::Center);
         restart.set_tooltip_text(Some("Restart ASX Satellite (keeps session)"));
         restart.update_property(&[gtk::accessible::Property::Label("Restart")]);
         restart.set_action_name(Some("win.restart"));
-        let dashboard = gtk::Button::from_icon_name("user-home-symbolic");
+        let dashboard = gtk::Button::from_icon_name("view-grid-symbolic");
         dashboard.add_css_class("foot-button");
         dashboard.add_css_class("flat");
         dashboard.set_valign(gtk::Align::Center);
@@ -338,6 +378,25 @@ impl Column {
         foot_handle.set_child(Some(&foot));
         let foot_chrome: gtk::Widget = foot_handle.clone().upcast();
         widget.append(&foot_handle);
+
+        let collapsed_strip = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        collapsed_strip.add_css_class("column-collapsed-strip");
+        collapsed_strip.set_visible(false);
+        let expand = gtk::Button::from_icon_name("pan-end-symbolic");
+        expand.add_css_class("flat");
+        expand.add_css_class("column-expand");
+        expand.set_tooltip_text(Some("Expand sidebar (Ctrl+Shift+B)"));
+        expand.update_property(&[gtk::accessible::Property::Label("Expand sidebar")]);
+        expand.set_action_name(Some("win.toggle-sidebar-collapse"));
+        collapsed_strip.append(&expand);
+        let strip_spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        strip_spacer.set_vexpand(true);
+        collapsed_strip.append(&strip_spacer);
+        let strip_scorpion = crate::features::asx_connectivity::active_mark(shell);
+        strip_scorpion.set_halign(gtk::Align::Center);
+        strip_scorpion.set_valign(gtk::Align::End);
+        collapsed_strip.append(&strip_scorpion);
+        widget.append(&collapsed_strip);
 
         let folder_css = gtk::CssProvider::new();
         gtk::style_context_add_provider_for_display(
@@ -365,15 +424,37 @@ impl Column {
             marker,
             reopen,
             chips,
-            container_name,
+            lock_btn,
             vpn_badge,
             rows: RefCell::default(),
             lines: RefCell::default(),
             folder_css,
             dragging: RefCell::default(),
+            collapsed: Cell::new(shell.settings().sidebar_collapsed()),
+            collapsed_strip,
         });
+        me.apply_collapsed(me.collapsed.get());
         me.wire_drop(shell);
         me
+    }
+
+    pub fn is_collapsed(&self) -> bool {
+        self.collapsed.get()
+    }
+
+    /// Collapsed strip vs full column (width comes from the parent paned).
+    pub fn apply_collapsed(&self, collapsed: bool) {
+        self.collapsed.set(collapsed);
+        self.collapsed_strip.set_visible(collapsed);
+        self.head_chrome.set_visible(!collapsed);
+        self.tabs_pane.set_visible(!collapsed);
+        self.foot_chrome.set_visible(!collapsed);
+        if collapsed {
+            self.widget.add_css_class("sidebar-collapsed");
+            self.widget.set_size_request(COLLAPSED_WIDTH, -1);
+        } else {
+            self.widget.remove_css_class("sidebar-collapsed");
+        }
     }
 
     /// One drop target for the whole body: the header, Saved, the seam,
@@ -569,8 +650,12 @@ impl Column {
     pub fn update_nav(&self, shell: &Shell) {
         self.nav.update(shell);
         let space = shell.browser().current_space_id().to_string();
-        self.reopen
-            .set_sensitive(shell.browser().has_closed_in_space(&space));
+        let can_reopen = shell.browser().has_closed_in_space(&space);
+        let show_disabled = crate::features::asx_safety::feature_on(
+            shell,
+            copper_core::settings::keys::FEATURE_SHOW_INACTIVE_CHROME,
+        );
+        crate::window::apply_actionable(&self.reopen, can_reopen, show_disabled);
         crate::features::asx_safety::refresh_incognito_foot(shell);
         crate::window::tabs::refresh_active_pin(shell);
     }
@@ -599,41 +684,45 @@ impl Column {
             None
         };
         if let Some(badge) = vpn_name {
-            self.vpn_badge.set_text(badge);
+            self.vpn_badge.set_label(badge);
             self.vpn_badge.set_visible(true);
             self.vpn_badge.set_tooltip_text(Some(&format!(
-                "VPN · {} — pick another in the container menu",
+                "VPS · {} — open asx://settings/vps",
                 crate::features::asx_warp::provider(shell).label()
             )));
             self.vpn_badge
-                .update_property(&[gtk::accessible::Property::Label(&format!("VPN {badge}"))]);
+                .update_property(&[gtk::accessible::Property::Label(&format!(
+                    "VPS {badge}, open settings"
+                ))]);
         } else {
-            self.vpn_badge.set_text("");
+            self.vpn_badge.set_label("");
             self.vpn_badge.set_visible(false);
         }
-        let label = match (space.incognito, vpn_name) {
-            (true, Some(v)) => format!("{name} · Incognito · {v}"),
-            (true, None) => format!("{name} · Incognito"),
-            (false, Some(v)) => format!("{name} · {v}"),
-            (false, None) => name.clone(),
-        };
-        self.container_name.set_text(&label);
-        self.container_name
-            .update_property(&[gtk::accessible::Property::Label(&format!(
-                "Active container {label}"
-            ))]);
-        if space.incognito {
-            self.container_name.set_tooltip_text(Some(
-                "Incognito",
-            ));
+        let locked = crate::features::asx_container_lock::is_write_locked(shell, &space.id);
+        let icon = crate::features::asx_container_lock::chrome_icon_name(
+            space.has_password_lock(),
+            locked,
+        );
+        self.lock_btn.set_icon_name(icon);
+        if space.has_password_lock() {
+            self.lock_btn.set_tooltip_text(Some(if locked {
+                "Password locked — click to unlock"
+            } else {
+                "Unlocked this session — click for password options"
+            }));
+            self.lock_btn.add_css_class("suggested-action");
         } else {
-            self.container_name.set_tooltip_text(Some(
-                "Active container (edit the name in the header above)",
-            ));
+            self.lock_btn
+                .set_tooltip_text(Some("Set container password lock"));
+            self.lock_btn.remove_css_class("suggested-action");
         }
         let space_id = shell.browser().current_space_id().to_string();
-        self.reopen
-            .set_sensitive(shell.browser().has_closed_in_space(&space_id));
+        let can_reopen = shell.browser().has_closed_in_space(&space_id);
+        let show_disabled = crate::features::asx_safety::feature_on(
+            shell,
+            copper_core::settings::keys::FEATURE_SHOW_INACTIVE_CHROME,
+        );
+        crate::window::apply_actionable(&self.reopen, can_reopen, show_disabled);
         crate::features::asx_safety::refresh_incognito_foot(shell);
         crate::window::tabs::refresh_active_pin(shell);
     }
@@ -1229,6 +1318,9 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     let weak = shell.downgrade();
     click.connect_released(move |_, _, _, _| {
         if let Some(s) = weak.upgrade() {
+            if crate::features::asx_container_lock::refuse_current(&s, "create a tab") {
+                return;
+            }
             s.ui().card.open(&s, Mode::Launch);
         }
     });
@@ -1239,6 +1331,9 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
         use gtk::gdk::Key;
         if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
             if let Some(s) = weak.upgrade() {
+                if crate::features::asx_container_lock::refuse_current(&s, "create a tab") {
+                    return glib::Propagation::Stop;
+                }
                 s.ui().card.open(&s, Mode::Launch);
             }
             return glib::Propagation::Stop;

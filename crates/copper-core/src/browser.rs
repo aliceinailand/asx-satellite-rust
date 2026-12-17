@@ -808,6 +808,9 @@ impl Browser {
         }
         self.leave();
         self.current = id.to_string();
+        if let Some(row) = self.row_mut(id) {
+            row.space.touch_active();
+        }
         self.ensure_active();
         self.changed(BrowserEvent::SpaceSwitched(id.to_string()));
         if let Some(a) = self.active_id() {

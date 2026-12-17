@@ -25,6 +25,7 @@ use crate::shell::GtkShell;
 use crate::shell::Shell;
 use crate::spaces::colour::Tint;
 use copper_core::settings::TabsPosition;
+use glib::prelude::IsA;
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -47,6 +48,9 @@ pub struct Ui {
     /// Horizontal root that holds either Left/Top (column|main) or the
     /// Right nested-paned tree.
     body: gtk::Box,
+    /// Left/Top: [`column::Column`] | page (`main`). Draggable divider persists
+    /// [`keys::SIDEBAR_WIDTH`].
+    left_paned: gtk::Paned,
     /// Vertical page stack (topbar / header / stage).
     main: gtk::Box,
     /// Right-mode left rail (nav + foot). Empty / unused in Left/Top.
@@ -69,6 +73,8 @@ pub struct Ui {
     layout: Cell<TabsPosition>,
     /// Ctrl+S put the column away (this session only, like the Mac's fold).
     folded: Cell<bool>,
+    /// Narrow strip vs full column ([`keys::SIDEBAR_COLLAPSED`], persisted).
+    sidebar_collapsed: Cell<bool>,
 }
 
 impl Ui {
@@ -95,8 +101,49 @@ impl Ui {
 
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         body.add_css_class("copper-root");
-        body.append(&column.widget);
-        body.append(&main);
+
+        let left_paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        left_paned.add_css_class("asx-sidebar-paned");
+        left_paned.set_wide_handle(true);
+        left_paned.set_resize_start_child(false);
+        left_paned.set_shrink_start_child(false);
+        left_paned.set_resize_end_child(true);
+        left_paned.set_shrink_end_child(true);
+        left_paned.set_vexpand(true);
+        left_paned.set_hexpand(true);
+        left_paned.set_start_child(Some(&column.widget));
+        left_paned.set_end_child(Some(&main));
+        body.append(&left_paned);
+
+        let collapsed = shell.settings().sidebar_collapsed();
+        let start_w = if collapsed {
+            column::COLLAPSED_WIDTH
+        } else {
+            column::sidebar_width_px(shell)
+        };
+        left_paned.set_position(start_w);
+        column.apply_collapsed(collapsed);
+
+        let weak_shell = shell.downgrade();
+        let weak_col = Rc::downgrade(&column);
+        left_paned.connect_notify_local(Some("position"), move |paned, _| {
+            let pos = paned.position();
+            let (Some(s), Some(col)) = (weak_shell.upgrade(), weak_col.upgrade()) else {
+                return;
+            };
+            if col.is_collapsed() {
+                if pos != column::COLLAPSED_WIDTH {
+                    paned.set_position(column::COLLAPSED_WIDTH);
+                }
+                return;
+            }
+            if pos < column::WIDTH_MIN as i32 {
+                return;
+            }
+            let w = (pos as f64).clamp(column::WIDTH_MIN, column::WIDTH_MAX);
+            col.widget.set_size_request(w as i32, -1);
+            s.update_settings(|st| st.set_sidebar_width(w));
+        });
 
         // Right-mode tree (assembled in set_layout): outer = rail | inner,
         // inner = main | tabs. Built once; children are reparented.
@@ -142,6 +189,32 @@ impl Ui {
         shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
         shortcuts.set_scope(gtk::ShortcutScope::Global);
         shell.window().add_controller(shortcuts.clone());
+
+        // Mouse back/forward (BTN_SIDE / BTN_EXTRA): history only — never let the
+        // compositor treat an unhandled back as "close window".
+        let weak_nav = shell.downgrade();
+        let mouse = gtk::GestureClick::new();
+        mouse.set_propagation_phase(gtk::PropagationPhase::Capture);
+        mouse.set_button(0);
+        mouse.connect_pressed(move |gesture, _, _, _| {
+            let button = gesture.current_button();
+            // Linux evdev / GDK: 8 = back, 9 = forward (also used as 4/5 on some mice).
+            let (back, forward) = match button {
+                8 | 4 => (true, false),
+                9 | 5 => (false, true),
+                _ => return,
+            };
+            let Some(s) = weak_nav.upgrade() else {
+                return;
+            };
+            if back {
+                s.back();
+            } else if forward {
+                s.forward();
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        shell.window().add_controller(mouse);
 
         // Ctrl let go, wherever the keyboard is (a page included): a
         // most-recent Ctrl+Tab walk lands where it stopped.
@@ -229,6 +302,7 @@ impl Ui {
             stage,
             card,
             body,
+            left_paned,
             main,
             right_rail,
             right_tabs_host,
@@ -242,6 +316,7 @@ impl Ui {
             tint_key: RefCell::default(),
             layout: Cell::new(TabsPosition::Left),
             folded: Cell::new(false),
+            sidebar_collapsed: Cell::new(collapsed),
         }
     }
 
@@ -299,7 +374,7 @@ impl Ui {
                 self.right_rail.set_size_request(rail_w, -1);
                 self.right_rail.set_visible(false);  // Hide it completely
 
-                let tabs_w = column::WIDTH.clamp(200.0, 420.0) as i32;
+                let tabs_w = column::sidebar_width_px(shell);
                 while let Some(child) = self.right_tabs_host.first_child() {
                     self.right_tabs_host.remove(&child);
                 }
@@ -393,24 +468,62 @@ impl Ui {
                 self.column.widget.set_visible(false);
             }
             TabsPosition::Left | TabsPosition::Top => {
-                // Restore the classic vertical column, then column | main.
+                // Restore the classic vertical column inside the sidebar paned.
                 self.column.widget.append(&self.column.head_chrome);
-                self.column.tabs_pane.set_vexpand(true);  // Restore vertical expansion
+                self.column.tabs_pane.set_vexpand(true); // Restore vertical expansion
                 self.column.widget.append(&self.column.tabs_pane);
                 self.column.widget.append(&self.column.foot_chrome);
-                let col_w = shell
-                    .settings()
-                    .get(copper_core::settings::keys::SIDEBAR_WIDTH)
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(column::WIDTH)
-                    .clamp(200.0, 420.0) as i32;
-                self.column.widget.set_size_request(col_w, -1);
+                if self.column.widget.parent().is_none() {
+                    self.left_paned.set_start_child(Some(&self.column.widget));
+                }
+                if self.main.parent().is_none() {
+                    self.left_paned.set_end_child(Some(&self.main));
+                }
                 self.column.tabs_pane.set_size_request(-1, -1);
-                self.body.append(&self.column.widget);
-                self.body.append(&self.main);
-                self.column.widget.set_visible(show_side);
+                self.column.apply_collapsed(self.sidebar_collapsed.get());
+                if show_side {
+                    self.sync_sidebar_paned(shell);
+                    self.left_paned.set_visible(true);
+                    self.body.append(&self.left_paned);
+                    self.column.widget.set_visible(true);
+                } else {
+                    // Ctrl+S fold: page only (paned would hide both children).
+                    self.body.append(&self.main);
+                    self.column.widget.set_visible(false);
+                }
             }
         }
+    }
+
+    fn sync_sidebar_paned(&self, shell: &Shell) {
+        let w = if self.sidebar_collapsed.get() {
+            column::COLLAPSED_WIDTH
+        } else {
+            column::sidebar_width_px(shell)
+        };
+        if !self.sidebar_collapsed.get() {
+            self.column
+                .widget
+                .set_size_request(column::sidebar_width_px(shell), -1);
+        }
+        self.left_paned.set_position(w);
+    }
+
+    /// Persisted narrow strip (chevron + scorpion) vs full column.
+    pub fn toggle_sidebar_collapsed(&self, shell: &Shell) {
+        if !self.layout.get().is_side() || self.folded.get() {
+            return;
+        }
+        let next = !self.sidebar_collapsed.get();
+        self.sidebar_collapsed.set(next);
+        shell.update_settings(|st| st.set_sidebar_collapsed(next));
+        if !next {
+            let w = column::sidebar_width_px(shell);
+            self.column.widget.set_size_request(w, -1);
+        }
+        self.column.apply_collapsed(next);
+        self.sync_sidebar_paned(shell);
+        self.column.rebuild_tabs(shell);
     }
 
     /// Ctrl+S (Mac ⌘S `toggleFold`): the column goes, the page takes its room;
@@ -696,13 +809,13 @@ pub fn window_menu(_shell: &Shell) -> gio::Menu {
     gio::Menu::new()
 }
 
-/// Home | Back / Forward / Reload | Print | Tab Note | Pin | Star | Group | Incognito.
+/// Home | Back / Forward / Reload | Print | Tab Note | Pin | Star | Group.
 ///
 /// One Group icon opens the group modal (establish / add / remove / disband /
 /// make parent). Zoom / Aa / Audio / Stop live on the header strip (Zoom also
-/// on hamburger; Settings via `win.settings` or `asx://settings` address).
-/// Session timer is two notches right of the scorpion. Home is Settings →
-/// Features → Home Button (default on). Incognito follows FEATURE_INCOGNITO.
+/// on Settings Construct). Session timer is two notches right of the scorpion.
+/// Home is Settings → Features → Home Button (default on).
+/// Incognito Container lives on the **column foot** (Secret Agent glyph).
 pub struct Nav {
     pub widget: gtk::Box,
     home: gtk::Button,
@@ -710,7 +823,6 @@ pub struct Nav {
     forward: gtk::Button,
     reload: gtk::Button,
     print: gtk::Button,
-    incognito: gtk::Widget,
     tab_tools: gtk::Box,
 }
 
@@ -731,9 +843,11 @@ impl Nav {
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
         back.set_action_name(Some("win.back"));
         back.set_tooltip_text(Some("Back"));
+        back.set_visible(false); // only when history can go back
         let forward = gtk::Button::from_icon_name("go-next-symbolic");
         forward.set_action_name(Some("win.forward"));
         forward.set_tooltip_text(Some("Forward"));
+        forward.set_visible(false); // only when history can go forward
         let reload = gtk::Button::from_icon_name("view-refresh-symbolic");
         reload.set_action_name(Some("win.reload"));
         reload.set_tooltip_text(Some("Reload"));
@@ -743,8 +857,7 @@ impl Nav {
         print.set_tooltip_text(Some("Print (Ctrl+P)"));
         print.update_property(&[gtk::accessible::Property::Label("Print")]);
 
-        // Zoom±: hamburger Zoom section + asx://settings (+ a11y strip).
-        // Not on Nav — symbolic icons were near-invisible on muted chrome.
+        // Zoom±: asx://settings (+ a11y strip). Not on Nav.
 
         for b in [&home, &back, &forward, &reload, &print] {
             b.set_valign(gtk::Align::Center);
@@ -752,7 +865,7 @@ impl Nav {
             widget.append(b);
         }
 
-        // Note / Pin / Star / Group, then Incognito (eye) immediately after Group.
+        // Note / Pin / Star / Group. Incognito Container → column foot.
         let tab_tools = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         tab_tools.add_css_class("nav-tab-tools");
         tab_tools.set_valign(gtk::Align::Center);
@@ -778,10 +891,6 @@ impl Nav {
         ));
         widget.append(&tab_tools);
 
-        let incognito = crate::features::asx_safety::incognito_foot_button(shell);
-        incognito.set_valign(gtk::Align::Center);
-        widget.append(&incognito);
-
         Nav {
             widget,
             home,
@@ -789,7 +898,6 @@ impl Nav {
             forward,
             reload,
             print,
-            incognito,
             tab_tools,
         }
     }
@@ -797,23 +905,42 @@ impl Nav {
     pub fn update(&self, shell: &Shell) {
         use copper_core::settings::keys;
         use copper_engine::PageView;
-        let show_home = crate::features::asx_safety::feature_on(shell, keys::FEATURE_HOME_BUTTON);
-        self.home.set_visible(show_home);
-        let show_incog =
-            crate::features::asx_safety::feature_on(shell, keys::FEATURE_INCOGNITO);
-        self.incognito.set_visible(show_incog);
+        // Default: hide idle controls. Optional: show greyed
+        // (`features.show_inactive_chrome`).
+        let show_disabled = crate::features::asx_safety::feature_on(
+            shell,
+            keys::FEATURE_SHOW_INACTIVE_CHROME,
+        );
+        let show_home_feat =
+            crate::features::asx_safety::feature_on(shell, keys::FEATURE_HOME_BUTTON);
         let page = shell.active_page();
-        let (b, f, loading) = page
+        let (can_back, can_fwd, loading) = page
             .as_ref()
             .map(|p| (p.can_go_back(), p.can_go_forward(), p.is_loading()))
             .unwrap_or((false, false, false));
-        self.back.set_sensitive(b);
-        self.forward.set_sensitive(f);
         let has_tab = shell.active_id().is_some();
-        self.reload.set_sensitive(has_tab);
-        self.print.set_sensitive(has_tab);
-        self.home.set_sensitive(has_tab);
-        self.tab_tools.set_sensitive(has_tab);
+        apply_actionable(&self.back, can_back, show_disabled);
+        apply_actionable(&self.forward, can_fwd, show_disabled);
+        apply_actionable(&self.reload, has_tab, show_disabled);
+        apply_actionable(&self.print, has_tab, show_disabled);
+        if show_home_feat {
+            apply_actionable(&self.home, has_tab, show_disabled);
+        } else {
+            self.home.set_visible(false);
+        }
+        apply_actionable(&self.tab_tools, has_tab, show_disabled);
+        use gtk4::gio::prelude::ActionMapExt;
+        use gtk4::glib::object::Cast;
+        if let Some(action) = shell.window().lookup_action("back") {
+            if let Some(a) = action.downcast_ref::<gio::SimpleAction>() {
+                a.set_enabled(can_back);
+            }
+        }
+        if let Some(action) = shell.window().lookup_action("forward") {
+            if let Some(a) = action.downcast_ref::<gio::SimpleAction>() {
+                a.set_enabled(can_fwd);
+            }
+        }
         if loading {
             self.reload.set_icon_name("process-stop-symbolic");
             self.reload.set_action_name(Some("win.stop"));
@@ -824,6 +951,18 @@ impl Nav {
             self.reload.set_tooltip_text(Some("Reload"));
         }
         crate::features::asx_safety::refresh_incognito_foot(shell);
+    }
+}
+
+/// Hide when idle (default), or keep visible but greyed when
+/// `features.show_inactive_chrome` is on.
+pub(crate) fn apply_actionable(w: &impl IsA<gtk::Widget>, can: bool, show_disabled: bool) {
+    if show_disabled {
+        w.set_visible(true);
+        w.set_sensitive(can);
+    } else {
+        w.set_visible(can);
+        w.set_sensitive(can);
     }
 }
 

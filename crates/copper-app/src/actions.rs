@@ -232,9 +232,15 @@ fn with_active(s: &Shell, f: impl FnOnce(&Shell, &TabId)) {
 pub fn register_core(shell: &Shell) {
     // Tabs.
     register_action(shell, "new-tab", &["<Control>t"], |s| {
+        if crate::features::asx_container_lock::refuse_current(s, "create a tab") {
+            return;
+        }
         s.ui().card.open(s, Mode::Launch)
     });
     register_action(shell, "new-private-tab", &["<Control><Shift>n"], |s| {
+        if crate::features::asx_container_lock::refuse_current(s, "create a tab") {
+            return;
+        }
         s.new_private_tab()
     });
     register_action(shell, "close-tab", &["<Control>w", "<Control>F4"], |s| {
@@ -388,6 +394,16 @@ pub fn register_core(shell: &Shell) {
             s.ui().toggle_fold(s);
         }
     });
+    register_action(
+        shell,
+        "toggle-sidebar-collapse",
+        &["<Control><Shift>b"],
+        |s| {
+            if s.tabs_position().is_side() {
+                s.ui().toggle_sidebar_collapsed(s);
+            }
+        },
+    );
     register_action(shell, "fullscreen", &["F11"], toggle_fullscreen);
     register_action(
         shell,
@@ -408,11 +424,19 @@ pub fn register_core(shell: &Shell) {
         );
     });
     register_action(shell, "quit", &["<Control>q"], |s| {
+        crate::features::asx_flags::release_stay_awake();
         s.shutdown();
         s.app().quit();
     });
     register_action(shell, "restart", &[], |s| {
-        crate::app::restart(s);
+        // Gate relaunch behind Yes | Cancel — Cancel no-ops.
+        crate::features::settings::confirm(
+            s,
+            "Restart ASX Satellite",
+            "Are you sure you want to restart ASX Satellite?",
+            "Yes",
+            |s| crate::app::restart(s),
+        );
     });
     let look = gio::SimpleAction::new_stateful(
         "look",
@@ -567,6 +591,25 @@ pub fn register_core(shell: &Shell) {
     // `win.tab-to-space::<tab id>|<space id>`.
     register_action_with_id(shell, "tab-to-space", |s, arg| {
         if let Some((tab, space)) = arg.split_once('|') {
+            if crate::features::asx_container_lock::refuse_if_locked(
+                s,
+                space,
+                "move tabs into it",
+            ) {
+                return;
+            }
+            let from = s
+                .browser()
+                .tab(&TabId(tab.to_string()))
+                .map(|t| t.space.clone())
+                .unwrap_or_default();
+            if crate::features::asx_container_lock::refuse_if_locked(
+                s,
+                &from,
+                "move tabs out of it",
+            ) {
+                return;
+            }
             s.move_to_space(&TabId(tab.to_string()), space);
         }
     });
@@ -670,6 +713,9 @@ pub fn register_core(shell: &Shell) {
     // The palette's own commands.
     let cmds = [
         Command::new("new-tab", "New Tab", "tab-new-symbolic", |s| {
+            if crate::features::asx_container_lock::refuse_current(s, "create a tab") {
+                return;
+            }
             s.ui().card.open(s, Mode::Launch)
         })
         .shortcut("Ctrl+T"),
@@ -791,6 +837,14 @@ pub fn register_core(shell: &Shell) {
             |s| s.ui().toggle_fold(s),
         )
         .shortcut("Ctrl+S")
+        .when(|s| s.tabs_position().is_side()),
+        Command::new(
+            "toggle-sidebar-collapse",
+            "Collapse or Expand Sidebar",
+            "sidebar-show-symbolic",
+            |s| s.ui().toggle_sidebar_collapsed(s),
+        )
+        .shortcut("Ctrl+Shift+B")
         .when(|s| s.tabs_position().is_side()),
         Command::new(
             "fullscreen",

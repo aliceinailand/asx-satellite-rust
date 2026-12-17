@@ -12,8 +12,13 @@ pub mod asx_agent_registry;
 pub mod asx_activity;
 pub mod asx_chrome;
 pub mod asx_settings_chrome;
+pub mod asx_flags;
+pub mod asx_games;
+pub mod asx_nav_policy;
 pub mod asx_clear_urls;
 pub mod asx_connectivity;
+pub mod asx_container_activity;
+pub mod asx_container_lock;
 pub mod asx_construct;
 pub mod asx_content;
 pub mod asx_crash_report;
@@ -107,6 +112,7 @@ pub fn register(shell: &Shell) {
     asx_reading_list::register(shell);
     asx_star_system::register(shell);
     asx_activity::register(shell);
+    asx_container_activity::register(shell);
     asx_session_stats::register(shell);
     asx_tts::register(shell);
     asx_a11y::register(shell);
@@ -119,6 +125,9 @@ pub fn register(shell: &Shell) {
     asx_connectivity::register(shell);
     asx_clear_urls::register(shell);
     asx_chrome::register(shell);
+    asx_flags::register(shell);
+    asx_games::register(shell);
+    asx_nav_policy::register(shell);
     asx_speculative::register(shell);
     asx_dark_reader::register(shell);
     asx_newtab::register(shell);
@@ -180,6 +189,9 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     asx_clear_urls::dress(shell, page);
     // After ClearURLs so dirty-URL rewrites win; sets YouTube autoplay policies.
     asx_youtube::dress(shell, page);
+    // file:// allow-list + optional ASX_DEBUG_WEB (legacy COPPER_DEBUG_WEB) — after ClearURLs/YouTube
+    // so those handlers still see navigations they rewrite first.
+    asx_nav_policy::dress(shell, page);
     asx_file_drop::dress(shell, page);
     asx_dark_reader::dress(shell, id, page);
     asx_a11y::dress(shell, id, page);
@@ -187,6 +199,8 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     asx_session_stats::on_page_created(shell, id, page);
     asx_newtab::dress(shell, id, page);
     asx_chrome::dress(shell, id, page);
+    asx_flags::dress(shell, id, page);
+    asx_games::dress(shell, id, page);
     asx_newtab::maybe_fill(shell, id);
     asx_warp::dress(shell, id, page);
     wire_page_context_menu(shell, page);
@@ -221,18 +235,33 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                 {
                     asx_chrome::on_message(&shell, &body);
                 }
+                PageEvent::ScriptMessage { name, body }
+                    if name == asx_games::HANDLER =>
+                {
+                    asx_games::on_message(&shell, &body);
+                }
+                PageEvent::ScriptMessage { name, body }
+                    if name == asx_flags::HANDLER =>
+                {
+                    asx_flags::on_message(&shell, &body);
+                }
                 PageEvent::Title(_) => {
                     // Keep user custom titles sticky across page `<title>` updates.
                     tab_rename::reapply_if_custom(&shell, &tab);
                 }
                 PageEvent::Load(LoadState::Started { .. }) => reader::forget(&tab),
-                PageEvent::Load(LoadState::Committed { .. }) => {
+                PageEvent::Load(LoadState::Committed { url, .. }) => {
                     curtain::navigated(&shell, &tab);
                     panels::page_moved(&shell, &tab);
                     asx_dark_reader::on_navigated(&shell, &tab);
                     asx_a11y::on_navigated(&shell, &tab);
                     // Known WAF-blocked domains: offer system browser early.
                     asx_waf::on_navigated(&shell, &tab);
+                    asx_games::on_navigated(&shell, &tab);
+                    asx_container_activity::on_navigated(&shell, &tab, url.as_deref());
+                    if url.as_deref().is_some_and(asx_youtube::is_youtube_url) {
+                        asx_session_stats::refresh_memory_exemptions(&shell);
+                    }
                     // Ordinary navigation success must NOT force CheckConnectivity.
                 }
                 PageEvent::Load(LoadState::Finished { .. }) => {

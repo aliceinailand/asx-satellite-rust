@@ -30,6 +30,14 @@ fn main() -> ExitCode {
         eprintln!("[startup] WebKitGTK {}: DFG JIT disabled (GC crash workaround).", webkit_version);
         eprintln!("[startup] JavaScript execution ~50% slower. Remove when upstream fix ships.");
     }
+
+    // Before GTK/WebKit spawn (incl. WebKitWebProcess children). Reduces NVIDIA
+    // EGL / DMABUF segfaults on YouTube video load (kernel: libnvidia-eglcore).
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        std::env::set_var("GDK_DISABLE_DMABUF", "1");
+    }
     
     let args: Vec<String> = std::env::args().skip(1).collect();
     let exit = |code: i32| ExitCode::from(code.clamp(0, 255) as u8);

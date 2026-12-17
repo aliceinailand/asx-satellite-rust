@@ -50,8 +50,14 @@ impl TopBar {
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         bar.add_css_class("copper-topbar-inner");
         bar.append(&gtk::WindowControls::new(gtk::PackType::Start));
+        let wc_sep = gtk::Separator::new(gtk::Orientation::Vertical);
+        wc_sep.set_margin_start(4);
+        wc_sep.set_margin_end(2);
+        wc_sep.set_valign(gtk::Align::Center);
+        bar.append(&wc_sep);
         let nav = Nav::new(shell);
         nav.widget.set_valign(gtk::Align::Center);
+        nav.widget.set_margin_start(2);
         bar.append(&nav.widget);
         let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         space.set_valign(gtk::Align::Center);
@@ -82,7 +88,7 @@ impl TopBar {
         bar.append(&overflow);
 
         bar.append(&crate::features::asx_workspace::complexity_button(shell));
-        // Group lives on Nav (right of Star, left of Incognito) — one icon only.
+        // Group lives on Nav (right of Star) — one icon only.
         // Aa / Audio / Stop: header strip only (not foot).
         // Do not pack media_strip here.
         let plus = gtk::Button::from_icon_name("list-add-symbolic");
@@ -93,14 +99,15 @@ impl TopBar {
         plus.set_action_name(Some("win.new-tab"));
         bar.append(&plus);
         // Hamburger retired — Restart + Dashboard replace Menu.
-        let restart = gtk::Button::from_icon_name("view-refresh-symbolic");
+        // Unique icons: Restart ≠ Reload (view-refresh); Dashboard ≠ Home (go-home).
+        let restart = gtk::Button::from_icon_name("system-reboot-symbolic");
         restart.add_css_class("foot-button");
         restart.add_css_class("flat");
         restart.set_valign(gtk::Align::Center);
         restart.set_tooltip_text(Some("Restart ASX Satellite (keeps session)"));
         restart.update_property(&[gtk::accessible::Property::Label("Restart")]);
         restart.set_action_name(Some("win.restart"));
-        let dashboard = gtk::Button::from_icon_name("user-home-symbolic");
+        let dashboard = gtk::Button::from_icon_name("view-grid-symbolic");
         dashboard.add_css_class("foot-button");
         dashboard.add_css_class("flat");
         dashboard.set_valign(gtk::Align::Center);
@@ -163,7 +170,7 @@ impl TopBar {
         self.nav.update(shell);
     }
 
-    /// The space chip: its colour, its name, its menu.
+    /// The space chip: its colour and name; click opens the editor dialog.
     pub fn rebuild_space(&self, shell: &Shell) {
         while let Some(c) = self.space.first_child() {
             self.space.remove(&c);
@@ -181,22 +188,19 @@ impl TopBar {
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
         name.set_max_width_chars(16);
         row.append(&name);
-        let chevron = gtk::Image::from_icon_name("pan-down-symbolic");
-        chevron.set_pixel_size(12);
-        chevron.add_css_class("faint");
-        row.append(&chevron);
         let button = gtk::Button::new();
         button.add_css_class("top-space");
         button.set_child(Some(&row));
+        button.set_tooltip_text(Some("Edit container"));
         button.update_property(&[gtk::accessible::Property::Label(&format!(
-            "Container {}, menu",
+            "Edit container {}",
             sp.name
         ))]);
         let weak = shell.downgrade();
         let id = sp.id.clone();
-        button.connect_clicked(move |b| {
+        button.connect_clicked(move |_| {
             if let Some(s) = weak.upgrade() {
-                crate::spaces::ui::popover(&s, &id, b).popup();
+                crate::spaces::ui::edit_space(&s, &id);
             }
         });
         self.space.append(&button);

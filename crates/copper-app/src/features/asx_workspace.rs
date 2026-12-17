@@ -1,7 +1,8 @@
 //! ASX Satellite workspace chrome: container Clear/Open/Save, Group, Notes icons,
 //! and top-bar Complexity (auto default).
 //!
-//! Nav (after Print): Note / Pin / Star / **one Group icon** / Incognito eye.
+//! Nav (after Print): Note / Pin / Star / **one Group icon**.
+//! Incognito Container: column foot (Secret Agent glyph).
 //! Group modal (context-aware — no duplicate strip icons):
 //!   * Ungrouped: Establish Group Parent; Join existing (add as child)
 //!   * Group parent: Add children…, Remove this tab, Remove a child…,

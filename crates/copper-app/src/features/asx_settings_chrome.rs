@@ -46,14 +46,33 @@ pub fn page(shell: &Shell, path: &str) -> String {
     }
     shell.update_settings(|st| st.set(keys::SETTINGS_PAGE, id));
     match id {
-        "general" | "about" => page_general(shell),
+        "general" => page_general(shell),
+        "accounts" | "users" | "profiles" => page_accounts(shell),
+        "about" => {
+            // About Construct owns the strip — open asx://about.
+            crate::features::asx_chrome::page_shell_public(
+                "About",
+                "settings",
+                &format!(
+                    r#"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>About</h1>
+<p class="lead">About lives as Construct chrome with its own subsection strip.</p>
+<div class="card">
+  <div class="actions">
+    <a class="btn" href="asx://about">Open About</a>
+  </div>
+</div>
+"#
+                ),
+            )
+        }
         "appearance" => page_appearance(shell),
         "tabs" => page_tabs(shell),
         "privacy" => page_privacy(shell),
-        "features" | "flags" => {
-            // Canonical feature Construct.
-            crate::features::asx_chrome::page_features_public(shell)
-        }
+        "vps" | "vpn" => page_vps(shell),
+        "features" | "flags" => page_features_settings(shell),
+        "fixes" => page_fixes_settings(shell),
         "accessibility" => page_accessibility(shell),
         "intelligence" | "ai" => page_intelligence(shell),
         "agents" => page_agents(shell),
@@ -84,9 +103,12 @@ fn hub(shell: &Shell) -> String {
     });
     // Extra Construct-only pages (hamburger migrations) not in GTK registry.
     let mut extras: Vec<(String, String)> = vec![
+        ("accounts".into(), "Accounts".into()),
         ("appearance".into(), "Appearance".into()),
+        ("fixes".into(), "Fixes".into()),
         ("import".into(), "Import".into()),
         ("notifications".into(), "Notifications".into()),
+        ("vps".into(), "VPS".into()),
     ];
     for (id, title) in &extras {
         if !pages.iter().any(|p| p.id == *id) {
@@ -96,10 +118,10 @@ fn hub(shell: &Shell) -> String {
     let mut jump = String::new();
     let mut card_rows: Vec<(String, String, String)> = pages
         .iter()
-        .filter(|p| p.id != "about") // About folded into General
+        .filter(|p| p.id != "about") // About is asx://about strip
         .map(|p| {
             let href = if p.id == "features" {
-                "asx://features".into()
+                "asx://settings/features".into()
             } else {
                 format!("asx://settings/{}", p.id)
             };
@@ -147,11 +169,15 @@ fn hub(shell: &Shell) -> String {
 <h2>Quick</h2>
 <div class="card">
   <div class="actions">
+    <a class="btn" href="asx://settings/accounts">Accounts</a>
     <a class="btn" href="asx://settings/appearance">Appearance</a>
     <a class="btn" href="asx://settings/tabs">Tabs</a>
+    <a class="btn" href="asx://settings/fixes">Fixes</a>
+    <a class="btn" href="asx://settings/vps">VPS</a>
     <a class="btn" href="asx://settings/import">Import</a>
     <a class="btn" href="asx://settings/notifications">Notifications</a>
     <a class="btn" href="asx://settings/intelligence">AI</a>
+    <a class="btn" href="asx://about">About</a>
     <button type="button" class="primary" onclick="asx('runWin',{{action:'win.restart'}})">Restart</button>
   </div>
 </div>
@@ -162,7 +188,7 @@ fn hub(shell: &Shell) -> String {
 <h2>Pages</h2>
 {cards}
 
-<p class="mono">Also: <a href="asx://features">asx://features</a> · <a href="asx://changelog">asx://changelog</a> · <a href="asx://overview">asx://overview</a></p>
+<p class="mono">Also: <a href="asx://settings/fixes">asx://settings/fixes</a> · <a href="asx://about">asx://about</a> · <a href="asx://overview">asx://overview</a></p>
 <script>
 (function(){{
   var q=document.getElementById('settings-filter');
@@ -276,14 +302,18 @@ fn page_general(shell: &Shell) -> String {
 
 <div class="card">
   <h2>About</h2>
-  <p class="lead">Alison Scorpion Satellite <strong>{ver}</strong> — folded here from the old About settings page.</p>
+  <p class="lead">Alison Scorpion Satellite <strong>{ver}</strong> — open the About Construct strip (Alison Scorpion · Changelog · Help · Features · Version · Welcome · Privacy · Terms). Fixes is a Settings page; Hardware lives on Stats; Accounts is Settings › Accounts.</p>
   <div class="actions">
-    <a class="btn" href="asx://version">Version</a>
-    <a class="btn" href="asx://changelog">Changelog</a>
-    <a class="btn" href="asx://hardware">Hardware</a>
-    <a class="btn" href="asx://about">About</a>
-    <a class="btn" href="asx://fixes">Fixes</a>
-    <a class="btn" href="asx://games">Games</a>
+    <a class="btn" href="asx://about">Alison Scorpion</a>
+    <a class="btn" href="asx://about/changelog">Changelog</a>
+    <a class="btn" href="asx://about/help">Help</a>
+    <a class="btn" href="asx://about/features">Features</a>
+    <a class="btn" href="asx://about/version">Version</a>
+    <a class="btn" href="asx://about/welcome">Welcome</a>
+    <a class="btn" href="asx://about/privacy">Privacy</a>
+    <a class="btn" href="asx://about/terms">Terms</a>
+    <a class="btn" href="asx://settings/fixes">Fixes</a>
+    <a class="btn" href="asx://stats">Stats</a>
   </div>
 </div>
 "#,
@@ -399,6 +429,7 @@ fn page_tabs(shell: &Shell) -> String {
 </div>
 {sleep}
 {home}
+{inactive}
 "#,
         sleep = bool_row(
             shell,
@@ -414,8 +445,90 @@ fn page_tabs(shell: &Shell) -> String {
             "Show Home on Nav (asx://overview)",
             true,
         ),
+        inactive = bool_row(
+            shell,
+            keys::FEATURE_SHOW_INACTIVE_CHROME,
+            "Show inactive buttons as disabled",
+            "Back / Forward / Reopen stay visible but greyed when they can't act (off = hide them)",
+            false,
+        ),
     );
     wrap("Tabs", &body)
+}
+
+fn page_accounts(_shell: &Shell) -> String {
+    let reg = copper_mcp::local_profiles::load_registry();
+    let active = reg.active.clone();
+    let root = copper_mcp::local_profiles::machine_root();
+    let rows: String = reg
+        .profiles
+        .iter()
+        .map(|p| {
+            let is_active = p.id == active;
+            let data = copper_mcp::local_profiles::profile_data_root(Some(&p.id));
+            let badge = if is_active {
+                r#" <span class="mono">(active)</span>"#
+            } else {
+                ""
+            };
+            let switch = if is_active {
+                String::new()
+            } else {
+                format!(
+                    r#"<button type="button" onclick="asx('profileSwitch',{{id:'{id}'}})">Switch</button>"#,
+                    id = crate::features::asx_chrome::html_escape_attr_public(&p.id),
+                )
+            };
+            format!(
+                r#"<div class="card" style="margin:0.55rem 0">
+  <strong>{name}</strong>{badge}
+  <div class="mono" style="margin-top:0.35rem">id: {id}</div>
+  <div class="mono">data: {data}</div>
+  <div class="mono">created: {created}</div>
+  <div class="actions" style="margin-top:0.55rem">{switch}</div>
+</div>"#,
+                name = crate::features::asx_chrome::html_escape_lite_public(&p.name),
+                badge = badge,
+                id = crate::features::asx_chrome::html_escape_lite_public(&p.id),
+                data = crate::features::asx_chrome::html_escape_lite_public(&data.display().to_string()),
+                created = crate::features::asx_chrome::html_escape_lite_public(&p.created),
+                switch = switch,
+            )
+        })
+        .collect();
+    let body = format!(
+        r#"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>Accounts</h1>
+<p class="lead">Local user accounts on this machine — like Brave profiles. <strong>Not</strong> cloud signup. Each named account gets its own ASX folders (ops ledger, stats, workspace). WebKit cookies under the engine data directory <code>~/.local/share/copper/</code> (legacy path name) stay machine-shared until a later Session-root ship.</p>
+
+<div class="card">
+  <h2>Create local account</h2>
+  <p class="mono">Creates <code>{root}/profiles/{{id}}/</code> with ops · stats · workspace · reading-list.</p>
+  <div class="actions" style="flex-wrap:wrap;gap:0.5rem;align-items:center">
+    <input id="asx-profile-name" type="text" placeholder="Display name (e.g. Work)" style="min-width:12rem;padding:0.4rem 0.55rem" autocomplete="off" />
+    <button type="button" class="primary" onclick="asx('profileCreate',{{name:document.getElementById('asx-profile-name').value}})">Create</button>
+  </div>
+</div>
+
+<h2>On this machine</h2>
+{rows}
+
+<div class="card">
+  <h2>Honest gap</h2>
+  <ul class="plain">
+    <li>Active id is stored in <code>{root}/profiles/registry.json</code>.</li>
+    <li>Override for a process: <code>ASX_SATELLITE_PROFILE=id</code>.</li>
+    <li>PIN / argon2 lock and full engine Session re-root remain PARK (see multi-user profiles design note).</li>
+    <li>After Switch, restart Satellite so long-lived paths and MCP ledger pick up the active root cleanly.</li>
+  </ul>
+</div>
+<p class="mono"><a href="asx://about/privacy">Privacy</a> · <a href="asx://about/terms">Terms</a></p>
+"#,
+        root = crate::features::asx_chrome::html_escape_lite_public(&root.display().to_string()),
+        rows = rows,
+    );
+    wrap("Accounts", &body)
 }
 
 fn page_privacy(shell: &Shell) -> String {
@@ -423,7 +536,7 @@ fn page_privacy(shell: &Shell) -> String {
         r#"
 <p><a href="asx://settings">← Settings</a></p>
 <h1>Privacy</h1>
-<p class="lead">Blocker, clear data, VPN feature flag.</p>
+<p class="lead">Blocker, clear data, VPS feature flag. Policy prose: <a href="asx://about/privacy">asx://about/privacy</a>.</p>
 {shield}
 {warp}
 <div class="card">
@@ -434,7 +547,7 @@ fn page_privacy(shell: &Shell) -> String {
     <button type="button" onclick="asx('clearHistory',{{}})">Clear history…</button>
   </div>
 </div>
-<p class="mono">VPN provider details: turn on <a href="asx://features">features.warp</a>, then use Privacy helpers from the old dialog path only if needed — Construct owns Settings.</p>
+<p class="mono">Container VPS / VPN options live on one page: <a href="asx://settings/vps">asx://settings/vps</a> (alias <code>asx://vps</code>).</p>
 "#,
         shield = bool_row(
             shell,
@@ -446,12 +559,129 @@ fn page_privacy(shell: &Shell) -> String {
         warp = bool_row(
             shell,
             keys::FEATURE_WARP,
-            "VPN (WARP / Proton / GuardWire)",
-            "Feature flag — providers configured when enabled",
+            "VPS / VPN (WARP / Proton / GuardWire)",
+            "Feature flag — open Settings › VPS for providers",
             false,
         ),
     );
     wrap("Privacy", &body)
+}
+
+/// All VPS / VPN options on one Construct page (container menu VPN retired).
+fn page_vps(shell: &Shell) -> String {
+    let warp_on = asx_safety::feature_on(shell, keys::FEATURE_WARP);
+    let space = shell.browser().current_space().clone();
+    let current = crate::features::asx_warp::provider(shell);
+    let custom = crate::features::asx_warp::custom_proxy_uri(shell);
+    let space_name = crate::features::asx_chrome::html_escape_lite_public(&space.name);
+    let custom_esc = crate::features::asx_chrome::html_escape_attr_public(&custom);
+
+    let mut provider_btns = String::new();
+    let off_sel = if !space.vpn_enabled {
+        " class=\"primary\""
+    } else {
+        ""
+    };
+    provider_btns.push_str(&format!(
+        r#"<button type="button"{off_sel} onclick="asx('vpsPick',{{provider:'off'}})">Off</button>"#,
+        off_sel = off_sel,
+    ));
+    for p in crate::features::asx_warp::Provider::ALL {
+        let sel = if space.vpn_enabled && current == p {
+            " class=\"primary\""
+        } else {
+            ""
+        };
+        provider_btns.push_str(&format!(
+            r#"<button type="button"{sel} onclick="asx('vpsPick',{{provider:'{id}'}})">{label}</button>"#,
+            sel = sel,
+            id = p.as_str(),
+            label = crate::features::asx_chrome::html_escape_lite_public(p.menu_label()),
+        ));
+    }
+
+    let status = if !warp_on {
+        "Feature flag off — enable below, then pick a provider.".to_string()
+    } else if space.vpn_enabled {
+        format!(
+            "Container “{space_name}” routes through {}.",
+            current.label()
+        )
+    } else {
+        "Container routing is Off.".into()
+    };
+
+    let body = format!(
+        r#"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>VPS</h1>
+<p class="lead">Container routing — Cloudflare WARP, Proton VPN, or GuardWire (custom SOCKS). All options on this one page (no separate navigations). Alias: <code>asx://vps</code>.</p>
+
+<div class="card">
+  <h2>Status</h2>
+  <p class="mono">{status}</p>
+  <p class="mono">Active container: <strong>{space_name}</strong></p>
+</div>
+
+{feature}
+
+<div class="card">
+  <h2>This container</h2>
+  <p>Route the active container through the selected provider. Same effect as the old container-menu VPN radios.</p>
+  <div class="actions" style="flex-wrap:wrap;gap:0.45rem">
+    {provider_btns}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Cloudflare WARP</h2>
+  <p>Free per-container SOCKS5 on <code>127.0.0.1:40000</code>. Install <code>cloudflare-warp</code> if missing.</p>
+  <div class="actions">
+    <button type="button" onclick="asx('vpsPick',{{provider:'warp'}})">Use WARP for this container</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Proton VPN</h2>
+  <p>Whole-device routing via the installed Proton VPN app (not SOCKS-per-container). Satellite opens the app when needed.</p>
+  <div class="actions">
+    <button type="button" onclick="asx('vpsPick',{{provider:'proton'}})">Use Proton for this container</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>GuardWire (custom SOCKS)</h2>
+  <p>Point at your own SOCKS forwarder / WireGuard local hop. Default <code>socks5://127.0.0.1:1080</code>.</p>
+  <div class="actions" style="flex-wrap:wrap;gap:0.5rem;align-items:center">
+    <input id="asx-vps-custom" type="text" value="{custom_esc}" placeholder="socks5://127.0.0.1:1080" style="min-width:16rem;padding:0.4rem 0.55rem" autocomplete="off" />
+    <button type="button" onclick="asx('setString',{{key:'{custom_key}',value:document.getElementById('asx-vps-custom').value}})">Save SOCKS URI</button>
+    <button type="button" class="primary" onclick="asx('vpsPick',{{provider:'guardwire'}})">Use GuardWire for this container</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Also</h2>
+  <ul class="plain">
+    <li>Foot VPN badge opens this page when routing is on.</li>
+    <li>Edit Container dialog still has VPN switches for the same space.</li>
+    <li>Policy: <a href="asx://about/privacy">asx://about/privacy</a> · clear data on <a href="asx://settings/privacy">Privacy</a>.</li>
+  </ul>
+</div>
+"#,
+        status = crate::features::asx_chrome::html_escape_lite_public(&status),
+        space_name = space_name,
+        feature = bool_row(
+            shell,
+            keys::FEATURE_WARP,
+            "Enable VPS / VPN feature",
+            "Required before container routing works",
+            false,
+        ),
+        provider_btns = provider_btns,
+        custom_esc = custom_esc,
+        custom_key = keys::VPN_CUSTOM_PROXY,
+    );
+    wrap("VPS", &body)
 }
 
 fn page_accessibility(shell: &Shell) -> String {
@@ -559,7 +789,7 @@ fn page_cloud(_shell: &Shell) -> String {
         r#"
 <p><a href="asx://settings">← Settings</a></p>
 <h1>Cloud</h1>
-<p class="lead">Copper Cloud / SSO — focused editor.</p>
+<p class="lead">Optional multi-device sync / SSO — focused editor. Run your own instance if you use it; not required for local ASX.</p>
 <div class="card">
   <div class="actions">
     <button type="button" class="primary" onclick="asx('openCloudSettings',{})">Open Cloud editor</button>
@@ -586,26 +816,27 @@ fn page_extensions(_shell: &Shell) -> String {
     )
 }
 
-fn page_about_settings(_shell: &Shell) -> String {
-    let ver = env!("CARGO_PKG_VERSION");
+fn page_features_settings(shell: &Shell) -> String {
     let body = format!(
         r#"
 <p><a href="asx://settings">← Settings</a></p>
-<h1>About</h1>
-<p class="lead">Alison Scorpion Satellite <strong>{ver}</strong>.</p>
-<div class="card">
-  <div class="actions">
-    <a class="btn" href="asx://version">Version</a>
-    <a class="btn" href="asx://changelog">Changelog</a>
-    <a class="btn" href="asx://hardware">Hardware</a>
-    <a class="btn" href="asx://about">About</a>
-    <a class="btn" href="asx://fixes">Fixes</a>
-  </div>
-</div>
+{inner}
+<p class="mono">Also on About › Features: <a href="asx://about/features">asx://about/features</a></p>
 "#,
-        ver = crate::features::asx_chrome::html_escape_lite_public(ver),
+        inner = crate::features::asx_chrome::page_features_body_public(shell),
     );
-    wrap("About", &body)
+    wrap("Features", &body)
+}
+
+fn page_fixes_settings(shell: &Shell) -> String {
+    let body = format!(
+        r#"
+<p><a href="asx://settings">← Settings</a></p>
+{inner}
+"#,
+        inner = crate::features::asx_chrome::page_fixes_body_public(shell),
+    );
+    wrap("Fixes", &body)
 }
 
 fn unknown(shell: &Shell, id: &str) -> String {
@@ -651,6 +882,13 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             if key == keys::FEATURE_A11Y_HEADER_STRIP {
                 crate::features::asx_a11y::refresh_strip_chrome(shell);
             }
+            if key == keys::FEATURE_SHOW_INACTIVE_CHROME
+                || key == keys::FEATURE_HOME_BUTTON
+            {
+                shell
+                    .ui()
+                    .refresh(shell, &crate::window::Refresh::spaces());
+            }
             shell.toast(if on { "On" } else { "Off" });
             if let Some(id) = shell.active_id() {
                 shell.reload(&id);
@@ -668,7 +906,16 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
                 shell.toast("Setting not allowed from chrome");
                 return true;
             }
-            shell.update_settings(|st| st.set(key, value));
+            if key == keys::VPN_CUSTOM_PROXY {
+                crate::features::asx_warp::set_custom_proxy(shell, value);
+            } else if key == keys::VPN_PROVIDER {
+                crate::features::asx_warp::set_provider(
+                    shell,
+                    crate::features::asx_warp::Provider::parse(value),
+                );
+            } else {
+                shell.update_settings(|st| st.set(key, value));
+            }
             shell.toast("Saved");
             if let Some(id) = shell.active_id() {
                 shell.reload(&id);
@@ -706,6 +953,26 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             ActionGroupExt::activate_action(shell.window(), "win.show-notifications", None);
             true
         }
+        "vpsPick" => {
+            let provider = body
+                .get("provider")
+                .and_then(|v| v.as_str())
+                .unwrap_or("off");
+            let space = shell.browser().current_space_id().to_string();
+            if provider.eq_ignore_ascii_case("off") {
+                crate::features::asx_warp::set_vpn(shell, &space, false);
+            } else {
+                crate::features::asx_warp::pick_for_space(
+                    shell,
+                    &space,
+                    crate::features::asx_warp::Provider::parse(provider),
+                );
+            }
+            if let Some(id) = shell.active_id() {
+                shell.reload(&id);
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -728,5 +995,12 @@ fn bool_key_allowed(key: &str) -> bool {
 }
 
 fn string_key_allowed(key: &str) -> bool {
-    matches!(key, keys::SEARCH_ENGINE | keys::SEARCH_CUSTOM_URL | keys::TTS_PIPER_VOICE)
+    matches!(
+        key,
+        keys::SEARCH_ENGINE
+            | keys::SEARCH_CUSTOM_URL
+            | keys::TTS_PIPER_VOICE
+            | keys::VPN_CUSTOM_PROXY
+            | keys::VPN_PROVIDER
+    )
 }

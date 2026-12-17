@@ -10,6 +10,133 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.98 — 2026-12-16
+
+### Added
+
+- **Per-container activity JSONL** — tab open / navigate / close + container
+  create / switch under `~/.config/asx-satellite/containers/{id}/activity.jsonl`
+  (no History UI yet; Activity Log feature gate)
+
+## ASX Satellite face 0.8.97 — 2026-12-16
+
+### Added
+
+- **Crash report** — Copy button restored; click body selects all
+- **Edit Container** — Created / Last active activity lines; Notes section
+  (whole-container note)
+
+### Changed
+
+- **Column foot** — Incognito toggle and Container Note removed (use Edit)
+
+## ASX Satellite face 0.8.96 — 2026-12-16
+
+### Changed
+
+- **Column foot** — duplicate container name label removed (name stays in header)
+
+### Fixed
+
+- **YouTube load / NVIDIA EGL** — earlier DMABUF-off env; watch autoplay
+  `AllowWithoutSound`; broader memory-monitor exempt on YouTube navigations
+- **Incognito foot** — distinct on/off icons + lilac pill; header stealth mark;
+  space chrome refreshes on container toggle
+
+## ASX Satellite face 0.8.95 — 2026-12-16
+
+### Fixed
+
+- **YouTube / NVIDIA EGL** — earlier `WEBKIT_DISABLE_*` + `GDK_DISABLE_DMABUF`;
+  watch `AllowWithoutSound`; YouTube memory-monitor exempt
+- **Incognito foot** — distinct on/off icons + lilac pill; header stealth mark;
+  spaces refresh on toggle
+
+## ASX Satellite face 0.8.94 — 2026-12-16
+
+### Added
+
+- **Sidebar resize** — draggable paned divider; persists `sidebar.width`
+- **Sidebar collapse strip** — chevron + scorpion; persists `sidebar.collapsed`; **Ctrl+Shift+B**
+
+## ASX Satellite face 0.8.93 — 2026-12-16
+
+### Fixed
+
+- **Back / Forward** — WebKit only when `can_go_*`; mouse side buttons → history
+- **CSD spacing** — separator so Close is not adjacent to Back
+- **Lock icons** — `system-lock-screen-symbolic` / `unlock-keyhole-symbolic`
+- **Stop/eject** — header strip only while TTS Playing
+- **Scorpion foot** — opens Alison Scorpion chat
+
+## ASX Satellite face 0.8.92 — 2026-12-16
+
+### Added
+
+- **Show inactive chrome as disabled** — `features.show_inactive_chrome` (default off)
+
+## ASX Satellite face 0.8.91 — 2026-12-16
+
+### Changed
+
+- **Idle chrome** — Back / Forward / Reload / Print / Home / Reopen / Pin / trash
+  hidden when they cannot act (no grey ghosts)
+
+## ASX Satellite face 0.8.90 — 2026-12-16
+
+### Added
+
+- **Container password lock** — argon2id write guardrail; foot + Edit row;
+  Set / Unlock / Remove; view OK while locked
+
+## ASX Satellite face 0.8.89 — 2026-12-16
+
+### Changed
+
+- **Container overflow menu retired** — New Container / VPS / Incognito dispersed; empty menu removed
+- **Foot** — click container name → edit modal; Incognito Container toggle (Secret Agent glyph); VPS badge → `asx://settings/vps`
+- **`asx://settings/vps`** — all VPN/VPS options as one-page sections (alias `asx://vps`)
+
+## ASX Satellite face 0.8.88 — 2026-12-16
+
+### Changed
+
+- **Stop/eject** — visible only while TTS Playing (hidden Idle/Paused); modal omits idle Stop
+- **ASX rebrand** — Privacy/Terms/About user copy; engine `copper/` paths as legacy only
+- **`ASX_DEBUG_WEB`** — preferred (legacy `COPPER_DEBUG_WEB` alias)
+
+## ASX Satellite face 0.8.87 — 2026-12-16
+
+### Added
+
+- **Restart confirmation** — Yes | Cancel before relaunch
+- **Game save handler** — `messageHandlers.save` → `~/.local/share/copper/games/{id}_state.json`; `__COPPER_STATE__` inject
+- **`asx://flags/experimental`** — Stay Awake (`systemd-inhibit`)
+- **`file://` whitelist** — `copper/games/` + `copper/docs/` (+ `whitelist.json`); `COPPER_DEBUG_WEB` for https debug Allow
+
+## ASX Satellite face 0.8.86 — 2026-12-16
+
+### Added
+
+- **Local user accounts** — `asx://settings/accounts`
+- **About** — Privacy + Terms drafts
+
+## ASX Satellite face 0.8.85 — 2026-12-16
+
+### Changed
+
+- **Unique icons** — Dashboard uses `view-grid-symbolic` (not Home); Restart uses `system-reboot-symbolic` (not Reload)
+
+## ASX Satellite face 0.8.84 — 2026-12-16
+
+### Changed
+
+- **Top chrome** — About · Games · Overview · Settings · Stats
+- **Fixes** — Settings submenu (`asx://settings/fixes`)
+- **Hardware** — Stats section (`asx://hardware` → Stats)
+- **About strip** — Alison Scorpion · Changelog · Help · Features · Version · Welcome
+- **ASX Welcome** removed from top nav → About › Welcome
+
 ## ASX Satellite face 0.8.83 — 2026-12-16
 
 ### Changed

@@ -1,4 +1,4 @@
-//! Spaces in the window: the header, chips, menu, editor and delete dialog
+//! Spaces in the window: the header, chips, editor and delete dialog
 //! ([`ui`]). Colour, tint, marks and names are the shell's
 //! ([`copper_shell_core::spaces`]), re-exported here so the widgets keep
 //! one path for both.

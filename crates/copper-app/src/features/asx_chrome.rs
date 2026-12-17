@@ -1,8 +1,9 @@
 //! Internal `asx://` chrome pages — type in the address bar:
-//! `asx://overview` (Home), `asx://fixes`, `asx://features`, `asx://flags`,
-//! `asx://settings`, `asx://games`, `asx://about`, `asx://help`,
-//! `asx://welcome`, `asx://stats`, `asx://version`, `asx://hardware`,
-//! `asx://changelog`.
+//! `asx://overview` (Home), `asx://settings` (+ `/fixes`), `asx://games`,
+//! `asx://about` (+ `/changelog|/help|/features|/version|/welcome|/privacy|/terms`),
+//! `asx://stats` (includes Hardware). Aliases: `asx://fixes` → settings/fixes,
+//! `asx://vps` → settings/vps, `asx://hardware` → stats, bare hosts for About
+//! subsections still resolve.
 //!
 //! Also accepts bare `asx:fixes` (normalized to `asx://fixes`).
 //! Nav Home / Alt+Home opens `asx://overview`.
@@ -71,10 +72,10 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             shell.toast("Welcome noted");
         }
         "openFixes" => {
-            shell.open("asx://fixes", OpenTab::default());
+            shell.open("asx://settings/fixes", OpenTab::default());
         }
         "openFlags" | "openFeatures" => {
-            shell.open("asx://features", OpenTab::default());
+            shell.open("asx://about/features", OpenTab::default());
         }
         "constructSearch" => {
             let q = body.get("q").and_then(|v| v.as_str()).unwrap_or("");
@@ -94,6 +95,28 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
                 return;
             };
             run_win_action(&shell, action);
+        }
+        "profileCreate" => {
+            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            match copper_mcp::local_profiles::create_profile(name) {
+                Ok(meta) => {
+                    shell.toast(&format!("Created local account “{}”", meta.name));
+                    shell.open("asx://settings/accounts", OpenTab::default());
+                }
+                Err(e) => shell.toast(&format!("Account create failed: {e}")),
+            }
+        }
+        "profileSwitch" => {
+            let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match copper_mcp::local_profiles::switch_profile(id) {
+                Ok(id) => {
+                    shell.toast(&format!(
+                        "Active local account: {id} — restart for full isolation"
+                    ));
+                    shell.open("asx://settings/accounts", OpenTab::default());
+                }
+                Err(e) => shell.toast(&format!("Switch failed: {e}")),
+            }
         }
         // Legacy name — Construct Settings, not GTK dialog.
         "openSettingsDialog" => {
@@ -153,21 +176,27 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
     let html = match host.as_str() {
         // Home aliases — one Construct hub (menus → chrome pages over time).
         "overview" | "home" | "dashboard" | "" => page_overview(&shell),
-        "fixes" => page_fixes(&shell),
-        "features" | "flags" => page_features(&shell),
+        // Fixes lives under Settings Construct (alias kept).
+        "fixes" => crate::features::asx_settings_chrome::page(&shell, "fixes"),
+        // VPS / VPN — one Settings page (alias asx://vps → settings/vps).
+        "vps" | "vpn" => crate::features::asx_settings_chrome::page(&shell, "vps"),
+        // About family (+ bare aliases for old bookmarks).
+        "about" => page_about_family(&shell, &path),
+        // asx://flags → feature catalog; asx://flags/experimental → Stay Awake etc.
+        "flags" => page_flags(&shell, &path),
+        "features" => page_about_family(&shell, "features"),
+        "help" => page_about_family(&shell, "help"),
+        "welcome" => page_about_family(&shell, "welcome"),
+        "changelog" => page_about_family(&shell, "changelog"),
+        "version" => page_about_family(&shell, "version"),
         // chrome://settings / brave://settings style — hub + /page path.
         "settings" => crate::features::asx_settings_chrome::page(&shell, &path),
         "games" => page_games(&path),
-        "about" => page_about(&shell),
-        "help" => page_help(),
-        "welcome" => page_welcome(&shell),
-        "changelog" => page_changelog(),
-        "stats" => page_stats(&shell),
-        "version" => page_version(&shell),
-        "hardware" => page_hardware(),
+        // Hardware folded into Stats (alias kept).
+        "stats" | "hardware" => page_stats(&shell),
         other => {
             return Err(format!(
-                "nothing at asx://{other} — try overview (home/dashboard), fixes, features, flags, settings[/page], games, changelog, about, help, welcome, stats, version, hardware"
+                "nothing at asx://{other} — try overview (home/dashboard), settings[/page], settings/fixes, settings/vps (alias vps), games, about[/subsection], stats, features, flags[/experimental], changelog, help, welcome, version"
             ));
         }
     };
@@ -313,6 +342,16 @@ article.post .body p { margin: 0.45rem 0 0; }
   padding: 0.3rem 0.65rem; font-size: 0.82rem; background: var(--card);
 }
 .jump a:hover { border-color: var(--accent); }
+.about-sub {
+  display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem;
+}
+.about-sub a {
+  color: var(--fg); text-decoration: none;
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 0.3rem 0.65rem; font-size: 0.82rem; background: var(--card);
+}
+.about-sub a:hover { border-color: var(--accent); }
+.about-sub a[aria-current="page"] { border-color: var(--accent); }
 .search-live {
   width: 100%; max-width: 28rem; margin: 0 0 0.85rem;
   padding: 0.55rem 0.75rem; border-radius: 8px;
@@ -325,26 +364,23 @@ article.post .body p { margin: 0.45rem 0 0; }
 }
 
 fn nav_html(active: &str) -> String {
-    // ASX Welcome pinned first; remaining titles ABC by label.
+    // Top chrome only — About / Games / Overview / Settings / Stats (ABC).
+    // Fixes → Settings; Hardware → Stats; Welcome/Changelog/Help/Features/Version → About.
     let mut items = vec![
-        ("welcome", "ASX Welcome"),
         ("about", "About"),
-        ("changelog", "Changelog"),
-        ("features", "Features"),
-        ("fixes", "Fixes"),
         ("games", "Games"),
-        ("hardware", "Hardware"),
-        ("help", "Help"),
         ("overview", "Overview"),
         ("settings", "Settings"),
         ("stats", "Stats"),
-        ("version", "Version"),
     ];
-    // Keep first pinned; sort the rest A–Z by visible title.
-    items[1..].sort_by(|a, b| a.1.cmp(b.1));
+    items.sort_by(|a, b| a.1.cmp(b.1));
     let active_norm = match active {
-        "flags" => "features",
         "home" | "dashboard" | "" => "overview",
+        "hardware" => "stats",
+        "fixes" => "settings",
+        "flags" | "features" | "changelog" | "help" | "welcome" | "version" | "alison" => {
+            "about"
+        }
         other => other,
     };
     let links: String = items
@@ -361,12 +397,56 @@ fn nav_html(active: &str) -> String {
     format!("<nav class=\"links\">{links}</nav>")
 }
 
+/// About subsection strip: Alison Scorpion | Changelog | Help | Features | Version | Welcome | Privacy | Terms
+fn about_subnav(active: &str) -> String {
+    let items = [
+        ("", "Alison Scorpion"),
+        ("changelog", "Changelog"),
+        ("help", "Help"),
+        ("features", "Features"),
+        ("version", "Version"),
+        ("welcome", "Welcome"),
+        ("privacy", "Privacy"),
+        ("terms", "Terms"),
+    ];
+    let active_norm = match active {
+        "alison" | "alison-scorpion" | "about" => "",
+        "flags" => "features",
+        "privacy-policy" => "privacy",
+        "terms-of-use" | "tos" => "terms",
+        other => other,
+    };
+    let links: String = items
+        .iter()
+        .map(|(path, label)| {
+            let href = if path.is_empty() {
+                "asx://about".to_string()
+            } else {
+                format!("asx://about/{path}")
+            };
+            let cur = if *path == active_norm {
+                " aria-current=\"page\""
+            } else {
+                ""
+            };
+            format!("<a href=\"{href}\"{cur}>{label}</a>")
+        })
+        .collect();
+    format!("<nav class=\"about-sub\" aria-label=\"About\">{links}</nav>")
+}
+
 pub(crate) fn page_shell_public(title: &str, host: &str, body: &str) -> String {
     page_shell(title, host, body)
 }
 
-pub(crate) fn page_features_public(shell: &Shell) -> String {
-    page_features(shell)
+/// Feature toggles body only (Settings Construct embeds this).
+pub(crate) fn page_features_body_public(shell: &Shell) -> String {
+    page_features_body(shell)
+}
+
+/// Fixes body only (Settings Construct embeds this).
+pub(crate) fn page_fixes_body_public(shell: &Shell) -> String {
+    page_fixes_body(shell)
 }
 
 pub(crate) fn html_escape_lite_public(s: &str) -> String {
@@ -378,6 +458,14 @@ pub(crate) fn html_escape_attr_public(s: &str) -> String {
 }
 
 fn page_shell(title: &str, host: &str, body: &str) -> String {
+    page_shell_ex(title, host, "", body)
+}
+
+fn page_shell_about(title: &str, about_active: &str, body: &str) -> String {
+    page_shell_ex(title, "about", &about_subnav(about_active), body)
+}
+
+fn page_shell_ex(title: &str, host: &str, subnav: &str, body: &str) -> String {
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -390,6 +478,7 @@ fn page_shell(title: &str, host: &str, body: &str) -> String {
 <body>
 <main>
 {nav}
+{subnav}
 {body}
 </main>
 {js}
@@ -398,22 +487,25 @@ fn page_shell(title: &str, host: &str, body: &str) -> String {
         title = title,
         css = chrome_css(),
         nav = nav_html(host),
+        subnav = subnav,
         body = body,
         js = shell_js(),
     )
 }
 
-fn page_fixes(shell: &Shell) -> String {
+fn page_fixes_body(shell: &Shell) -> String {
     let ver = env!("CARGO_PKG_VERSION");
     let _ = shell;
-    let body = format!(
+    format!(
         r#"
 <h1>Fixes</h1>
-<p class="lead">Common Satellite problems and what to do. Face <code>{ver}</code>. Actions below open the same confirms as Settings → Privacy.</p>
+<p class="lead">Common Satellite problems and what to do. Face <code>{ver}</code>. Settings submenu — actions below open the same confirms as Settings → Privacy.</p>
 
 <div class="card">
   <h3>Site keeps signing me out / Google login loops (TextNow)</h3>
-  <p>TextNow uses a Google GIS <em>popup</em> (`display=popup`). ChatGPT/Perplexity use redirect OAuth — same button, different hop. Face ≥0.8.55: cookies Always + ITP off on persistent profiles, SSO storage access auto-allowed, <code>accounts.google.com</code> memory-exempt.</p>
+  <p><strong>Verdict (2026-12-16):</strong> residual <em>WebKitGTK + Google GIS</em> limitation — not a fresh face regression, and not fixed 100% by cookie policy alone. TextNow uses a Google GIS <em>popup</em> (`display=popup`, <code>gis_transform</code>). ChatGPT/Perplexity use redirect OAuth — same button, different hop.</p>
+  <p>Face ≥0.8.55 already applies the face-side mitigations: CookieAccept <code>Always</code> + ITP off on <em>persistent</em> profiles, SSO <code>WebsiteDataAccess</code> auto-allow, <code>accounts.google.com</code> / TextNow memory-exempt. Local Accounts (0.8.86+) do <em>not</em> re-root WebKit cookies (<code>~/.local/share/copper/</code> stays machine-shared).</p>
+  <p><strong>Do now:</strong> use TextNow <em>email/password</em> in a normal (non-Private, non-Incognito) tab. Avoid Private tabs for Google SSO (ephemeral jar keeps ITP). If stuck mid-loop, clear TextNow/Google site data from the buttons below, then retry email login — or retry Google once on a fresh persistent tab. Do not expect Chromium-class GIS reliability in WebKitGTK.</p>
   <div class="actions">
     <button type="button" onclick="asx('clearCookies')">Clear cookies &amp; sign-ins…</button>
     <button type="button" onclick="asx('clearCache')">Clear cache…</button>
@@ -452,21 +544,19 @@ fn page_fixes(shell: &Shell) -> String {
 
 <h2>Quick links</h2>
 <ul class="plain">
-  <li><a href="asx://features"><code>asx://features</code></a> — all feature toggles</li>
-  <li><a href="asx://settings"><code>asx://settings</code></a> — Construct Settings hub (chrome:// style)</li>
-  <li><a href="asx://stats"><code>asx://stats</code></a> — local session statistics</li>
-  <li><a href="asx://version"><code>asx://version</code></a> — face / WebKit / binary</li>
-  <li><a href="asx://hardware"><code>asx://hardware</code></a> — CPU / RAM / host</li>
-  <li><a href="asx://about"><code>asx://about</code></a> — version &amp; paths</li>
-  <li><a href="asx://help"><code>asx://help</code></a> — shortcuts</li>
+  <li><a href="asx://about/features"><code>asx://about/features</code></a> — all feature toggles</li>
+  <li><a href="asx://settings"><code>asx://settings</code></a> — Construct Settings hub</li>
+  <li><a href="asx://stats"><code>asx://stats</code></a> — local session + hardware</li>
+  <li><a href="asx://about/version"><code>asx://about/version</code></a> — face / WebKit / binary</li>
+  <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
+  <li><a href="asx://about/help"><code>asx://about/help</code></a> — shortcuts</li>
   <li>Settings → Privacy for the same clear actions with full wording</li>
 </ul>
 "#
-    );
-    page_shell("Fixes", "fixes", &body)
+    )
 }
 
-fn page_features(shell: &Shell) -> String {
+fn page_features_body(shell: &Shell) -> String {
     let total = asx_safety::features::ALL.len();
     let mut on_count = 0usize;
     let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
@@ -518,10 +608,11 @@ fn page_features(shell: &Shell) -> String {
             )
         })
         .collect();
-    let body = format!(
+    format!(
         r#"
 <h1>Features</h1>
-<p class="lead">Every product feature toggle (same catalog as Settings → Features). <strong>{on_count}</strong> on / <strong>{off}</strong> off · <strong>{total}</strong> total across {group_count} groups. Alias: <code>asx://flags</code>.</p>
+<p class="lead">Every product feature toggle (same catalog as Settings → Features). <strong>{on_count}</strong> on / <strong>{off}</strong> off · <strong>{total}</strong> total across {group_count} groups. Alias: <code>asx://flags</code> · About › Features.</p>
+<p class="mono">Experimental: <a href="asx://flags/experimental"><code>asx://flags/experimental</code></a> (Stay Awake).</p>
 <div class="stat-grid">
   <div class="stat"><span class="n">{total}</span><span class="l">Features</span></div>
   <div class="stat"><span class="n">{on_count}</span><span class="l">On</span></div>
@@ -532,8 +623,30 @@ fn page_features(shell: &Shell) -> String {
 <p class="mono">Tip: after toggling tab chrome, open a new tab or reload. Changes apply immediately.</p>
 "#,
         off = total.saturating_sub(on_count),
-    );
-    page_shell("Features", "features", &body)
+    )
+}
+
+/// `asx://flags` catalog or `asx://flags/experimental`.
+fn page_flags(shell: &Shell, path: &str) -> String {
+    let sub = path.trim().trim_matches('/');
+    match sub {
+        "" | "features" => page_about_family(shell, "features"),
+        "experimental" | "exp" => page_shell(
+            "Experimental flags",
+            "flags",
+            &crate::features::asx_flags::page_experimental_body(shell),
+        ),
+        other => {
+            let body = format!(
+                r#"
+<h1>Unknown flags page</h1>
+<p class="lead">No subsection <code>{other}</code>. Try <a href="asx://flags">asx://flags</a> or <a href="asx://flags/experimental">asx://flags/experimental</a>.</p>
+"#,
+                other = html_escape_lite(other),
+            );
+            page_shell("Flags", "flags", &body)
+        }
+    }
 }
 
 /// Games Construct — index at `asx://games`; play at `asx://games/{id}`.
@@ -555,6 +668,10 @@ fn games_roots() -> Vec<PathBuf> {
         // Dev / pack checkout next to the face repo.
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../games"),
     ]
+}
+
+pub(crate) fn resolve_game_id_public(raw: &str) -> String {
+    resolve_game_id(raw)
 }
 
 fn resolve_game_id(raw: &str) -> String {
@@ -629,7 +746,7 @@ fn page_game_play(raw_id: &str) -> String {
         .unwrap_or("");
     let path = root.join(file);
     match std::fs::read_to_string(&path) {
-        Ok(html) => html,
+        Ok(html) => crate::features::asx_games::inject_state_into_html(&html, &want),
         Err(_) => page_shell(
             "Games",
             "games",
@@ -709,7 +826,7 @@ fn page_games_index() -> String {
 <h1>Games</h1>
 <p class="lead">Offline / waiting-room games. Pack not installed yet.</p>
 <div class="card">
-  <p>Install under <code>~/.local/share/asx-satellite/games/manifest.json</code> (or <code>~/.local/share/copper/games/</code>). Face stays thin — HTML games stay on disk.</p>
+  <p>Install under <code>~/.local/share/asx-satellite/games/manifest.json</code> (engine also looks under the legacy WebKit data tree <code>…/copper/games/</code>). Face stays thin — HTML games stay on disk.</p>
   <p class="mono">Type <code>asx://games</code> or <code>asx://games/snake</code>.</p>
 </div>
 "#
@@ -763,16 +880,26 @@ fn page_games_index() -> String {
 pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
     let mut rows: Vec<(String, String, String)> = vec![
         (
-            "ASX Welcome".into(),
-            "Updates blog".into(),
-            "asx://welcome".into(),
-        ),
-        (
             "Overview".into(),
             "Home hub".into(),
             "asx://overview".into(),
         ),
         ("Settings".into(), "Settings hub".into(), "asx://settings".into()),
+        (
+            "Accounts".into(),
+            "Local user accounts".into(),
+            "asx://settings/accounts".into(),
+        ),
+        (
+            "Fixes".into(),
+            "Known traps (Settings)".into(),
+            "asx://settings/fixes".into(),
+        ),
+        (
+            "VPS".into(),
+            "Container VPS / VPN".into(),
+            "asx://settings/vps".into(),
+        ),
         (
             "Appearance".into(),
             "Theme + zoom".into(),
@@ -789,20 +916,53 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "asx://settings/notifications".into(),
         ),
         ("Games".into(), "Games index".into(), "asx://games".into()),
-        ("Features".into(), "Feature flags".into(), "asx://features".into()),
-        ("Fixes".into(), "Known traps".into(), "asx://fixes".into()),
-        ("Changelog".into(), "Face notes".into(), "asx://changelog".into()),
-        ("Stats".into(), "Session stats".into(), "asx://stats".into()),
-        ("Version".into(), "Build identity".into(), "asx://version".into()),
-        ("Hardware".into(), "CPU / RAM".into(), "asx://hardware".into()),
-        ("About".into(), "About rollup".into(), "asx://about".into()),
-        ("Help".into(), "Shortcuts".into(), "asx://help".into()),
+        ("Stats".into(), "Session + hardware".into(), "asx://stats".into()),
+        (
+            "About › Alison Scorpion".into(),
+            "Brand about".into(),
+            "asx://about".into(),
+        ),
+        (
+            "About › Changelog".into(),
+            "Face notes".into(),
+            "asx://about/changelog".into(),
+        ),
+        (
+            "About › Help".into(),
+            "Shortcuts".into(),
+            "asx://about/help".into(),
+        ),
+        (
+            "About › Features".into(),
+            "Feature flags".into(),
+            "asx://about/features".into(),
+        ),
+        (
+            "About › Version".into(),
+            "Build identity".into(),
+            "asx://about/version".into(),
+        ),
+        (
+            "About › Welcome".into(),
+            "Updates blog".into(),
+            "asx://about/welcome".into(),
+        ),
+        (
+            "About › Privacy".into(),
+            "Privacy policy draft".into(),
+            "asx://about/privacy".into(),
+        ),
+        (
+            "About › Terms".into(),
+            "Terms of use draft".into(),
+            "asx://about/terms".into(),
+        ),
     ];
     let mut pages = shell.registry().borrow().settings_pages.clone();
     pages.sort_by(|a, b| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()));
     for p in pages {
         let url = if p.id == "features" {
-            "asx://features".into()
+            "asx://about/features".into()
         } else {
             format!("asx://settings/{}", p.id)
         };
@@ -861,7 +1021,7 @@ fn page_overview(shell: &Shell) -> String {
     <button type="button" class="primary" onclick="asx('openFixes')">Open fixes</button>
     <button type="button" onclick="asx('openFeatures')">Open features</button>
     <a class="btn" href="asx://stats">Stats</a>
-    <a class="btn" href="asx://help">Help</a>
+    <a class="btn" href="asx://about/help">Help</a>
   </div>
 </div>
 
@@ -877,17 +1037,10 @@ fn page_overview(shell: &Shell) -> String {
 <h2>Internal pages</h2>
 <ul class="plain">
   <li><code>asx://overview</code> / <code>asx://home</code> / <code>asx://dashboard</code> — this page (Home)</li>
-  <li><code>asx://fixes</code> — common bugs &amp; remedies</li>
-  <li><code>asx://features</code> — all feature toggles (<code>asx://flags</code> alias)</li>
-  <li><code>asx://settings</code> — Settings pages + Zoom (addressable; menus thinning)</li>
+  <li><code>asx://settings</code> — Settings Construct (+ <code>/fixes</code>)</li>
   <li><code>asx://games</code> — Games Construct</li>
-  <li><code>asx://changelog</code> — face notes (embedded changelogs)</li>
-  <li><code>asx://stats</code> — local session statistics</li>
-  <li><code>asx://version</code> — face / WebKit / binary</li>
-  <li><code>asx://hardware</code> — CPU / RAM / host</li>
-  <li><code>asx://help</code> — shortcuts</li>
-  <li><code>asx://welcome</code> — welcome screen</li>
-  <li><code>asx://about</code> — about rollup</li>
+  <li><code>asx://stats</code> — session stats + hardware</li>
+  <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Features · Version · Welcome</li>
   <li><code>copper://canvas/…</code> — canvases</li>
 </ul>
 "#,
@@ -899,41 +1052,166 @@ fn page_overview(shell: &Shell) -> String {
     page_shell("Overview", "overview", &body)
 }
 
-fn page_about(shell: &Shell) -> String {
+/// About Construct — subsections under `asx://about[/…]`.
+fn page_about_family(shell: &Shell, path: &str) -> String {
+    let sub = path.trim().trim_matches('/');
+    match sub {
+        "" | "alison" | "alison-scorpion" => page_about_alison(shell),
+        "changelog" => page_changelog(),
+        "help" => page_help(),
+        "features" | "flags" => {
+            page_shell_about("Features", "features", &page_features_body(shell))
+        }
+        "version" => page_version(shell),
+        "welcome" => page_welcome(shell),
+        "privacy" | "privacy-policy" => page_privacy_policy(),
+        "terms" | "terms-of-use" | "tos" => page_terms_of_use(),
+        other => {
+            let body = format!(
+                r#"
+<h1>Unknown About page</h1>
+<p class="lead">No subsection <code>{other}</code>. Try Alison Scorpion, Changelog, Help, Features, Version, Welcome, Privacy, or Terms.</p>
+"#,
+                other = html_escape_lite(other),
+            );
+            page_shell_about("About", "", &body)
+        }
+    }
+}
+
+fn page_about_alison(shell: &Shell) -> String {
     let ver = env!("CARGO_PKG_VERSION");
     let webkit = webkit_version();
     let data = dirs_data();
     let welcomed = shell.settings().welcomed();
     let body = format!(
         r#"
-<h1>About</h1>
-<p class="lead">Alison Scorpion Satellite — Copper / WebKitGTK research browser. Home is <a href="asx://overview"><code>asx://overview</code></a>.</p>
+<h1>Alison Scorpion</h1>
+<p class="lead">Alison Scorpion Satellite (ASX) — local-first WebKitGTK research browser. <strong>X</strong> = Projects (multi-feature spans Honey Bee Engine, DSPE, Alison Scorpion, ASIST, ASXI, and related lanes). Home is <a href="asx://overview"><code>asx://overview</code></a>.</p>
 <div class="card">
   <p><strong>Face version</strong> {ver}</p>
   <p><strong>WebKitGTK</strong> {webkit}</p>
   <p><strong>Welcomed</strong> {welcomed}</p>
-  <p class="mono" style="margin-top:0.75rem">Data: {data}</p>
+  <p class="mono" style="margin-top:0.75rem">ASX data: ~/.local/share/asx-satellite/</p>
+  <p class="mono">Engine session data (legacy path name): {data}</p>
   <p class="mono">Cookies: {data}/profiles/default/cookies.sqlite</p>
   <p class="mono">Binary: ~/.local/bin/asx-satellite</p>
 </div>
-<h2>Internal pages</h2>
+<div class="card">
+  <h3>Accessibility &amp; Stay Awake</h3>
+  <ul class="plain">
+    <li><strong>Screen reader:</strong> start <strong>Orca</strong> before launching Satellite (AT-SPI).</li>
+    <li><strong>Stay Awake</strong> (<code>asx://flags/experimental</code>): uses <code>systemd-inhibit</code>. If the face is killed hard (<code>kill -9</code>), the inhibitor’s cgroup releases so sleep is not left blocked.</li>
+  </ul>
+</div>
+<h2>Where things live</h2>
 <ul class="plain">
   <li><code>asx://overview</code> — Home hub</li>
-  <li><code>asx://fixes</code> — common bugs &amp; remedies</li>
-  <li><code>asx://features</code> — all feature toggles (<code>asx://flags</code> alias)</li>
-  <li><code>asx://settings</code> — hamburger + Settings hub + Zoom</li>
-  <li><code>asx://stats</code> — local session statistics</li>
-  <li><code>asx://version</code> — face / WebKit / binary</li>
-  <li><code>asx://hardware</code> — CPU / RAM / host</li>
-  <li><code>asx://help</code> — shortcuts</li>
-  <li><code>asx://welcome</code> — welcome screen</li>
-  <li><code>asx://changelog</code> — recent face notes</li>
-  <li><code>asx://about</code> — this page</li>
-  <li><code>copper://canvas/…</code> — canvases</li>
+  <li><code>asx://settings</code> — Settings Construct (+ Fixes)</li>
+  <li><code>asx://stats</code> — session stats + hardware</li>
+  <li><code>asx://games</code> — Games</li>
+  <li><code>asx://about/…</code> — this About strip (Changelog · Help · Features · Version · Welcome · Privacy · Terms)</li>
+  <li><code>asx://settings/accounts</code> — local user accounts (not cloud signup)</li>
+  <li><code>copper://canvas/…</code> — canvases (engine scheme URL; product name is ASX)</li>
 </ul>
+<p class="lead" style="margin-top:1rem"><a href="asx://about/privacy">Privacy Policy</a> · <a href="asx://about/terms">Terms of Use</a></p>
 "#
     );
-    page_shell("About", "about", &body)
+    page_shell_about("Alison Scorpion", "", &body)
+}
+
+fn page_privacy_policy() -> String {
+    let body = r#"
+<h1>Privacy Policy</h1>
+<p class="lead">Alison Scorpion Satellite (ASX) — local-first WebKitGTK face. No account signup. No required cloud. Not a SaaS product.</p>
+
+<div class="card">
+  <h3>Local-first</h3>
+  <p>Satellite runs on <strong>your</strong> machine. There is no Alison Scorpion account, cloud login, or mandatory server for the face. Settings, tabs, history, and ASX workspace files live on disk here.</p>
+</div>
+
+<div class="card">
+  <h3>What never leaves this machine (face defaults)</h3>
+  <ul class="plain">
+    <li>Session Stats (<code>asx://stats</code>), ops ledger, reading list, local accounts registry, crash JSONL, a11y prefs — local files only.</li>
+    <li><strong>No product telemetry phone-home</strong> from the Satellite face.</li>
+    <li>MCP / agent bridges bind to <strong>loopback</strong> (<code>127.0.0.1</code>) unless you deliberately configure otherwise.</li>
+    <li>Passwords in Secret Service stay on this host; clearing cookies / cache / history is operator-initiated (Settings → Privacy / Fixes), not automatic upload.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>What can leave the machine (operator-chosen)</h3>
+  <ul class="plain">
+    <li><strong>Pages you open</strong> — normal browser requests to that site (URL, cookies the site sets, etc.).</li>
+    <li><strong>Favicons / site assets</strong> fetched as part of browsing.</li>
+    <li><strong>Optional update check</strong> — only if you enable an update path; off by default for face privacy posture.</li>
+    <li><strong>Optional features you turn on</strong> (Brave Search API via MCP, optional multi-device sync/Cloud if you run your own instance, BYO model endpoint) send only what that feature’s own UI describes. Turn them off to stop those calls.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>ASX dataset directories</h3>
+  <ul class="plain">
+    <li><strong>ASX workspace</strong> — <code>~/.local/share/asx-satellite/</code> (ops ledger, session stats, FMS, reading list, games pack index, a11y fonts, local profiles under <code>profiles/{id}/</code>)</li>
+    <li><strong>ASX config</strong> (when used) — <code>~/.config/asx-satellite/</code></li>
+    <li><strong>Engine session tree</strong> (WebKit cookies, history, downloads metadata) — still on disk at <code>~/.local/share/copper/</code> for engine compatibility. That folder name is a <em>legacy path</em>, not a product brand. Settings JSON may live under <code>~/.config/copper/</code> for the same reason.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>Portability &amp; erasure</h3>
+  <p><strong>Portability:</strong> copy your ASX dataset directory <code>~/.local/share/asx-satellite/</code> (and, if present, <code>~/.config/asx-satellite/</code>). To move the full browsing session as well, also copy the engine data directory <code>~/.local/share/copper/</code> and settings under <code>~/.config/copper/</code>. That combination is your entire local dataset.</p>
+  <p><strong>Erasure:</strong> delete those directories (and Secret Service items tagged for this app) to remove local data. Site operators you already contacted may retain their own logs — that is outside Satellite.</p>
+</div>
+
+<div class="card">
+  <h3>Agents and MCP</h3>
+  <p>If you connect an MCP client to Satellite, that client can drive tabs and read page content <em>as you</em> on this machine. Treat agent access like handing someone your logged-in browser. Ops ledger lines stay local under the active profile’s <code>ops/ledger.jsonl</code>.</p>
+</div>
+
+<p class="mono">Also: <a href="asx://about/terms">Terms of Use</a> · <a href="asx://settings/accounts">Local accounts</a> · <a href="asx://settings/privacy">Privacy actions</a></p>
+"#;
+    page_shell_about("Privacy", "privacy", body)
+}
+
+fn page_terms_of_use() -> String {
+    let body = r#"
+<h1>Terms of Use</h1>
+<p class="lead">Single-operator terms for the local Alison Scorpion Satellite (ASX) application. Grounded in how the face ships: WebKitGTK shell, local data dirs, loopback MCP.</p>
+
+<div class="card">
+  <h3>License and product</h3>
+  <p>“Alison Scorpion Satellite” is the ASX face binary (<code>asx-satellite</code>). The underlying research tree is MIT-licensed; you run the face under the licenses of the binary and its dependencies. Product name is <strong>ASX / Alison Scorpion</strong> — not a third-party browser brand.</p>
+</div>
+
+<div class="card">
+  <h3>Single operator</h3>
+  <p>These terms assume one human operator on this machine. Creating a local user under Settings → Accounts makes directories and JSON/JSONL on <em>this</em> computer only. It does not create an Alison Scorpion online identity, billing seat, or synced cloud profile. Switching users isolates ASX workspace folders; WebKit cookies/session under the engine data directory may still be machine-shared until a later Session-root ship.</p>
+</div>
+
+<div class="card">
+  <h3>Your responsibility</h3>
+  <ul class="plain">
+    <li>You are responsible for sites you visit, credentials you store, and agents you allow on loopback MCP.</li>
+    <li>Do not use Satellite to violate laws, other people’s rights, or site terms you are bound by.</li>
+    <li>Evidence / research outputs are tools — not legal advice. SV65H and related gates remain record-first; missing law or record is still zero.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>No warranty</h3>
+  <p>Software is provided “as is,” without warranty of merchantability or fitness. Crashes, WebKit quirks, and data loss are possible; keep backups of important libraries outside the face.</p>
+</div>
+
+<div class="card">
+  <h3>Alice Commands vs Scorpion Obeys</h3>
+  <p>Product chrome may surface <em>ethics</em> language separately from <em>tactics</em> tooling. Those roles are not collapsed: obedience to operator procedure is not a substitute for lawful, ethical use.</p>
+</div>
+
+<p class="mono">Also: <a href="asx://about/privacy">Privacy Policy</a> · <a href="asx://about">Alison Scorpion</a></p>
+"#;
+    page_shell_about("Terms", "terms", body)
 }
 
 fn page_help() -> String {
@@ -943,29 +1221,30 @@ fn page_help() -> String {
 <h2>asx:// pages</h2>
 <ul class="plain">
   <li><code>asx://overview</code> — Home hub (Alt+Home / Home button)</li>
-  <li>Type <code>asx://fixes</code> (or <code>asx:fixes</code>) for live-session remedies</li>
-  <li><code>asx://features</code> — every feature toggle (alias <code>asx://flags</code>)</li>
-  <li><code>asx://settings</code> — hamburger items + Settings pages + Zoom (☰ stays for now)</li>
-  <li><code>asx://stats</code> — local container session stats (not telemetry)</li>
-  <li><code>asx://version</code> / <code>asx://hardware</code> — build and machine facts</li>
-  <li><code>asx://welcome</code> — brand welcome</li>
+  <li><code>asx://settings/fixes</code> (alias <code>asx://fixes</code>) — live-session remedies</li>
+  <li><code>asx://settings/vps</code> (alias <code>asx://vps</code>) — container VPS / VPN on one page</li>
+  <li><code>asx://about/features</code> — every feature toggle (alias <code>asx://flags</code>)</li>
+  <li><code>asx://settings</code> — Construct Settings + Zoom</li>
+  <li><code>asx://stats</code> — local session stats + hardware (not telemetry)</li>
+  <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Features · Version · Welcome · Privacy · Terms</li>
+  <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
 <h2>Tabs &amp; navigation</h2>
 <ul class="plain">
   <li><kbd>Ctrl</kbd>+<kbd>T</kbd> new tab · <kbd>Ctrl</kbd>+<kbd>W</kbd> close</li>
   <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> private tab · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> pin</li>
   <li><kbd>Ctrl</kbd>+<kbd>L</kbd> focus address · <kbd>Alt</kbd>+← back · <kbd>F5</kbd> / <kbd>Ctrl</kbd>+<kbd>R</kbd> reload</li>
-  <li><kbd>Ctrl</kbd>+<kbd>−</kbd> / <kbd>Ctrl</kbd>+= zoom · <kbd>Ctrl</kbd>+0 reset · also on <code>asx://settings</code> and ☰</li>
+  <li><kbd>Ctrl</kbd>+<kbd>−</kbd> / <kbd>Ctrl</kbd>+= zoom · <kbd>Ctrl</kbd>+0 reset · also on <code>asx://settings</code> and the Aa strip</li>
   <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> hard reload · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> inspector · <kbd>Ctrl</kbd>+, Settings</li>
 </ul>
 <h2>Research</h2>
 <ul class="plain">
   <li>Star System <kbd>Ctrl</kbd>+<kbd>D</kbd> · Find in page · Summarize / Reason from page tools</li>
-  <li>Header strip: <strong>Aa</strong> (Accessibility Options) far left, then tools (Zoom±, Audio, Stop, CVD, contrast, motion, dyslexia font)</li>
-  <li>Foot starts at the scorpion (Aa/Audio/Stop are header-only)</li>
+  <li>Header strip: <strong>Aa</strong> (Accessibility Options) far left, then tools (Zoom±, Actual Size, Audio, Stop when Playing, CVD, contrast, motion, dyslexia font)</li>
+  <li>Foot starts at the scorpion; Stop/eject appears only while Read-to-Me is Playing</li>
 </ul>
 "#;
-    page_shell("Help", "help", body)
+    page_shell_about("Help", "help", body)
 }
 
 fn page_welcome(shell: &Shell) -> String {
@@ -975,8 +1254,23 @@ fn page_welcome(shell: &Shell) -> String {
     let posts = [
         (
             "2026-12-16",
+            "Eject Play-only · ASX Privacy/Terms",
+            "Stop/eject shows only while Read-to-Me is Playing. Privacy/Terms use ASX language (no product “Copper”). <code>ASX_DEBUG_WEB</code> preferred (legacy <code>COPPER_DEBUG_WEB</code> still honored). Face 0.8.88.",
+        ),
+        (
+            "2026-12-16",
+            "Local accounts + Privacy / Terms",
+            "Settings › Accounts creates machine-local users under <code>~/.local/share/asx-satellite/profiles/</code> (not cloud signup). About strip adds Privacy and Terms. Restart confirm · game save · Stay Awake · file:// whitelist: 0.8.87.",
+        ),
+        (
+            "2026-12-16",
+            "About strip + Settings Fixes",
+            "Top chrome is About · Games · Overview · Settings · Stats. Welcome lives under About. Fixes is Settings › Fixes. Hardware is a Stats section.",
+        ),
+        (
+            "2026-12-16",
             "Games Construct routes",
-            "PLAY opens <code>asx://games/{id}</code> (snake, 2048, pacman, …). Pack stays on disk — face ELF stays thin. Nav titles are ABC with ASX Welcome pinned first.",
+            "PLAY opens <code>asx://games/{id}</code> (snake, 2048, pacman, …). Pack stays on disk — face ELF stays thin.",
         ),
         (
             "2026-12-16",
@@ -991,12 +1285,12 @@ fn page_welcome(shell: &Shell) -> String {
         (
             "2026-12-15",
             "Home aliases",
-            "<code>asx://home</code> = <code>asx://dashboard</code> = <code>asx://overview</code>. Changelog is a real page. Menus are transitional — routes are the spine.",
+            "<code>asx://home</code> = <code>asx://dashboard</code> = <code>asx://overview</code>. Menus are transitional — routes are the spine.",
         ),
         (
             "2026-12-14",
             "Record first",
-            "Alison Scorpion Satellite is a local-first research browser. Soft-reload and GIS login traps have notes on <a href=\"asx://fixes\">asx://fixes</a>. Prefer Construct URLs over guessing.",
+            "Alison Scorpion Satellite is a local-first research browser. Soft-reload and GIS login traps have notes on <a href=\"asx://settings/fixes\">asx://settings/fixes</a>. Prefer Construct URLs over guessing.",
         ),
     ];
     let articles: String = posts
@@ -1018,11 +1312,11 @@ fn page_welcome(shell: &Shell) -> String {
         .collect();
     let body = format!(
         r#"
-<h1>ASX Welcome</h1>
+<h1>Welcome</h1>
 <p class="lead">Updates and welcome for Alison Scorpion Satellite <strong>{ver}</strong>. Newest post first — older notes sink to the bottom.</p>
 <div class="card">
   <h3>Start here</h3>
-  <p>Open a container, pin your working set, use Star System for lasting pages. When something breaks, type <code>asx://fixes</code> before guessing.</p>
+  <p>Open a container, pin your working set, use Star System for lasting pages. When something breaks, open <a href="asx://settings/fixes">Settings › Fixes</a> before guessing.</p>
   <div class="actions">
     <button type="button" class="primary" onclick="asx('markWelcomed')">Got it{again}</button>
     <button type="button" onclick="asx('openFixes')">Open fixes</button>
@@ -1035,7 +1329,7 @@ fn page_welcome(shell: &Shell) -> String {
         again = if seen { " again" } else { "" },
         articles = articles,
     );
-    page_shell("ASX Welcome", "welcome", &body)
+    page_shell_about("Welcome", "welcome", &body)
 }
 
 fn page_stats(shell: &Shell) -> String {
@@ -1138,10 +1432,11 @@ fn page_stats(shell: &Shell) -> String {
         .cloned()
         .unwrap_or_else(|| short_id(&live.current_space));
 
+    let hardware = hardware_section_html();
     let body = format!(
         r#"
 <h1>Stats</h1>
-<p class="lead">Local session stats only — never sent off-machine. Same lane as Container Info. Soft {soft}&nbsp;MiB VmRSS toast · hard {hard}&nbsp;MiB SIGKILL (SPA hosts exempt; soft never auto-reloads).</p>
+<p class="lead">Local session stats only — never sent off-machine. Same lane as Container Info. Soft {soft}&nbsp;MiB VmRSS toast · hard {hard}&nbsp;MiB SIGKILL (SPA hosts exempt; soft never auto-reloads). Hardware facts live in the section below (<code>asx://hardware</code> aliases here).</p>
 
 <h2 class="sec">Memory</h2>
 <div class="stat-grid">
@@ -1174,6 +1469,8 @@ fn page_stats(shell: &Shell) -> String {
 <h2 class="sec">Per container</h2>
 {container_cards}
 
+{hardware}
+
 <p class="mono">Tip: Settings → Features → Local Session Stats keeps Info / Export / Clear. This page is read-only HTML.</p>
 "#,
         soft = soft,
@@ -1194,6 +1491,7 @@ fn page_stats(shell: &Shell) -> String {
         stats_dir = html_escape_lite(&stats_data_dir().display().to_string()),
         domain_graph = domain_graph,
         container_cards = container_cards,
+        hardware = hardware,
     );
     page_shell("Stats", "stats", &body)
 }
@@ -1231,22 +1529,22 @@ fn page_version(shell: &Shell) -> String {
   <p><strong>Welcomed</strong> {welcomed}</p>
   <p class="mono" style="margin-top:0.75rem">Binary: {bin}</p>
   <p class="mono">Binary size: {bin_size}</p>
-  <p class="mono">Copper data: {data}</p>
+  <p class="mono">Engine data (legacy path): {data}</p>
   <p class="mono">ASX data: {asx_data}</p>
   <p class="mono">Cookies: {data}/profiles/default/cookies.sqlite</p>
 </div>
 <ul class="plain">
-  <li><a href="asx://stats"><code>asx://stats</code></a> — session statistics</li>
-  <li><a href="asx://hardware"><code>asx://hardware</code></a> — CPU / RAM</li>
-  <li><a href="asx://changelog"><code>asx://changelog</code></a> — recent notes</li>
-  <li><a href="asx://about"><code>asx://about</code></a> — about rollup</li>
+  <li><a href="asx://stats"><code>asx://stats</code></a> — session + hardware</li>
+  <li><a href="asx://about/changelog"><code>asx://about/changelog</code></a> — recent notes</li>
+  <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
 </ul>
 "#
     );
-    page_shell("Version", "version", &body)
+    page_shell_about("Version", "version", &body)
 }
 
-fn page_hardware() -> String {
+/// Hardware block embedded on Stats (standalone `asx://hardware` aliases Stats).
+fn hardware_section_html() -> String {
     let cpu = read_cpu_model().unwrap_or_else(|| "unknown".into());
     let cores = std::thread::available_parallelism()
         .map(|n| n.get().to_string())
@@ -1254,9 +1552,9 @@ fn page_hardware() -> String {
     let mem = read_meminfo();
     let uname = read_uname();
     let disk = read_root_disk();
-    let body = format!(
+    format!(
         r#"
-<h1>Hardware</h1>
+<h2 class="sec" id="hardware">Hardware</h2>
 <p class="lead">Host facts from <code>/proc</code> and <code>uname</code> — used by memory monitor thresholds and auto-optimize. Not sent anywhere.</p>
 <div class="stat-grid">
   <div class="stat"><span class="n">{cores}</span><span class="l">Logical CPUs</span></div>
@@ -1270,10 +1568,6 @@ fn page_hardware() -> String {
   <p><strong>Root disk</strong> {disk}</p>
   <p class="mono" style="margin-top:0.75rem">Soft ≥676 MiB VmRSS → toast only (no auto-reload). Hard SIGKILL ≥8 GiB VmRSS on non-exempt tabs. GTT is logged, not counted.</p>
 </div>
-<ul class="plain">
-  <li><a href="asx://stats"><code>asx://stats</code></a> — live + disk session stats</li>
-  <li><a href="asx://version"><code>asx://version</code></a> — face / WebKit</li>
-</ul>
 "#,
         cores = html_escape_lite(&cores),
         ram = html_escape_lite(&mem.total),
@@ -1282,8 +1576,7 @@ fn page_hardware() -> String {
         cpu = html_escape_lite(&cpu),
         uname = html_escape_lite(&uname),
         disk = html_escape_lite(&disk),
-    );
-    page_shell("Hardware", "hardware", &body)
+    )
 }
 
 fn page_changelog() -> String {
@@ -1323,15 +1616,15 @@ fn page_changelog() -> String {
     let body = format!(
         r#"
 <h1>Changelog</h1>
-<p class="lead">Current face <strong>{ver}</strong>. Type <code>asx://changelog</code> anytime — same notes as Settings → About → Changelog (embedded from <code>crates/copper-app/changelogs/</code> at compile time).</p>
+<p class="lead">Current face <strong>{ver}</strong>. About › Changelog — same notes embedded from <code>crates/copper-app/changelogs/</code> at compile time. Alias: <code>asx://changelog</code>.</p>
 <ul>
 {recent}
 </ul>
-<p class="mono">Also: <a href="asx://overview">asx://overview</a> · <a href="asx://games">asx://games</a> · <a href="asx://fixes">asx://fixes</a></p>
+<p class="mono">Also: <a href="asx://overview">asx://overview</a> · <a href="asx://games">asx://games</a> · <a href="asx://settings/fixes">asx://settings/fixes</a></p>
 <p>Repo rollup: <code>CHANGELOG.md</code> at the public GitHub root.</p>
 "#
     );
-    page_shell("Changelog", "changelog", &body)
+    page_shell_about("Changelog", "changelog", &body)
 }
 
 fn html_escape_lite(s: &str) -> String {
@@ -1375,13 +1668,7 @@ fn live_session_snapshot(shell: &Shell) -> LiveSession {
 }
 
 fn stats_data_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))
-        })
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    base.join("asx-satellite").join("stats")
+    copper_mcp::local_profiles::profile_data_root(None).join("stats")
 }
 
 fn load_all_container_stats() -> Vec<ContainerStats> {
@@ -1566,25 +1853,71 @@ mod tests {
     #[test]
     fn chrome_pages_are_nonempty_html() {
         // Static generators that do not need a live Shell.
-        assert!(page_help().contains("asx://fixes"));
+        assert!(page_help().contains("asx://settings/fixes"));
+        assert!(page_help().contains("asx://settings/vps"));
         assert!(page_help().contains("asx://stats"));
-        assert!(page_help().contains("asx://features"));
+        assert!(page_help().contains("asx://about/features"));
         assert!(page_help().contains("asx://settings"));
         assert!(page_help().contains("asx://overview"));
+        assert!(page_help().contains("about-sub"));
         assert!(page_changelog().contains("0.8."));
-        assert!(page_hardware().contains("Hardware"));
-        assert!(page_hardware().contains("/proc"));
+        assert!(page_changelog().contains("about-sub"));
+        let hw = hardware_section_html();
+        assert!(hw.contains("Hardware"));
+        assert!(hw.contains("/proc"));
         assert!(chrome_css().contains("--accent"));
         assert!(nav_html("overview").contains("asx://overview"));
         assert!(nav_html("settings").contains("asx://settings"));
-        let nav = nav_html("welcome");
-        assert!(nav.contains("ASX Welcome"));
-        assert!(nav.find("ASX Welcome").unwrap() < nav.find(">About<").unwrap());
-        assert!(nav.find(">About<").unwrap() < nav.find(">Changelog<").unwrap());
-        assert!(nav.find(">Changelog<").unwrap() < nav.find(">Version<").unwrap());
+        let nav = nav_html("about");
+        assert!(!nav.contains("ASX Welcome"));
+        assert!(!nav.contains(">Fixes<"));
+        assert!(!nav.contains(">Hardware<"));
+        assert!(nav.contains(">About<"));
+        assert!(nav.contains(">Games<"));
+        assert!(nav.contains(">Overview<"));
+        assert!(nav.contains(">Settings<"));
+        assert!(nav.contains(">Stats<"));
+        // About subsection strip order.
+        let sub = about_subnav("");
+        assert!(sub.find("Alison Scorpion").unwrap() < sub.find("Changelog").unwrap());
+        assert!(sub.find("Changelog").unwrap() < sub.find(">Help<").unwrap());
+        assert!(sub.find(">Help<").unwrap() < sub.find(">Features<").unwrap());
+        assert!(sub.find(">Features<").unwrap() < sub.find(">Version<").unwrap());
+        assert!(sub.find(">Version<").unwrap() < sub.find(">Welcome<").unwrap());
+        assert!(sub.find(">Welcome<").unwrap() < sub.find(">Privacy<").unwrap());
+        assert!(sub.find(">Privacy<").unwrap() < sub.find(">Terms<").unwrap());
+        assert!(page_privacy_policy().contains("loopback"));
+        assert!(page_privacy_policy().contains("Portability"));
+        assert!(page_privacy_policy().contains("~/.local/share/asx-satellite/"));
+        assert!(!page_privacy_policy().contains("Copper Cloud"));
+        assert!(!page_privacy_policy().to_lowercase().contains("also known as copper"));
+        assert!(
+            page_terms_of_use().contains("not cloud")
+                || page_terms_of_use().contains("Single operator")
+        );
+        assert!(!page_terms_of_use().contains("Copper WebKit"));
+        assert!(!page_help().contains("Copper /"));
         assert!(format_bytes_human(1536).contains("KiB"));
         assert_eq!(short_id("ABCD"), "ABCD");
         assert!(short_id("A447E684-7F2C-4301-A0C4-DE39F6385144").contains('…'));
         assert!(!asx_safety::features::ALL.is_empty());
+    }
+
+    #[test]
+    fn privacy_terms_asx_language() {
+        let p = page_privacy_policy();
+        let t = page_terms_of_use();
+        assert!(p.contains("local-first") || p.contains("Local-first"));
+        assert!(p.contains("legacy path") || p.contains("legacy"));
+        assert!(
+            t.contains("Single operator")
+                || t.contains("single-operator")
+                || t.contains("one human operator")
+        );
+        assert!(!p.contains("Copper Cloud"));
+        assert!(!t.contains("also known as Copper"));
+        assert!(p.contains("Portability"));
+        assert!(p.contains("~/.local/share/asx-satellite/"));
+        assert!(p.contains("~/.local/share/copper/"));
     }
 }

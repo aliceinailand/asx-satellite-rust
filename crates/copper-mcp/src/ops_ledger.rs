@@ -1,6 +1,7 @@
 //! Append-only ops ledger — MCP / navigation / extract audit trail.
 //!
-//! Path: `~/.local/share/asx-satellite/ops/ledger.jsonl`
+//! Path: active profile's `ops/ledger.jsonl`
+//! (`…/asx-satellite/ops/…` for default, or `…/profiles/{id}/ops/…`).
 //! Never rewrite. Correction = new line. See OPS_LEDGER_V1_20261215.md.
 
 use serde::Serialize;
@@ -91,15 +92,11 @@ fn format_utc(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
-/// Data root: `$XDG_DATA_HOME/asx-satellite` or `~/.local/share/asx-satellite`.
+/// Data root for the active local profile (see [`crate::local_profiles`]).
+///
+/// `default` → `…/asx-satellite`. Named → `…/asx-satellite/profiles/{id}`.
 pub fn data_root() -> PathBuf {
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(xdg).join("asx-satellite");
-    }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".local/share/asx-satellite")
+    crate::local_profiles::profile_data_root(None)
 }
 
 pub fn ledger_path() -> PathBuf {

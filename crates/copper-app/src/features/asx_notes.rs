@@ -84,6 +84,31 @@ fn save_container(map: &NotesMap) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whole-container note body (Edit Container › Notes). Empty if none.
+pub fn container_note_text(space_id: &str) -> String {
+    load_container()
+        .get(space_id)
+        .map(|n| n.text.clone())
+        .unwrap_or_default()
+}
+
+/// Persist whole-container note from Edit Container › Notes. Empty clears.
+pub fn set_container_note_text(space_id: &str, text: &str) -> std::io::Result<()> {
+    let mut map = load_container();
+    if text.trim().is_empty() {
+        map.remove(space_id);
+    } else {
+        map.insert(
+            space_id.to_string(),
+            Note {
+                text: text.to_string(),
+                modified: now_stamp(),
+            },
+        );
+    }
+    save_container(&map)
+}
+
 fn now_stamp() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

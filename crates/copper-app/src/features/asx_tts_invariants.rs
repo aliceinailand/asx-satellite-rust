@@ -23,7 +23,7 @@ mod tests {
     pub struct VisibilityPlan {
         pub play_button_visible: bool,     // main icon (always visible)
         pub rewind_button_visible: bool,   // never on the foot (audio modal only)
-        pub stop_button_visible: bool,     // only during play/pause
+        pub stop_button_visible: bool,     // foot eject: Playing only (not Idle, not Paused)
     }
 
     impl fmt::Display for VisibilityPlan {
@@ -37,7 +37,7 @@ mod tests {
     }
 
     /// Pure function: given a TTS state, return what SHOULD be visible.
-    /// Rewind is modal-only (never on the foot). Stop appears while speaking.
+    /// Rewind is modal-only (never on the foot). Stop/eject appears only while Playing.
     pub fn visibility_plan(state: TtsState) -> VisibilityPlan {
         match state {
             TtsState::Idle => VisibilityPlan {
@@ -53,7 +53,7 @@ mod tests {
             TtsState::Paused => VisibilityPlan {
                 play_button_visible: true,
                 rewind_button_visible: false,
-                stop_button_visible: true,
+                stop_button_visible: false,
             },
         }
     }
@@ -89,12 +89,15 @@ mod tests {
         assert!(plan.stop_button_visible, "stop must be visible when Playing");
     }
 
-    /// Invariant: stop is on the foot while Paused; rewind stays in the modal.
+    /// Invariant: stop/eject is hidden while Paused (Play-only conditional).
     #[test]
-    fn control_buttons_visible_when_paused() {
+    fn control_buttons_hidden_when_paused() {
         let plan = visibility_plan(TtsState::Paused);
         assert!(!plan.rewind_button_visible, "rewind lives in the audio modal");
-        assert!(plan.stop_button_visible, "stop must be visible when Paused");
+        assert!(
+            !plan.stop_button_visible,
+            "stop must be hidden when Paused (only upon Play)"
+        );
     }
 
     /// Invariant: rewind is never on the foot.
@@ -120,19 +123,17 @@ mod tests {
         assert!(!plan.stop_button_visible);
     }
 
-    /// Invariant: Playing and Paused have the same visibility pattern.
+    /// Invariant: Playing shows stop; Paused hides it (same rewind: modal-only).
     #[test]
-    fn playing_and_paused_have_same_visibility() {
+    fn paused_hides_stop_unlike_playing() {
         let playing = visibility_plan(TtsState::Playing);
         let paused = visibility_plan(TtsState::Paused);
         assert_eq!(
             playing.rewind_button_visible, paused.rewind_button_visible,
             "rewind visibility must match between Playing and Paused"
         );
-        assert_eq!(
-            playing.stop_button_visible, paused.stop_button_visible,
-            "stop visibility must match between Playing and Paused"
-        );
+        assert!(playing.stop_button_visible, "Playing → stop visible");
+        assert!(!paused.stop_button_visible, "Paused → stop hidden");
     }
 
     // ===== TRANSITION TESTS =====
@@ -151,15 +152,16 @@ mod tests {
         assert_eq!(playing.rewind_button_visible, false, "rewind lives in the audio modal");
         assert_eq!(playing.stop_button_visible, true, "stop appears when Playing");
 
-        // Transition: Playing → Paused (same foot chrome)
+        // Transition: Playing → Paused (eject hides; resume icon remains)
         let paused = visibility_plan(TtsState::Paused);
         assert_eq!(paused.play_button_visible, true);
         assert_eq!(paused.rewind_button_visible, false, "rewind lives in the audio modal");
-        assert_eq!(paused.stop_button_visible, true, "stop stays when Paused");
+        assert_eq!(paused.stop_button_visible, false, "stop hidden when Paused");
 
-        // Transition: Paused → Idle (controls disappear)
+        // Transition: Paused → Idle (controls stay hidden)
         let back_to_idle = visibility_plan(TtsState::Idle);
         assert_eq!(back_to_idle.rewind_button_visible, false, "rewind must disappear when Idle");
+        assert_eq!(back_to_idle.stop_button_visible, false, "stop must stay hidden when Idle");
     }
 
     /// Verify that every state change is a valid transition.

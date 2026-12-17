@@ -207,6 +207,9 @@ fn validate_drop(path: &Path) -> Result<DropValidation, DropRejection> {
 }
 
 fn maybe_fms_ingest(shell: &Shell, path: &Path) {
+    if crate::features::asx_container_lock::refuse_current(shell, "seal files into it") {
+        return;
+    }
     if !crate::features::dnd::is_fms_whitelisted(path) {
         return;
     }

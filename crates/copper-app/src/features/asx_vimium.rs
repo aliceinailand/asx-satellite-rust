@@ -17,6 +17,9 @@ pub fn register(shell: &Shell) {
     register_action(shell, "vim-first-tab", &["<Alt>g"], |s| s.select_nth(Some(0)));
     register_action(shell, "vim-last-tab", &["<Alt><Shift>g"], |s| s.select_nth(None));
     register_action(shell, "vim-new-tab", &["<Alt>t"], |s| {
+        if crate::features::asx_container_lock::refuse_current(s, "create a tab") {
+            return;
+        }
         s.ui().card.open(s, crate::palette::Mode::Launch);
     });
     register_action(shell, "vim-close-tab", &["<Alt>x"], |s| s.close_active());

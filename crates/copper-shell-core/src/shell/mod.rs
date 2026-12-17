@@ -969,13 +969,19 @@ impl<P: Platform> Shell<P> {
     // MARK: the selected page
 
     pub fn back(&self) {
-        if let Some(p) = self.active_page() {
+        let Some(p) = self.active_page() else {
+            return;
+        };
+        if p.can_go_back() {
             p.back();
         }
     }
 
     pub fn forward(&self) {
-        if let Some(p) = self.active_page() {
+        let Some(p) = self.active_page() else {
+            return;
+        };
+        if p.can_go_forward() {
             p.forward();
         }
     }
@@ -1170,6 +1176,7 @@ impl<P: Platform> Shell<P> {
         let space = id.to_string();
         // Rebuild pages so they pick up (or leave) the ephemeral private profile.
         self.recycle_pages(move |b, t| b.tab(t).is_some_and(|t| t.space == space));
+        self.view().refresh(self, &crate::view::Refresh::spaces());
     }
 
     /// ASX: Cloudflare WARP for this container (`Space.vpn_enabled`).

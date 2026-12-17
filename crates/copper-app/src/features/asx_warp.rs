@@ -8,9 +8,10 @@
 //! - **GuardWire (custom)** — user SOCKS URI in `vpn.custom_proxy`
 //!   (default `socks5://127.0.0.1:1080`); WireGuard or any local SOCKS forwarder.
 //!
-//! Container menu: **VPN ▸** three radios. Options that need input or a
-//! confirm (GuardWire SOCKS, Proton whole-device, missing install) open a popup.
-//! Also Edit Container, Ctrl+Alt+V, Settings → Privacy.
+//! Construct: **`asx://settings/vps`** (alias `asx://vps`) holds every
+//! provider option as sections on one page. Options that need input or a
+//! confirm (GuardWire SOCKS, Proton whole-device, missing install) open a
+//! popup. Also Edit Container, Ctrl+Alt+V, Settings → Privacy.
 
 use crate::actions::{Command, register_action, register_command};
 use crate::features::asx_safety;

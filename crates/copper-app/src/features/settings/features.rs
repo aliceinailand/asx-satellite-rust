@@ -2,7 +2,7 @@
 
 use super::{group, switch};
 use crate::features::asx_safety;
-use crate::shell::Shell;
+use crate::shell::{GtkShell, Shell};
 use copper_core::settings::keys;
 use gtk4 as gtk;
 use libadwaita as adw;
@@ -49,6 +49,12 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
                 }
                 if key == keys::FEATURE_A11Y_HEADER_STRIP {
                     crate::features::asx_a11y::refresh_strip_chrome(s);
+                }
+                if key == keys::FEATURE_SHOW_INACTIVE_CHROME
+                    || key == keys::FEATURE_HOME_BUTTON
+                {
+                    s.ui()
+                        .refresh(s, &crate::window::Refresh::spaces());
                 }
                 let _ = default;
             }
@@ -175,6 +181,7 @@ fn short_title(key: &str) -> &str {
         keys::FEATURE_DARK_READER => "Dark Reader",
         keys::FEATURE_NEWTAB => "New Tab Page",
         keys::FEATURE_HOME_BUTTON => "Home Button",
+        keys::FEATURE_SHOW_INACTIVE_CHROME => "Show Inactive Buttons",
         keys::FEATURE_VIMIUM => "Vimium Keys",
         keys::FEATURE_WARP => "VPN (WARP / Proton / GuardWire)",
         keys::FEATURE_PROPERTIES => "Website Properties",

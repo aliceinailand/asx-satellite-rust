@@ -208,8 +208,6 @@ pub fn refresh_vpn_badge(shell: &Shell) {
 /// (agent sidebar / native chat). Offline/limited still triggers a connectivity
 /// re-check, then opens chat.
 pub fn active_mark(shell: &Shell) -> gtk::Widget {
-    use crate::shell::GtkShell;
-    use gio::prelude::ActionGroupExt;
     let image = gtk::Image::new();
     image.set_pixel_size(MARK_PX);
     let button = gtk::Button::new();
@@ -228,8 +226,8 @@ pub fn active_mark(shell: &Shell) -> gtk::Widget {
     button.connect_clicked(move |_| {
         on_indicator_click();
         if let Some(s) = weak.upgrade() {
-            // Same surface as former hamburger "Alison Scorpion" / Ctrl+E.
-            ActionGroupExt::activate_action(s.window(), "win.toggle-agent", None);
+            // Alison Scorpion native chat (agent sidebar) — same as Ctrl+E.
+            crate::addons::show(&s);
         }
     });
 
