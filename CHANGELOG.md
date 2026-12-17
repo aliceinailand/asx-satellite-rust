@@ -10,6 +10,13 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.101 — 2026-12-17
+
+### Changed
+
+- **Edit Container › Privacy › VPN** — single ComboRow (None + providers);
+  removed separate on/off SwitchRow
+
 ## ASX Satellite face 0.8.100 — 2026-12-17
 
 ### Changed

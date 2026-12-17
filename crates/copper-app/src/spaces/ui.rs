@@ -544,36 +544,36 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
     }
     privacy.add(&incognito);
 
-    let vpn = adw::SwitchRow::new();
-    vpn.set_title("VPN");
+    // Single selector: None = VPN off; a provider = VPN on with that backend.
     let prov = crate::features::asx_warp::provider(shell);
-    vpn.set_subtitle("Route this container through the provider below (Ctrl+Alt+V).");
     let warp_on = crate::features::asx_safety::feature_on(shell, keys::FEATURE_WARP);
-    vpn.set_active(space.vpn_enabled && warp_on);
+    let vpn = adw::ComboRow::new();
+    vpn.set_title("VPN");
+    vpn.set_subtitle(
+        "None, or route this container (Ctrl+Alt+V). GuardWire SOCKS: Settings → Privacy / VPS.",
+    );
+    let mut vpn_labels: Vec<&str> = vec!["None"];
+    vpn_labels.extend(
+        crate::features::asx_warp::Provider::ALL
+            .iter()
+            .map(|p| p.label()),
+    );
+    let vpn_model = gtk::StringList::new(&vpn_labels);
+    vpn.set_model(Some(&vpn_model));
+    let vpn_idx = if space.vpn_enabled && warp_on {
+        (1 + crate::features::asx_warp::Provider::ALL
+            .iter()
+            .position(|p| *p == prov)
+            .unwrap_or(0)) as u32
+    } else {
+        0
+    };
+    vpn.set_selected(vpn_idx);
     vpn.set_sensitive(warp_on);
     if !warp_on {
         vpn.set_subtitle("VPN is off in Settings → Features");
     }
     privacy.add(&vpn);
-
-    let vpn_provider = adw::ComboRow::new();
-    vpn_provider.set_title("VPN provider");
-    vpn_provider.set_subtitle(
-        "Cloudflare WARP · Proton VPN · GuardWire (custom SOCKS — Settings → Privacy)",
-    );
-    let labels: Vec<&str> = crate::features::asx_warp::Provider::ALL
-        .iter()
-        .map(|p| p.label())
-        .collect();
-    let model = gtk::StringList::new(&labels);
-    vpn_provider.set_model(Some(&model));
-    let prov_idx = crate::features::asx_warp::Provider::ALL
-        .iter()
-        .position(|p| *p == prov)
-        .unwrap_or(0) as u32;
-    vpn_provider.set_selected(prov_idx);
-    vpn_provider.set_sensitive(warp_on);
-    privacy.add(&vpn_provider);
     page.add(&privacy);
 
     if shell.browser().spaces().count() > 1 {
@@ -673,16 +673,24 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
             // Private tabs drop out of crash recovery / session.
             crate::features::asx_safety::snapshot_now(&s);
         }
-        let picked = crate::features::asx_warp::Provider::ALL
-            .get(vpn_provider.selected() as usize)
-            .copied()
-            .unwrap_or(was_provider);
-        if picked != was_provider {
-            crate::features::asx_warp::set_provider(&s, picked);
-        }
-        let want_vpn = vpn.is_sensitive() && vpn.is_active();
-        if want_vpn != was_vpn {
-            crate::features::asx_warp::set_vpn(&s, &sid, want_vpn);
+        if vpn.is_sensitive() {
+            let sel = vpn.selected() as usize;
+            if sel == 0 {
+                if was_vpn {
+                    crate::features::asx_warp::set_vpn(&s, &sid, false);
+                }
+            } else {
+                let picked = crate::features::asx_warp::Provider::ALL
+                    .get(sel.saturating_sub(1))
+                    .copied()
+                    .unwrap_or(was_provider);
+                if picked != was_provider {
+                    crate::features::asx_warp::set_provider(&s, picked);
+                }
+                if !was_vpn {
+                    crate::features::asx_warp::set_vpn(&s, &sid, true);
+                }
+            }
         }
     });
     dialog.present(Some(shell.window()));

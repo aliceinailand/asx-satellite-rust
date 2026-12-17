@@ -663,7 +663,7 @@ fn page_vps(shell: &Shell) -> String {
   <h2>Also</h2>
   <ul class="plain">
     <li>Foot VPN badge opens this page when routing is on.</li>
-    <li>Edit Container dialog still has VPN switches for the same space.</li>
+    <li>Edit Container dialog has a single VPN selector (None / provider) for the same space.</li>
     <li>Policy: <a href="asx://about/privacy">asx://about/privacy</a> · clear data on <a href="asx://settings/privacy">Privacy</a>.</li>
   </ul>
 </div>
