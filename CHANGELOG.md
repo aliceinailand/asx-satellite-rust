@@ -10,6 +10,13 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.102 — 2026-12-17
+
+### Changed
+
+- **Edit Container › Color** — Colour→Color; free hex via ColorDialogButton
+  (any accent); replaces fixed swatch palette
+
 ## ASX Satellite face 0.8.101 — 2026-12-17
 
 ### Changed

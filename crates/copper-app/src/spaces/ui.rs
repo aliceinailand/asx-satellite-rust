@@ -6,7 +6,7 @@
 //!   square; click to switch, drag to reorder, drop a tab on one to move
 //!   it there. New Container lives on the split New Tab row (`+`); trash
 //!   confirms then removes the current one.
-//! - Editor (`adw::Dialog`): name, icon, colour, activity (created), notes,
+//! - Editor (`adw::Dialog`): name, icon, color, activity (created), notes,
 //!   own cookies, Incognito, VPN (`asx://settings/vps`).
 //! - Delete: confirms; remove cannot be undone (tabs and reopen stack go).
 //!
@@ -14,7 +14,7 @@
 //! Edit / Move / Remove) was retired in 0.8.89. Foot Incognito + Container
 //! Note moved into this editor in 0.8.97.
 
-use super::colour::{Rgb, SpaceColour, Tint};
+use super::colour::{self, Rgb, Tint};
 use crate::shell::GtkShell;
 use crate::shell::Shell;
 use copper_core::TabId;
@@ -338,7 +338,7 @@ pub fn ask_create(shell: &Shell) {
     dialog.present(Some(shell.window()));
 }
 
-/// The editor: name, icon, colour, own cookies.
+/// The editor: name, icon, color, own cookies.
 pub fn edit_space(shell: &Shell, id: &str) {
     editor(shell, id);
 }
@@ -386,71 +386,56 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
     }
     page.add(&group);
 
-    let colours = adw::PreferencesGroup::new();
-    colours.set_title("Colour");
-    let swatches = gtk::FlowBox::new();
-    swatches.set_selection_mode(gtk::SelectionMode::None);
-    swatches.set_max_children_per_line(10);
-    swatches.set_min_children_per_line(5);
-    swatches.set_column_spacing(6);
-    swatches.set_row_spacing(6);
-    swatches.set_homogeneous(true);
-    let chosen = SpaceColour::of(&space);
-    let dark = shell.is_dark();
-    let mut buttons = Vec::new();
-    let mut swatch_css = String::new();
-    for c in SpaceColour::ALL {
-        let mut probe = Space::new("x");
-        c.apply(&mut probe);
-        let tint = Tint::of(&probe, dark).off_column();
-        let b = gtk::Button::new();
-        b.add_css_class("swatch");
-        b.set_tooltip_text(Some(c.name()));
-        b.update_property(&[gtk::accessible::Property::Label(c.name())]);
-        swatch_css.push_str(&format!(
-            ".swatch.c-{} {{ background-color: {}; }}\n",
-            c.name().to_lowercase(),
-            tint.swatch().hex()
-        ));
-        b.add_css_class(&format!("c-{}", c.name().to_lowercase()));
-        if c == chosen {
-            b.add_css_class("chosen");
-        }
-        swatches.insert(&b, -1);
-        buttons.push((c, b));
+    let colors = adw::PreferencesGroup::new();
+    colors.set_title("Color");
+    let accent = colour::accent_rgb(&space);
+    let color_row = adw::ActionRow::new();
+    color_row.set_title("Color");
+    color_row.set_subtitle(&accent.hex());
+    let color_dialog = gtk::ColorDialog::builder()
+        .title("Container color")
+        .with_alpha(false)
+        .build();
+    let color_btn = gtk::ColorDialogButton::new(Some(color_dialog));
+    color_btn.set_valign(gtk::Align::Center);
+    color_btn.set_sensitive(!write_locked);
+    if write_locked {
+        color_btn.set_tooltip_text(Some("Unlock password to change color"));
+    } else {
+        color_btn.set_tooltip_text(Some("Pick any color"));
     }
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(&swatch_css);
-    let display = WidgetExt::display(shell.window());
-    gtk::style_context_add_provider_for_display(
-        &display,
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
-    );
-    let all: Vec<gtk::Button> = buttons.iter().map(|(_, b)| b.clone()).collect();
-    for (c, b) in &buttons {
+    color_row.add_suffix(&color_btn);
+    color_row.set_activatable_widget(Some(&color_btn));
+    {
         let weak = shell.downgrade();
-        let id = id.to_string();
-        let all = all.clone();
-        let c = *c;
-        b.connect_clicked(move |me| {
-            let Some(s) = weak.upgrade() else { return };
-            if crate::features::asx_container_lock::refuse_if_locked(&s, &id, "change its colour")
-            {
+        let sid = id.to_string();
+        let row = color_row.clone();
+        // Ignore the bootstrap set_rgba notify so opening Edit does not rewrite.
+        let armed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let arm = armed.clone();
+        color_btn.connect_rgba_notify(move |btn| {
+            if !arm.get() {
                 return;
             }
-            for x in &all {
-                x.remove_css_class("chosen");
+            let Some(s) = weak.upgrade() else { return };
+            if crate::features::asx_container_lock::refuse_if_locked(&s, &sid, "change its color") {
+                return;
             }
-            me.add_css_class("chosen");
-            s.set_space_colour(&id, c);
+            let rgba = btn.rgba();
+            let rgb = Rgb::new(rgba.red() as f64, rgba.green() as f64, rgba.blue() as f64);
+            row.set_subtitle(&rgb.hex());
+            s.set_space_rgb(&sid, rgb);
         });
+        color_btn.set_rgba(&gtk::gdk::RGBA::new(
+            accent.r as f32,
+            accent.g as f32,
+            accent.b as f32,
+            1.0,
+        ));
+        armed.set(true);
     }
-    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    holder.set_margin_top(4);
-    holder.append(&swatches);
-    colours.add(&holder);
-    page.add(&colours);
+    colors.add(&color_row);
+    page.add(&colors);
 
     let cookies = adw::PreferencesGroup::new();
     cookies.set_title("Sign-ins");
@@ -626,7 +611,6 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
     let was_icon = space.icon.clone();
     let notes_view_save = notes_view.clone();
     dialog.connect_closed(move |_| {
-        gtk::style_context_remove_provider_for_display(&display, &provider);
         let Some(s) = weak.upgrade() else { return };
         let locked = crate::features::asx_container_lock::is_write_locked(&s, &sid);
         let new_name = name.text().to_string();

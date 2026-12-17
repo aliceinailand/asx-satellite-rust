@@ -275,6 +275,32 @@ impl SpaceColour {
     }
 }
 
+/// Persist an arbitrary accent as `theme.colors[0]` (`#rrggbb` via
+/// [`ColorStop::hex`]) and keep `hue` in sync for callers that still key
+/// off the wheel. Existing hue-only / named-palette spaces open unchanged
+/// via [`Theme::of`].
+pub fn apply_rgb(space: &mut Space, rgb: Rgb) {
+    let (h, s, _) = rgb.to_hsv();
+    space.hue = if s > 0.12 { Some(h) } else { None };
+    space.theme = Some(
+        Theme {
+            colors: vec![rgb],
+            intensity: 0.8,
+            tone: 0.0,
+        }
+        .to_space_theme(),
+    );
+}
+
+/// Accent RGB for pickers / chips: first theme stop after [`Theme::of`].
+pub fn accent_rgb(space: &Space) -> Rgb {
+    Theme::of(space)
+        .colors
+        .first()
+        .copied()
+        .unwrap_or_else(|| Rgb::hsv(0.70, 0.55, 0.72))
+}
+
 /// A space's look, as the column draws it (`SpaceTheme`, minus the picture
 /// and the animated backdrop, which Linux v1 does not draw).
 #[derive(Debug, Clone, PartialEq)]
@@ -575,8 +601,11 @@ impl Tint {
     pub fn dot(&self) -> Rgb {
         self.mix(0.62, if self.night { 0.86 } else { 0.70 })
     }
-    /// The colour as a swatch shows it.
+    /// The colour as a swatch shows it (exact theme stop when present).
     pub fn swatch(&self) -> Rgb {
+        if let Some(c) = self.theme.colors.first() {
+            return *c;
+        }
         let Some(h) = self.hue else {
             return Rgb::grey(if self.night { 0.55 } else { 0.64 });
         };
@@ -746,6 +775,24 @@ mod tests {
     fn theme_round_trips_through_the_session_model() {
         let plain = Theme::plain();
         assert_eq!(Theme::from_space_theme(&plain.to_space_theme()), plain);
+    }
+
+    #[test]
+    fn apply_rgb_persists_exact_hex_in_theme() {
+        let mut s = Space::new("custom");
+        SpaceColour::Teal.apply(&mut s);
+        assert!(s.theme.is_none());
+        let want = Rgb::new(0.12, 0.45, 0.88);
+        apply_rgb(&mut s, want);
+        assert_eq!(accent_rgb(&s).hex(), want.hex());
+        let stop = s.theme.as_ref().unwrap().colors.first().unwrap();
+        assert_eq!(stop.hex(), want.hex());
+        assert!(s.hue.is_some());
+        // Hue-only legacy row still opens.
+        let mut legacy = Space::new("legacy");
+        legacy.hue = Some(0.48);
+        legacy.theme = None;
+        assert!(!accent_rgb(&legacy).hex().is_empty());
     }
 
     #[test]

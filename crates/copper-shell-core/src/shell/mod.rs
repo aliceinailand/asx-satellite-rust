@@ -1140,6 +1140,13 @@ impl<P: Platform> Shell<P> {
         self.with_browser(|b| b.update_space(id, |s| colour.apply(s)));
     }
 
+    /// Arbitrary container accent (stored as `theme.colors` + synced `hue`).
+    pub fn set_space_rgb(&self, id: &str, rgb: crate::spaces::colour::Rgb) {
+        self.with_browser(|b| {
+            b.update_space(id, |s| crate::spaces::colour::apply_rgb(s, rgb));
+        });
+    }
+
     /// An emoji, `sf:<symbol>`, or `None` for the name's letter.
     pub fn set_space_icon(&self, id: &str, icon: Option<&str>) {
         let icon = icon
