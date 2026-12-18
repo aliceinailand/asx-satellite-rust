@@ -17,6 +17,10 @@ path = "src/lib.rs"
 name = "asx-satellite"
 path = "src/main.rs"
 
+[[bin]]
+name = "asx-pdf"
+path = "src/pdf_main.rs"
+
 [dependencies]
 copper-core.workspace = true
 copper-engine.workspace = true

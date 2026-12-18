@@ -92,6 +92,12 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
         "installAllGames" => {
             crate::features::asx_resources::install_all_games_async(shell);
         }
+        "manageResources" => {
+            let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let ids: Vec<String> = body.get("ids").and_then(|v| v.as_array())
+                .into_iter().flatten().filter_map(|id| id.as_str().map(str::to_string)).collect();
+            crate::features::asx_resources::manage_resources_async(shell, action, ids);
+        }
         "refreshResourcesIndex" => {
             let weak = shell.downgrade();
             glib::spawn_future_local(async move {
@@ -644,6 +650,7 @@ fn page_features_body(shell: &Shell) -> String {
             )
         })
         .collect();
+    let resources = resources_features_body();
     format!(
         r#"
 <h1>Features</h1>
@@ -655,11 +662,73 @@ fn page_features_body(shell: &Shell) -> String {
   <div class="stat"><span class="n">{off}</span><span class="l">Off</span></div>
   <div class="stat"><span class="n">{group_count}</span><span class="l">Groups</span></div>
 </div>
+{resources}
 {sections}
 <p class="mono">Tip: after toggling tab chrome, open a new tab or reload. Changes apply immediately.</p>
 "#,
         off = total.saturating_sub(on_count),
     )
+}
+
+fn resources_features_body() -> String {
+    let Some(catalog) = crate::features::asx_resources::cached_catalog() else {
+        return r#"<h2>Optional downloads</h2><div class="card"><p>Catalog unavailable. Connect to the internet and refresh the resource catalog on <a href="asx://games">Games</a>.</p></div>"#.into();
+    };
+    let mut entries: Vec<(String, String, String, u64, bool)> = Vec::new();
+    for (id, meta) in &catalog.satellite.games {
+        entries.push(("game".into(), id.clone(), if meta.name.is_empty() { id.clone() } else { meta.name.clone() }, meta.bytes, crate::features::asx_resources::game_installed(id)));
+    }
+    for (id, meta) in &catalog.satellite.lang {
+        if id == "en" { continue; }
+        let name = crate::i18n::STARTER_LANGS.iter().find(|(code, _)| *code == id).map(|(_, name)| *name).unwrap_or(id);
+        entries.push(("lang".into(), id.clone(), name.to_string(), meta.bytes, crate::i18n::pack_cached(id)));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase())));
+    let mut rows = String::new();
+    for (kind, id, name, bytes, installed) in entries {
+        let label = if bytes == 0 { "Size not listed".to_string() } else { crate::features::asx_resources::format_pack_size(bytes) };
+        let action = if installed { "remove" } else { "install" };
+        let action_label = if installed { "Remove" } else { "Install" };
+        rows.push_str(&format!(r#"<div class="row resource-row" data-kind="{kind}" data-id="{id}" data-bytes="{bytes}">
+  <div class="meta"><strong>{name}</strong><span>{kind} · {size} · {status}</span></div>
+  <button type="button" onclick="asxResourceRow(this,'{action}')">{action_label}</button>
+  <input class="resource-select" type="checkbox" aria-label="Select {name}" onchange="asxResourceSelection()" />
+</div>"#, kind=html_escape_attr(&kind), id=html_escape_attr(&id), bytes=bytes, name=html_escape_lite(&name), size=html_escape_lite(&label), status=if installed { "Installed" } else { "Available" }));
+    }
+    format!(r#"<h2>Optional downloads</h2><div class="card">
+<p>Choose language packs and games from the cached ASX Resources catalog. PDF rendering is currently built into Satellite.</p>
+<p class="actions"><button type="button" onclick="asxResourceAction('install','all')">Install All</button>
+<button type="button" onclick="asxResourceAction('install','selected')">Install Selected</button>
+<button type="button" onclick="asxResourceAction('remove','all')">Remove All</button>
+<button type="button" onclick="asxResourceAction('remove','selected')">Remove Selected</button></p>
+<p id="resource-total" class="mono">Total selected: 0 B</p>
+<p id="resource-status" class="mono" role="status"></p>
+{rows}</div>
+<script>
+function asxResourceRows(scope) {{
+  return Array.from(document.querySelectorAll('.resource-row')).filter(r => scope === 'all' || r.querySelector('.resource-select').checked);
+}}
+function asxResourceSelection() {{
+  const rows = asxResourceRows('selected');
+  const bytes = rows.reduce((n,r) => n + Number(r.dataset.bytes || 0), 0);
+  const unknown = rows.filter(r => Number(r.dataset.bytes || 0) === 0).length;
+  const label = bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : bytes >= 1024 ? (bytes / 1024).toFixed(1) + ' KB' : bytes + ' B';
+  document.getElementById('resource-total').textContent = 'Total selected: ' + label + (unknown ? ' + ' + unknown + ' unlisted size(s)' : '');
+}}
+function asxResourceAction(action,scope) {{
+  const ids = asxResourceRows(scope).map(r => r.dataset.kind + ':' + r.dataset.id);
+  if (ids.length) {{
+    document.getElementById('resource-status').textContent = 'Working on ' + ids.length + ' download(s)…';
+    asx('manageResources',{{action:action,ids:ids}});
+  }}
+}}
+function asxResourceRow(button,action) {{
+  const r = button.closest('.resource-row');
+  button.disabled = true;
+  button.textContent = 'Working…';
+  asx('manageResources',{{action:action,ids:[r.dataset.kind + ':' + r.dataset.id]}});
+}}
+</script>"#)
 }
 
 /// `asx://flags` catalog or `asx://flags/experimental`.

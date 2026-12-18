@@ -8,7 +8,7 @@
 //!
 //! Host WebKitGTK is 2.52.x — always needs this path until ≥ 2.55 ships the fix.
 
-use crate::shell::Shell;
+use crate::shell::{GtkShell, OpenTab, Shell};
 use copper_engine::{Frames, InjectionTime, PageView, UserScript, WeakPage, World};
 use copper_engine_webkitgtk::WebKitPage;
 use gtk4 as gtk;
@@ -36,7 +36,7 @@ fn workaround_needed() -> bool {
     maj > 2 || (maj == 2 && min >= 50)
 }
 
-pub fn register(_shell: &Shell) {
+pub fn register(shell: &Shell) {
     LOGGED.call_once(|| {
         let (maj, min, mic) = webkit_version();
         if workaround_needed() {
@@ -49,6 +49,65 @@ pub fn register(_shell: &Shell) {
             );
         }
     });
+
+    let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    drop.set_propagation_phase(gtk::PropagationPhase::Bubble);
+    let weak = shell.downgrade();
+    drop.connect_drop(move |_, value, _, _| {
+        let (Some(shell), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else {
+            return false;
+        };
+        let mut handled = false;
+        for file in files.files() {
+            if let Some(path) = file.path() {
+                open_dropped_file(&shell, &path);
+                handled = true;
+            }
+        }
+        handled
+    });
+    shell.window().add_controller(drop);
+}
+
+fn open_dropped_file(shell: &Shell, path: &Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        shell.toast("Could not open dropped file");
+        return;
+    };
+    if !meta.is_file() {
+        shell.toast("Drop a regular file to open it");
+        return;
+    }
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if extension == "pdf" {
+        crate::features::asx_pdf_viewer::open_pdf_file(shell, path);
+        return;
+    }
+    let uri = gtk::gio::File::for_path(path).uri().to_string();
+    match extension.as_str() {
+        "txt" | "md" | "json" | "jsonl" | "csv" | "log" | "html" | "htm"
+        | "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg"
+        | "mp4" | "webm" | "mkv" | "mp3" | "ogg" | "flac" | "wav" => {
+            crate::features::asx_nav_policy::allow_user_opened_file(path);
+            shell.open(&uri, OpenTab::default());
+        }
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "zip" => {
+            if let Err(error) = gtk::gio::AppInfo::launch_default_for_uri(
+                &uri,
+                None::<&gtk::gio::AppLaunchContext>,
+            ) {
+                shell.toast(&format!("Could not open file: {error}"));
+            }
+        }
+        _ => {
+            if let Err(error) = gtk::gio::AppInfo::launch_default_for_uri(
+                &uri,
+                None::<&gtk::gio::AppLaunchContext>,
+            ) {
+                shell.toast(&format!("No app can open this file: {error}"));
+            }
+        }
+    }
 }
 
 /// Attach Capture-phase DropTarget + inject `__asxFileDrop` bridge.
@@ -102,6 +161,13 @@ pub fn dress(shell: &Shell, page: &WebKitPage) {
                 continue;
             };
 
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            if matches!(ext.as_str(), "pdf" | "mp4" | "webm" | "mkv" | "mp3" | "ogg" | "flac" | "wav" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "zip") {
+                open_dropped_file(&shell, &path);
+                handled = true;
+                continue;
+            }
+
             // LAZY-LOAD PATTERN:
             // 1. Quick validation (is_dir, file exists, metadata) before returning to GLib.
             // 2. Reject immediately if bad MIME or corrupted data detected.
@@ -118,7 +184,7 @@ pub fn dress(shell: &Shell, page: &WebKitPage) {
                     eprintln!("FileDrop: rejected — {}", rejection.reason);
                     // Show user-facing error only if not a spurious entry.
                     if !rejection.silent {
-                        shell.toast(&rejection.reason);
+                        open_dropped_file(&shell, &path);
                     }
                 }
             }
@@ -261,25 +327,25 @@ fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &Drop
         }
     });
 
-    // Use glib::idle_add_local_once() to call back on the main thread when result is ready.
-    // This avoids blocking inside an async context.
-    glib::idle_add_local_once(move || {
-        // This runs on the GLib main thread and receives the result from the worker thread.
-        match rx.recv() {
-            Ok(Ok(payload)) => {
-                if let Some(shell) = weak_shell.upgrade() {
-                    maybe_fms_ingest(&shell, &path);
-                    inject(&shell, &page, &payload);
+    glib::spawn_future_local(async move {
+        loop {
+            match rx.try_recv() {
+                Ok(Ok(payload)) => {
+                    if let Some(shell) = weak_shell.upgrade() {
+                        inject(&shell, &page, &path, &payload);
+                    }
+                    return;
                 }
-            }
-            Ok(Err(msg)) => {
-                eprintln!("FileDrop: I/O failed: {msg}");
-                if let Some(shell) = weak_shell.upgrade() {
-                    shell.toast(&msg);
+                Ok(Err(msg)) => {
+                    if let Some(shell) = weak_shell.upgrade() {
+                        shell.toast(&msg);
+                    }
+                    return;
                 }
-            }
-            Err(_) => {
-                eprintln!("FileDrop: worker thread channel closed unexpectedly");
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    glib::timeout_future(std::time::Duration::from_millis(25)).await;
+                }
             }
         }
     });
@@ -297,27 +363,35 @@ fn prepare_drop_async(path: &Path, validation: &DropValidation) -> Result<DropPa
     })
 }
 
-fn inject(shell: &Shell, page: &WebKitPage, payload: &DropPayload) {
+fn inject(shell: &Shell, page: &WebKitPage, path: &Path, payload: &DropPayload) {
     // Escape via JSON string literals so quotes / newlines in names are safe.
     let fname = serde_json::to_string(&payload.filename).unwrap_or_else(|_| "\"file\"".into());
     let mime = serde_json::to_string(&payload.mime).unwrap_or_else(|_| "\"application/octet-stream\"".into());
     let b64 = serde_json::to_string(&payload.b64).unwrap_or_else(|_| "\"\"".into());
     let js = format!(
-        "(function(){{ if (typeof window.__asxFileDrop === 'function') {{ window.__asxFileDrop({fname}, {mime}, {b64}); }} else {{ console.warn('ASX FileDrop: bridge missing'); }} }})()"
+        "(function(){{ if (typeof window.__asxFileDrop === 'function') {{ return window.__asxFileDrop({fname}, {mime}, {b64}); }} return false; }})()"
     );
     let weak = shell.downgrade();
     let page = page.clone();
     let name = payload.filename.clone();
+    let path = path.to_path_buf();
     glib::spawn_future_local(async move {
         match page.eval(&js, &World::Page).await {
-            Ok(_) => {
+            Ok(value) if value.as_bool() == Some(true) => {
                 if let Some(s) = weak.upgrade() {
+                    maybe_fms_ingest(&s, &path);
                     s.toast(&format!("Attached {name}"));
                 }
             }
-            Err(e) => {
+            Ok(_) => {
                 if let Some(s) = weak.upgrade() {
-                    s.toast(&format!("File drop failed: {e}"));
+                    open_dropped_file(&s, &path);
+                }
+            }
+            Err(error) => {
+                if let Some(s) = weak.upgrade() {
+                    eprintln!("FileDrop: page attachment failed: {error}");
+                    open_dropped_file(&s, &path);
                 }
             }
         }

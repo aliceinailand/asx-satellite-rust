@@ -51,9 +51,10 @@ if [[ -z $version ]]; then
 fi
 
 if [[ $build == 1 ]]; then
-  cargo build --release -p copper-app --bin copper ${locked[@]+"${locked[@]}"} >&2
+  cargo build --release -p copper-app --bin asx-satellite --bin asx-pdf ${locked[@]+"${locked[@]}"} >&2
 fi
-[[ -x target/release/copper ]] || { echo "build-deb: target/release/copper is missing" >&2; exit 1; }
+[[ -x target/release/asx-satellite ]] || { echo "build-deb: target/release/asx-satellite is missing" >&2; exit 1; }
+[[ -x target/release/asx-pdf ]] || { echo "build-deb: target/release/asx-pdf is missing" >&2; exit 1; }
 
 shim="$root/target/deb-shim"
 rm -rf "$shim"

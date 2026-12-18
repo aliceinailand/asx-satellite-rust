@@ -77,6 +77,8 @@ changelog = "changelog"
 conf-files = ["/etc/apparmor.d/asx-satellite"]
 assets = [
   ["target/release/asx-satellite", "usr/bin/", "755"],
+  ["target/release/asx-pdf", "usr/bin/", "755"],
+  ["@ROOT@/packaging/share/asx-pdf.desktop", "usr/share/applications/", "644"],
   ["@ROOT@/packaging/share/com.alison.ASX.desktop", "usr/share/applications/", "644"],
   ["@ROOT@/packaging/share/com.alison.ASX.metainfo.xml", "usr/share/metainfo/", "644"],
   ["@ROOT@/packaging/icons/com.copperbrowser.Copper.svg", "usr/share/icons/hicolor/scalable/apps/com.alison.ASX.svg", "644"],

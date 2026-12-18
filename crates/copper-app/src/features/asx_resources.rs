@@ -391,11 +391,9 @@ pub fn install_game_blocking(id: &str) -> Result<(), String> {
         return Err(format!("HTTP {}", resp.status()));
     }
     let bytes = resp.bytes().map_err(|e| e.to_string())?;
-    if !meta.sha256.is_empty() {
-        let got = hex_sha256(bytes.as_ref());
-        if !meta.sha256.eq_ignore_ascii_case(&got) {
-            return Err(format!("sha256 mismatch for {id}"));
-        }
+    let got = hex_sha256(bytes.as_ref());
+    if meta.sha256.is_empty() || !meta.sha256.eq_ignore_ascii_case(&got) {
+        return Err(format!("sha256 mismatch for {id}"));
     }
     let root = games_install_root();
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -432,6 +430,9 @@ pub fn install_game_blocking(id: &str) -> Result<(), String> {
 
 pub fn remove_game(id: &str) -> Result<(), String> {
     let id = id.trim();
+    if !valid_resource_id(id) {
+        return Err("invalid game id".into());
+    }
     let dir = games_install_root().join(id);
     if dir.is_dir() {
         fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -444,6 +445,57 @@ pub fn remove_game(id: &str) -> Result<(), String> {
     reg.games.remove(id);
     save_installed_registry(&reg)?;
     Ok(())
+}
+
+fn valid_resource_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_')
+}
+
+fn manage_resources_blocking(action: &str, ids: &[String]) -> Result<(usize, Vec<String>), String> {
+    if action != "install" && action != "remove" {
+        return Err("invalid resource action".into());
+    }
+    let catalog = poll_catalog_blocking(false)?;
+    let mut completed = 0;
+    let mut errors = Vec::new();
+    for key in ids.iter().take(256) {
+        let Some((kind, id)) = key.split_once(':') else { continue };
+        if !valid_resource_id(id) { continue; }
+        let result = match (kind, action) {
+            ("game", "install") if catalog.satellite.games.contains_key(id) && !game_installed(id) => install_game_blocking(id),
+            ("game", "remove") if catalog.satellite.games.contains_key(id) && game_installed(id) => remove_game(id),
+            ("lang", "install") if id != "en" && catalog.satellite.lang.contains_key(id) && !crate::i18n::pack_cached(id) => crate::i18n::download_pack_blocking(id).map(|_| ()),
+            ("lang", "remove") if id != "en" && catalog.satellite.lang.contains_key(id) && crate::i18n::pack_cached(id) => crate::i18n::remove_pack(id),
+            _ => continue,
+        };
+        match result {
+            Ok(()) => completed += 1,
+            Err(error) => errors.push(format!("{key}: {error}")),
+        }
+    }
+    Ok((completed, errors))
+}
+
+pub fn manage_resources_async(shell: &crate::shell::Shell, action: &str, ids: Vec<String>) {
+    let action = action.to_string();
+    let weak = shell.downgrade();
+    shell.toast("Updating optional downloads…");
+    glib::spawn_future_local(async move {
+        let result = gio::spawn_blocking(move || manage_resources_blocking(&action, &ids)).await;
+        let Some(shell) = weak.upgrade() else { return };
+        match result {
+            Ok(Ok((count, errors))) => {
+                if errors.is_empty() {
+                    shell.toast(&format!("Updated {count} optional download(s)"));
+                } else {
+                    shell.toast(&format!("Updated {count}; {} failed: {}", errors.len(), errors[0]));
+                }
+            }
+            Ok(Err(error)) => shell.toast(&format!("Optional downloads: {error}")),
+            Err(_) => shell.toast("Optional downloads failed"),
+        }
+        if let Some(tab) = shell.active_id() { shell.reload(&tab); }
+    });
 }
 
 fn hex_sha256(bytes: &[u8]) -> String {

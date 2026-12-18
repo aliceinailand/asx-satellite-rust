@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use sha2::{Digest, Sha256};
 
 /// Optional content ([`aliceinailand/asx-resources`](https://github.com/aliceinailand/asx-resources)).
 pub const RESOURCES_RAW_BASE: &str = crate::features::asx_resources::RESOURCES_RAW_BASE;
@@ -252,6 +253,8 @@ fn update_installed_lang(code: &str, version: &str, sha256: &str) {
 /// Blocking fetch + write cache. Call from a worker thread only.
 pub fn download_pack_blocking(code: &str) -> Result<PathBuf, String> {
     let base = normalize_lang_code(code);
+    let catalog = crate::features::asx_resources::poll_catalog_blocking(false)?;
+    let entry = catalog.satellite.lang.get(&base).ok_or("language not in resources catalog")?;
     let url = pack_raw_url(&base);
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -265,6 +268,10 @@ pub fn download_pack_blocking(code: &str) -> Result<PathBuf, String> {
         return Err(format!("HTTP {}", resp.status()));
     }
     let body = resp.text().map_err(|e| e.to_string())?;
+    let hash = format!("{:x}", Sha256::digest(body.as_bytes()));
+    if entry.sha256.is_empty() || !entry.sha256.eq_ignore_ascii_case(&hash) {
+        return Err(format!("sha256 mismatch for {base}"));
+    }
     let map = parse_jsonl(&body);
     if map.is_empty() {
         return Err("empty language pack".into());
@@ -272,16 +279,37 @@ pub fn download_pack_blocking(code: &str) -> Result<PathBuf, String> {
     let dir = lang_install_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = cache_path_for_write(&base);
-    std::fs::write(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+    let staging = path.with_extension("jsonl.downloading");
+    std::fs::write(&staging, body.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&staging, &path).map_err(|e| e.to_string())?;
     if let Ok(mut guard) = MEM.lock() {
         *guard = Some((base.clone(), map));
     }
-    if let Some(ix) = crate::features::asx_resources::cached_index() {
-        if let Some(entry) = ix.satellite.lang.get(&base) {
-            update_installed_lang(&base, &entry.version, &entry.sha256);
+    update_installed_lang(&base, &entry.version, &entry.sha256);
+    Ok(path)
+}
+
+pub fn remove_pack(code: &str) -> Result<(), String> {
+    let base = normalize_lang_code(code);
+    if base == "en" || !STARTER_LANGS.iter().any(|(id, _)| *id == base) {
+        return Err("invalid language pack".into());
+    }
+    for path in [
+        cache_path_for_write(&base),
+        lang_install_dir().join(format!("{base}.po")),
+        legacy_lang_cache_dir().join(format!("{base}.jsonl")),
+        legacy_lang_cache_dir().join(format!("{base}.po")),
+    ] {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
     }
-    Ok(path)
+    if let Ok(mut guard) = MEM.lock() {
+        *guard = None;
+    }
+    let mut registry = crate::features::asx_resources::load_installed_registry();
+    registry.lang.remove(&base);
+    crate::features::asx_resources::save_installed_registry(&registry)
 }
 
 pub fn pack_cached(code: &str) -> bool {

@@ -98,9 +98,13 @@ pub fn dress(shell: &Shell, page: &copper_engine_webkitgtk::WebKitPage) {
 
 /// Open a `file://` or `http(s)://` PDF URL in the native GTK4 viewer.
 pub fn open_pdf_url(shell: &Shell, uri: &str) {
-    if let Some(path_str) = uri.strip_prefix("file://") {
-        let path = PathBuf::from(path_str);
-        open_pdf_file(shell, &path);
+    if uri.starts_with("file:") {
+        let file = gtk::gio::File::for_uri(uri);
+        if let Some(path) = file.path() {
+            open_pdf_file(shell, &path);
+        } else {
+            shell.toast("Could not open local PDF path");
+        }
         return;
     }
     let url = uri.to_string();
@@ -217,26 +221,30 @@ fn extract_document_text(bytes: &[u8]) -> String {
 
 /// Open a local PDF file in a native GTK4 viewer window.
 pub fn open_pdf_file(shell: &Shell, path: &Path) {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => {
-            shell.toast(&format!("Could not read PDF: {e}"));
-            return;
+    if let Ok(executable) = std::env::current_exe() {
+        let reader = executable.with_file_name("asx-pdf");
+        if reader.is_file() {
+            match std::process::Command::new(&reader).arg(path).spawn() {
+                Ok(_) => return,
+                Err(error) => shell.toast(&format!("Could not start PDF reader: {error}")),
+            }
         }
-    };
+    }
+    match present_pdf_file(path, Some(shell.window())) {
+        Ok(window) => window.present(),
+        Err(error) => shell.toast(&error),
+    }
+}
+
+pub fn present_pdf_file(path: &Path, parent: Option<&adw::ApplicationWindow>) -> Result<adw::Window, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("Could not read PDF: {error}"))?;
     let text_full = extract_document_text(&bytes);
     let arc_bytes = Arc::new(bytes);
-    let pdf = match hayro::hayro_syntax::Pdf::new(arc_bytes) {
-        Ok(p) => Rc::new(p),
-        Err(e) => {
-            shell.toast(&format!("Could not parse PDF: {e:?}"));
-            return;
-        }
-    };
+    let pdf = Rc::new(hayro::hayro_syntax::Pdf::new(arc_bytes)
+        .map_err(|error| format!("Could not parse PDF: {error:?}"))?);
     let total_pages = pdf.pages().len();
     if total_pages == 0 {
-        shell.toast("PDF has no pages");
-        return;
+        return Err("PDF has no pages".into());
     }
 
     let title = path
@@ -247,7 +255,9 @@ pub fn open_pdf_file(shell: &Shell, path: &Path) {
     let win = adw::Window::new();
     win.set_title(Some(title));
     win.set_default_size(900, 960);
-    win.set_transient_for(Some(shell.window()));
+    if let Some(parent) = parent {
+        win.set_transient_for(Some(parent));
+    }
 
     let toolbar_view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
@@ -307,12 +317,12 @@ pub fn open_pdf_file(shell: &Shell, path: &Path) {
     text_toggle.add_css_class("flat");
     text_toggle.update_property(&[gtk::accessible::Property::Label("Show selectable text layer")]);
 
-    let render_toggle = gtk::Button::with_label("Upgrade the render of this PDF");
+    let render_toggle = gtk::Button::with_label("Compare WebKit rendering");
     render_toggle.add_css_class("flat");
     render_toggle.add_css_class("link");
     render_toggle.set_tooltip_text(Some("Switch to WebKit PDF.js renderer"));
     render_toggle.update_property(&[gtk::accessible::Property::Label(
-        "Upgrade the render of this PDF",
+        "Compare WebKit rendering",
     )]);
 
     let tools_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -410,17 +420,17 @@ pub fn open_pdf_file(shell: &Shell, path: &Path) {
                     *upgraded_view.borrow_mut() = Some(wv);
                 }
                 stack.set_visible_child_name("upgraded");
-                btn.set_label("Restore to the original PDF");
+                btn.set_label("Return to native rendering");
                 btn.set_tooltip_text(Some("Return to native Rust PDF viewer"));
                 btn.update_property(&[gtk::accessible::Property::Label(
-                    "Restore to the original PDF",
+                    "Return to native rendering",
                 )]);
             } else {
                 stack.set_visible_child_name("hayro");
-                btn.set_label("Upgrade the render of this PDF");
+                btn.set_label("Compare WebKit rendering");
                 btn.set_tooltip_text(Some("Switch to WebKit PDF.js renderer"));
                 btn.update_property(&[gtk::accessible::Property::Label(
-                    "Upgrade the render of this PDF",
+                    "Compare WebKit rendering",
                 )]);
             }
             let show_native = !next;
@@ -616,5 +626,5 @@ pub fn open_pdf_file(shell: &Shell, path: &Path) {
         });
     }
     win.add_controller(keys);
-    win.present();
+    Ok(win)
 }

@@ -163,6 +163,20 @@ pub fn file_uri_allowed(uri: &str) -> bool {
         return false;
     };
     path_under_prefixes(&path, &file_allow_prefixes())
+        || user_opened_files()
+            .lock()
+            .is_ok_and(|paths| paths.contains(&normalize_for_compare(&path)))
+}
+
+fn user_opened_files() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
+    static FILES: OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
+    FILES.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+pub fn allow_user_opened_file(path: &Path) {
+    if let Ok(mut paths) = user_opened_files().lock() {
+        paths.insert(normalize_for_compare(path));
+    }
 }
 
 pub fn path_under_prefixes(path: &Path, prefixes: &[PathBuf]) -> bool {
