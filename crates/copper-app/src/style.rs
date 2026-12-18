@@ -110,23 +110,57 @@ window.copper { background: transparent; }
 .copper-root { background-color: @copper_ground; color: @copper_ink; }
 
 /* — the column — */
-.copper-column { padding: 0; }
-.copper-column .column-top { min-height: 46px; padding: 0 10px 0 10px; }
+/* Path B: paned position owns sidebar width. CSS must NOT set
+   min-width/max-width on .copper-column / .sidebar-collapsed host. */
+.copper-column {
+  padding: 0;
+}
+/* Flush-left Home/nav; collapse button stays end via spacer. */
+.copper-column .column-top { min-height: 46px; padding: 0 6px 0 2px; }
 .copper-column .column-body { padding: 0 10px 8px 10px; }
 .copper-column .column-foot { min-height: 44px; padding: 0 8px 0 10px; }
+.copper-column .nav { margin: 0; padding: 0; }
 .copper-column scrollbar { background: transparent; }
-.copper-column.sidebar-collapsed { min-width: 0; padding: 0; }
+/* Base (no .sidebar-collapsed) = expanded. Labels visible. */
+.copper-column .tab-label,
+.copper-column .title {
+  opacity: 1;
+  transition: opacity 150ms ease-in-out;
+}
+.copper-column .tab-icon-generic {
+  opacity: 0;
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+  transition: opacity 150ms ease-in-out;
+}
+.copper-column .tab-icon-site {
+  opacity: 1;
+  transition: opacity 150ms ease-in-out;
+}
+.copper-column.sidebar-collapsed {
+  /* Paned owns width; clip overflow so labels cannot push allocation. */
+  padding: 0;
+  overflow: hidden;
+}
 /* Collapsed mini bar: icon-only vertical stack (nav → tabs → foot). */
 .copper-column.sidebar-collapsed .column-top {
   min-height: 0;
-  padding: 4px 0;
+  padding: 2px 0;
   spacing: 2px;
 }
 .copper-column.sidebar-collapsed .column-body { padding: 2px 0 4px 0; }
 .copper-column.sidebar-collapsed .column-foot {
   min-height: 0;
-  padding: 4px 0;
+  padding: 2px 0;
 }
+.copper-column.sidebar-collapsed .nav,
+.copper-column.sidebar-collapsed .nav-tab-tools {
+  margin: 0;
+  padding: 0;
+}
+.copper-column.sidebar-collapsed .tab-label,
 .copper-column.sidebar-collapsed .title,
 .copper-column.sidebar-collapsed .close,
 .copper-column.sidebar-collapsed .foot-uptime,
@@ -141,6 +175,30 @@ window.copper { background: transparent; }
   padding: 0;
   margin: 0;
 }
+/* Collapsed: generic tab glyph; site favicon hidden. */
+.copper-column.sidebar-collapsed .tab-icon-generic {
+  opacity: 1;
+  min-width: 16px;
+  max-width: 16px;
+}
+.copper-column.sidebar-collapsed .tab-icon-site {
+  opacity: 0;
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .copper-column .tab-label,
+  .copper-column .title {
+    transition: none;
+  }
+}
+.no-animations .copper-column,
+.no-animations .copper-column * {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}
 .copper-column.sidebar-collapsed .vpn-provider-badge {
   /* Keep the badge hittable via icon/tooltip; hide text label width. */
   font-size: 0;
@@ -148,24 +206,61 @@ window.copper { background: transparent; }
   max-width: 36px;
   opacity: 1;
 }
-.copper-column.sidebar-collapsed .copper-row {
-  min-height: 34px;
-  padding: 0;
+.copper-column.sidebar-collapsed .copper-row,
+.copper-column.sidebar-collapsed .folder-head.tab-chip {
+  min-height: 32px;
+  max-width: 40px;
+  min-width: 32px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 2px;
   border-radius: 8px;
   justify-content: center;
 }
+.copper-column.sidebar-collapsed .copper-row.tab-chip .title,
+.copper-column.sidebar-collapsed .folder-head.tab-chip .title {
+  opacity: 0;
+  min-width: 0;
+  max-width: 0;
+}
 .copper-column.sidebar-collapsed .copper-row .favicon,
-.copper-column.sidebar-collapsed .copper-row > * {
+.copper-column.sidebar-collapsed .copper-row.tab-chip .mark,
+.copper-column.sidebar-collapsed .copper-row > .mark {
   margin-left: auto;
   margin-right: auto;
 }
+.copper-column.sidebar-collapsed .group-chevron,
+.copper-column.sidebar-collapsed .group-parent-mark,
+.copper-column.sidebar-collapsed .group-count {
+  opacity: 0;
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+}
 .copper-column.sidebar-collapsed .column-collapse {
-  margin: 2px 0 4px 0;
+  margin: 4px 0 6px 0;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 4px;
+  -gtk-icon-size: large;
+}
+.copper-column.sidebar-collapsed .column-collapse image {
+  min-width: 22px;
+  min-height: 22px;
 }
 .copper-column.sidebar-collapsed .nav button,
-.copper-column.sidebar-collapsed .foot-button {
+.copper-column.sidebar-collapsed .foot-button,
+.copper-column.sidebar-collapsed .space-chip {
   min-width: 32px;
   min-height: 32px;
+}
+/* One icon per row in the mini bar (nav, tools, containers). */
+.copper-column.sidebar-collapsed .nav,
+.copper-column.sidebar-collapsed .nav-tab-tools,
+.copper-column.sidebar-collapsed .column-foot,
+.copper-column.sidebar-collapsed .space-chips {
+  min-width: 40px;
 }
 .copper-column .column-collapse-spacer {
   min-width: 0;
@@ -176,6 +271,39 @@ window.copper { background: transparent; }
 }
 .asx-sidebar-paned > separator:hover {
   background: alpha(@accent_color, 0.35);
+}
+/* Collapsed: reclaim handle pixels for the 48px icon strip. */
+.asx-sidebar-paned.sidebar-collapsed-paned > separator {
+  min-width: 0;
+  background: none;
+  box-shadow: none;
+  margin: 0;
+}
+
+/* Page scroll arrows (a11y): fixed corner targets over the webview. */
+.scroll-arrow {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
+  border-radius: 99px;
+  background: alpha(@copper_ground, 0.88);
+  opacity: 0;
+  transition: opacity 200ms ease-out, background-color 150ms ease-out;
+}
+.scroll-arrow.visible {
+  opacity: 1;
+}
+.scroll-arrow:hover {
+  background: @copper_ground;
+}
+.scroll-arrow image {
+  -gtk-icon-size: 24px;
+}
+.no-animations .scroll-arrow {
+  transition-duration: 0ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-arrow { transition: none; }
 }
 
 .nav button, .copper-topbar .nav button {
@@ -331,6 +459,10 @@ button.space-chip.incognito-container {
 
 /* — the row of tabs (tabs on top) — */
 .copper-topbar { min-height: 44px; padding: 0 6px 0 8px; }
+.copper-topbar.copper-bottombar {
+  border-top: 1px solid alpha(@copper_ink, 0.08);
+  padding: 0 6px 0 8px;
+}
 .tab-pill {
   min-height: 30px; border-radius: 9px; padding: 0 4px 0 9px;
   transition: background-color 120ms ease-out, box-shadow 120ms ease-out;
@@ -630,7 +762,10 @@ mod tests {
             !ASX_PALETTE.contains("background-color: #FFFFFF !important"),
             "FORCE * paint must not override canvas/theme"
         );
-        assert!(!BASE.contains("!important"));
+        assert!(BASE.lines().filter(|line| line.contains("!important")).all(|line| {
+            let line = line.trim();
+            line.starts_with("transition-duration:") || line.starts_with("animation-duration:")
+        }));
         assert!(ASX_PALETTE.contains("--asx-canvas: #F4F4F1"));
         assert!(ASX_PALETTE.contains("--asx-canvas: #19191B"));
         assert!(ASX_PALETTE.contains("--asx-panel: #FFFFFF"));

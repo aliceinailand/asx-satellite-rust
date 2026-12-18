@@ -1,0 +1,163 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Outlaw</title>
+<style>
+body{margin:0;background:#1a1208;color:#f5e6c8;font-family:system-ui,sans-serif;text-align:center}
+a{color:#d4a574}canvas{background:#2a1f12;margin:.5rem;border:2px solid #5c4030;image-rendering:pixelated}
+#hud{font-size:.9rem;margin:.4rem}#modes button{margin:.15rem;padding:.35rem .7rem;background:#3d2b1a;color:#f5e6c8;border:1px solid #8b6914;cursor:pointer;border-radius:4px}
+#modes button.on{background:#8b6914;color:#1a1208;font-weight:700}
+</style></head><body>
+<p><a href="asx://games">← Games</a></p>
+<div id="modes">
+<button data-m="0" class="on">Standard</button>
+<button data-m="1">Blowaway</button>
+<button data-m="2">Getaway</button>
+<button data-m="3">Six Shooter</button>
+</div>
+<div id="hud">You 0 — Rival 0 · A/D move · W/S aim · Space fire · first to 10</div>
+<canvas id="c" width="640" height="360"></canvas>
+<script>
+(()=>{
+const C=document.getElementById('c'),X=C.getContext('2d'),W=640,H=360;
+const MODES=['Standard','Blowaway','Getaway','Six Shooter'];
+let mode=0,youS=0,rivS=0,locked=false,ammoY=6,ammoR=6,msg='';
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=1;if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault()});
+addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=0});
+document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#modes button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');mode=+b.dataset.m;resetRound(true);
+});
+function makeP(side){
+  return{x:side?80:W-80,y:H/2,aim:0,cool:0,alive:1,vx:0};
+}
+let you=makeP(1),riv=makeP(0),bullets=[],obs=[];
+function resetObs(){
+  obs=[
+    {x:W/2-18,y:H/2-50,w:36,h:100,hp:3,kind:'cactus'},
+    {x:W/2-90,y:80,w:24,h:48,hp:2,kind:'pine'},
+    {x:W/2+66,y:H-120,w:24,h:48,hp:2,kind:'pine'},
+  ];
+}
+function resetRound(full){
+  you=makeP(1);riv=makeP(0);bullets=[];locked=false;
+  if(mode===3){ammoY=6;ammoR=6}
+  if(full||mode===1)resetObs();
+  else if(!obs.length)resetObs();
+  msg='';
+  hud();
+}
+resetObs();
+function hud(){
+  const bits=[`You ${youS} — Rival ${rivS}`,MODES[mode]];
+  if(mode===3)bits.push(`Ammo ${ammoY}/${ammoR}`);
+  if(msg)bits.push(msg);
+  bits.push('A/D · W/S aim · Space');
+  document.getElementById('hud').textContent=bits.join(' · ');
+}
+function fire(p,dir,isYou){
+  if(!p.alive||p.cool>0)return;
+  if(mode===3){
+    if(isYou&&ammoY<=0)return;
+    if(!isYou&&ammoR<=0)return;
+    if(isYou)ammoY--;else ammoR--;
+  }
+  const ang=p.aim*0.35;
+  const spd=6.2;
+  bullets.push({
+    x:p.x+dir*14,y:p.y,
+    vx:Math.cos(ang)*spd*dir,vy:Math.sin(ang)*spd,
+    owner:isYou?1:0,life:180
+  });
+  p.cool=18;
+  if(mode!==2&&isYou)locked=true;
+}
+function hitBox(b,o){
+  return b.x>o.x&&b.x<o.x+o.w&&b.y>o.y&&b.y<o.y+o.h;
+}
+function hitP(b,p){
+  return Math.hypot(b.x-p.x,b.y-p.y)<14;
+}
+function score(isYou){
+  if(isYou)youS++;else rivS++;
+  msg=isYou?'Hit!':'Got you!';
+  hud();
+  if(youS>=10||rivS>=10){
+    msg=(youS>=10?'You win!':'Rival wins!')+' Space=rematch';
+    locked=true;
+  }else setTimeout(()=>resetRound(false),700);
+}
+function ai(){
+  if(!riv.alive)return;
+  const dy=you.y-riv.y;
+  riv.y+=Math.sign(dy)*Math.min(2.2,Math.abs(dy)*0.04);
+  riv.aim=Math.max(-3,Math.min(3,riv.aim+(Math.random()-.5)*.4+(you.y>riv.y?.05:-.05)));
+  if(Math.random()<0.018&&riv.cool<=0)fire(riv,-1,0);
+}
+function tick(){
+  // input
+  if(you.alive&&!locked){
+    if(keys['a']||keys['arrowleft'])you.x=Math.max(30,you.x-3.2);
+    if(keys['d']||keys['arrowright'])you.x=Math.min(W/2-40,you.x+3.2);
+    if(keys['w']||keys['arrowup'])you.aim=Math.max(-3,you.aim-0.12);
+    if(keys['s']||keys['arrowdown'])you.aim=Math.min(3,you.aim+0.12);
+  }else if(you.alive&&mode===2){
+    if(keys['a']||keys['arrowleft'])you.x=Math.max(30,you.x-3.2);
+    if(keys['d']||keys['arrowright'])you.x=Math.min(W/2-40,you.x+3.2);
+  }
+  if((keys[' ']||keys['space'])&&you.alive){
+    if(youS>=10||rivS>=10){youS=0;rivS=0;resetRound(true);keys[' ']=0}
+    else{fire(you,1,1);if(mode!==2)keys[' ']=0}
+  }
+  if(you.cool>0)you.cool--;
+  if(riv.cool>0)riv.cool--;
+  ai();
+  // bullets
+  for(let i=bullets.length-1;i>=0;i--){
+    const b=bullets[i];
+    b.x+=b.vx;b.y+=b.vy;b.life--;
+    if(b.y<8||b.y>H-8){b.vy*=-1;b.y=Math.max(8,Math.min(H-8,b.y))}
+    let dead=false;
+    for(const o of obs){
+      if(o.hp<=0)continue;
+      if(hitBox(b,o)){
+        if(mode===1){o.hp--;if(o.hp<=0)msg='Cover blown!'}
+        b.vx*=-1;b.x+=b.vx*2;dead=mode===1&&o.hp<=0?false:false;
+        if(mode!==1){bullets.splice(i,1);dead=true;break}
+      }
+    }
+    if(dead)continue;
+    if(b.owner===1&&hitP(b,riv)&&riv.alive){riv.alive=0;bullets.splice(i,1);score(1);continue}
+    if(b.owner===0&&hitP(b,you)&&you.alive){you.alive=0;bullets.splice(i,1);score(0);continue}
+    if(b.life<=0||b.x<-20||b.x>W+20)bullets.splice(i,1);
+  }
+  if(mode===3&&ammoY<=0&&ammoR<=0&&!bullets.length){
+    msg='Reload!';ammoY=6;ammoR=6;hud();
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+function drawCowboy(p,face){
+  X.fillStyle=p.alive?'#c4a35a':'#555';
+  X.fillRect(p.x-8,p.y-18,16,36);
+  X.fillStyle='#2a1f12';X.fillRect(p.x-10,p.y-26,20,10); // hat
+  X.strokeStyle='#e8d5a3';X.lineWidth=3;
+  X.beginPath();X.moveTo(p.x,p.y-4);
+  X.lineTo(p.x+face*18,p.y-4+p.aim*6);X.stroke(); // gun arm
+}
+function draw(){
+  X.fillStyle='#2a1f12';X.fillRect(0,0,W,H);
+  // ground
+  X.fillStyle='#3d2b1a';X.fillRect(0,H-40,W,40);
+  X.strokeStyle='#5c4030';X.beginPath();X.moveTo(W/2,0);X.lineTo(W/2,H);X.setLineDash([4,6]);X.stroke();X.setLineDash([]);
+  for(const o of obs){
+    if(o.hp<=0)continue;
+    if(o.kind==='cactus'){X.fillStyle='#2d5a27';X.fillRect(o.x+8,o.y,o.w-16,o.h);X.fillRect(o.x,o.y+20,o.w,16)}
+    else{X.fillStyle='#1e3d18';X.fillRect(o.x+8,o.y+20,8,o.h-20);X.fillStyle='#2f5c28';X.beginPath();X.moveTo(o.x+12,o.y);X.lineTo(o.x+o.w,o.y+28);X.lineTo(o.x,o.y+28);X.fill()}
+  }
+  drawCowboy(you,1);drawCowboy(riv,-1);
+  X.fillStyle='#ffd700';
+  for(const b of bullets){X.beginPath();X.arc(b.x,b.y,3,0,7);X.fill()}
+  if(msg){X.fillStyle='#f5e6c8';X.font='16px system-ui';X.fillText(msg,W/2-X.measureText(msg).width/2,28)}
+}
+hud();tick();
+})();
+</script></body></html>

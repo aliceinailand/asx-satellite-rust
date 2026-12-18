@@ -304,6 +304,11 @@ impl TopBar {
         let Some(t) = shell.tab_view(id) else { return };
         fill(shell, p, &t, self.compact.get());
     }
+
+    pub fn set_tab_strip_direction(&self, dir: gtk::TextDirection) {
+        self.strip.set_direction(dir);
+        self.pins.set_direction(dir);
+    }
 }
 
 enum TopItem<'a> {

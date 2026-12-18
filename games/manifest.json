@@ -114,11 +114,25 @@
       "preview": "1 \u2691"
     },
     {
+      "id": "outlaw",
+      "name": "Outlaw",
+      "description": "Western duel — ricochet, cover. 4 modes. A/D W/S Space.",
+      "file": "outlaw.html",
+      "preview": "\u26a1"
+    },
+    {
       "id": "pacman",
       "name": "Pac-Man",
       "description": "Eat dots, dodge the ghost. Arrows.",
       "file": "pacman.html",
       "preview": "(\u00b7"
+    },
+    {
+      "id": "pingpong",
+      "name": "Ping Pong",
+      "description": "Table tennis vs CPU. Mouse or \u2190 \u2192. First to 11.",
+      "file": "pingpong.html",
+      "preview": "\u2500 o \u2500"
     },
     {
       "id": "pong",

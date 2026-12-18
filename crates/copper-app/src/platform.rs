@@ -144,6 +144,11 @@ impl GtkView {
         self.ui.get().expect("ui is built in shell::build")
     }
 
+    /// None until [`GtkView::set_ui`] (safe from early paned notify).
+    pub fn try_ui(&self) -> Option<&Ui> {
+        self.ui.get()
+    }
+
     pub fn window(&self) -> &adw::ApplicationWindow {
         &self.window
     }
@@ -183,13 +188,15 @@ impl ShellView<Gtk> for GtkView {
         GtkFrame::new(shell, tab, page)
     }
 
-    fn page_added(&self, _shell: &Shell, slot: &Rc<PageSlot<Gtk>>) {
+    fn page_added(&self, shell: &Shell, slot: &Rc<PageSlot<Gtk>>) {
+        crate::features::asx_scroll_arrows::attach(shell, &slot.id, slot.frame.overlay());
         if let Some(ui) = self.ui.get() {
             ui.stage.add_page(slot);
         }
     }
 
     fn page_removed(&self, _shell: &Shell, slot: &Rc<PageSlot<Gtk>>) {
+        crate::features::asx_scroll_arrows::detach(&slot.id);
         if let Some(ui) = self.ui.get() {
             ui.stage.remove_page(slot);
         }

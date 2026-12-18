@@ -13,13 +13,16 @@ pub mod asx_activity;
 pub mod asx_chrome;
 pub mod asx_settings_chrome;
 pub mod asx_flags;
+pub mod asx_rtl_tabs;
 pub mod asx_games;
 pub mod asx_nav_policy;
+pub mod asx_pdf_viewer;
 pub mod asx_clear_urls;
 pub mod asx_connectivity;
 pub mod asx_container_activity;
 pub mod asx_container_lock;
 pub mod asx_construct;
+pub mod asx_resources;
 pub mod asx_content;
 pub mod asx_crash_report;
 pub mod asx_dark_reader;
@@ -36,6 +39,7 @@ pub mod asx_reading_list;
 pub mod asx_star_system;
 pub mod asx_safety;
 pub mod asx_screenshot;
+pub mod asx_scroll_arrows;
 pub mod asx_sessions;
 pub mod asx_domain_info;
 pub mod asx_links;
@@ -125,6 +129,7 @@ pub fn register(shell: &Shell) {
     asx_connectivity::register(shell);
     asx_clear_urls::register(shell);
     asx_chrome::register(shell);
+    asx_resources::register(shell);
     asx_flags::register(shell);
     asx_games::register(shell);
     asx_nav_policy::register(shell);
@@ -192,7 +197,9 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     // file:// allow-list + optional ASX_DEBUG_WEB (legacy COPPER_DEBUG_WEB) — after ClearURLs/YouTube
     // so those handlers still see navigations they rewrite first.
     asx_nav_policy::dress(shell, page);
+    asx_pdf_viewer::dress(shell, page);
     asx_file_drop::dress(shell, page);
+    asx_scroll_arrows::dress(shell, id, page);
     asx_dark_reader::dress(shell, id, page);
     asx_a11y::dress(shell, id, page);
     asx_speculative::on_page_created(shell, id, page);
@@ -200,6 +207,7 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     asx_newtab::dress(shell, id, page);
     asx_chrome::dress(shell, id, page);
     asx_flags::dress(shell, id, page);
+    asx_rtl_tabs::dress_page_force_rtl(shell, page);
     asx_games::dress(shell, id, page);
     asx_newtab::maybe_fill(shell, id);
     asx_warp::dress(shell, id, page);
@@ -244,6 +252,11 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                     if name == asx_flags::HANDLER =>
                 {
                     asx_flags::on_message(&shell, &body);
+                }
+                PageEvent::ScriptMessage { name, body }
+                    if name == asx_scroll_arrows::HANDLER =>
+                {
+                    asx_scroll_arrows::on_message(&shell, &tab, &body);
                 }
                 PageEvent::Title(_) => {
                     // Keep user custom titles sticky across page `<title>` updates.

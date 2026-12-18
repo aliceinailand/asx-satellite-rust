@@ -221,17 +221,19 @@ fn tabs(shell: &Shell) -> adw::PreferencesPage {
     let layout = group(Some("Layout"));
     let position = line(
         "Where tabs go",
-        "Column on the left, row on top, or column on the right",
+        "Left column, top row, right column, or bottom row",
     );
     let at = match shell.tabs_position() {
         TabsPosition::Left => 0,
         TabsPosition::Top => 1,
         TabsPosition::Right => 2,
+        TabsPosition::Bottom => 3,
     };
-    position.add_suffix(&segmented(shell, &["Left", "Top", "Right"], at, |s, i| {
+    position.add_suffix(&segmented(shell, &["Left", "Top", "Right", "Bottom"], at, |s, i| {
         s.set_tabs_position(match i {
             1 => TabsPosition::Top,
             2 => TabsPosition::Right,
+            3 => TabsPosition::Bottom,
             _ => TabsPosition::Left,
         })
     }));

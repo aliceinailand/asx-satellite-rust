@@ -9,7 +9,7 @@ use crate::features::asx_safety;
 use crate::features::settings::general as settings_general;
 use crate::shell::{GtkShell, Shell};
 use copper_core::address::ENGINES;
-use copper_core::settings::{Look, keys};
+use copper_core::settings::{Look, ReadingDirection, keys};
 use copper_shell_core::shell::OpenTab;
 use libadwaita::prelude::*;
 use serde_json::Value as JsonValue;
@@ -346,6 +346,86 @@ fn page_general(shell: &Shell) -> String {
     wrap("General", &body)
 }
 
+fn language_pack_buttons(shell: &Shell) -> String {
+    let current = crate::i18n::effective_language_code(&shell.settings());
+    let mut out = r#"<div class="card">
+  <h2>Language pack</h2>
+  <p class="lead">UI strings download from <a href="https://github.com/aliceinailand/asx-resources">ASX Resources</a> (<code>satellite/lang/{{code}}.jsonl</code>) on demand — not embedded in the face binary. Cached under <code>addons/pkg/lang/</code>. Legacy <code>.po</code> / <code>i18n/</code> caches still load. Offline until cached: English chrome only.</p>
+  <div class="actions">"#
+        .to_string();
+    for (code, label) in crate::i18n::STARTER_LANGS {
+        let sel = if *code == current.as_str() {
+            " class=\"primary\""
+        } else {
+            ""
+        };
+        let cached = if crate::i18n::pack_cached(code) {
+            " ✓"
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            r#"<button type="button"{sel} onclick="asx('pickLanguagePack',{{code:'{code}'}})">{label}{cached}</button>"#,
+            code = code,
+            label = label,
+            cached = cached,
+            sel = sel,
+        ));
+    }
+    out.push_str(&format!(
+        r#"</div>
+  <p class="mono">Key <code>{key}</code> · cache <code>{cache}</code>/ · fetch <code>{url}</code></p>
+</div>"#,
+        key = keys::UI_LANGUAGE_PACK,
+        cache = crate::features::asx_chrome::html_escape_lite_public(
+            &crate::i18n::cache_dir().display().to_string()
+        ),
+        url = crate::features::asx_chrome::html_escape_lite_public(&format!(
+            "{}/…/satellite/lang/{{code}}.jsonl",
+            crate::i18n::RESOURCES_RAW_BASE
+        )),
+    ));
+    out
+}
+
+fn reading_direction_buttons(shell: &Shell) -> String {
+    let current = shell.settings().reading_direction();
+    let effective = crate::features::asx_rtl_tabs::effective(shell);
+    let gtk_rtl = crate::features::asx_rtl_tabs::gtk_locale_is_rtl();
+    let status = if effective {
+        "RTL tab chrome is <strong>on</strong>."
+    } else {
+        "RTL tab chrome is <strong>off</strong>."
+    };
+    let mut out = r#"<div class="card">
+  <h2>Reading position</h2>
+  <p class="lead">Tab strip and open-tab order for left-to-right and right-to-left reading. <code>auto</code> follows GTK locale direction (Settings key <code>ui.reading_direction</code>).</p>
+  <div class="actions">"#
+        .to_string();
+    for (dir, label) in [
+        (ReadingDirection::Ltr, "Left-to-Right"),
+        (ReadingDirection::Rtl, "Right-to-Left"),
+        (ReadingDirection::Auto, "Auto"),
+    ] {
+        let sel = if dir == current { " class=\"primary\"" } else { "" };
+        out.push_str(&format!(
+            r#"<button type="button"{sel} onclick="asx('setString',{{key:'{key}',value:'{val}'}})">{label}</button>"#,
+            key = keys::UI_READING_DIRECTION,
+            val = dir.as_str(),
+            label = label,
+            sel = sel,
+        ));
+    }
+    out.push_str(&format!(
+        r#"</div>
+  <p class="mono">GTK locale RTL: <code>{gtk}</code> · {status} Experimental overrides: <a href="asx://flags/experimental/rtl-tabs">asx://flags/experimental/rtl-tabs</a>.</p>
+</div>"#,
+        gtk = if gtk_rtl { "true" } else { "false" },
+        status = status,
+    ));
+    out
+}
+
 fn page_appearance(shell: &Shell) -> String {
     let look = match shell.look() {
         Look::Light => "Light",
@@ -356,7 +436,7 @@ fn page_appearance(shell: &Shell) -> String {
         r#"
 <p><a href="asx://settings">← Settings</a></p>
 <h1>Appearance</h1>
-<p class="lead">Theme and zoom. Current look: <strong>{look}</strong>. Zoom tools also live on the header strip (Zoom − / Actual Size / Zoom +).</p>
+<p class="lead">Theme, reading position, and zoom. Current look: <strong>{look}</strong>. Zoom tools also live on the header strip (Zoom − / Actual Size / Zoom +).</p>
 <div class="card">
   <h2>Theme</h2>
   <div class="actions">
@@ -365,16 +445,24 @@ fn page_appearance(shell: &Shell) -> String {
     <button type="button" onclick="asx('runWin',{{action:'win.look::system'}})">Match System</button>
   </div>
 </div>
+{reading}
+{language}
 <div class="card">
   <h2>Zoom</h2>
   <div class="actions">
     <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-out'}})">Zoom −</button>
     <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-reset'}})">Actual Size (100%)</button>
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.zoom-in'}})">Zoom +</button>
+    <button type="button" onclick="asx('runWin',{{action:'win.zoom-in'}})">Zoom +</button>
   </div>
+</div>
+<div class="card">
+  <h2>User stylesheet</h2>
+  <p>For advanced users who need specific contrast or layout fixes for specific sites, place CSS rules in <code>~/.config/asx-satellite/user-styles.css</code>. Satellite injects it at the user cascade level on every page.</p>
 </div>
 "#,
         look = crate::features::asx_chrome::html_escape_lite_public(look),
+        reading = reading_direction_buttons(shell),
+        language = language_pack_buttons(shell),
     );
     wrap("Appearance", &body)
 }
@@ -913,6 +1001,9 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
                     shell,
                     crate::features::asx_warp::Provider::parse(value),
                 );
+            } else if key == keys::UI_READING_DIRECTION {
+                crate::features::asx_rtl_tabs::set_reading_direction(shell, value);
+                return true;
             } else {
                 shell.update_settings(|st| st.set(key, value));
             }
@@ -920,6 +1011,14 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             if let Some(id) = shell.active_id() {
                 shell.reload(&id);
             }
+            true
+        }
+        "pickLanguagePack" => {
+            let Some(code) = body.get("code").and_then(|v| v.as_str()) else {
+                shell.toast("Missing language code");
+                return true;
+            };
+            crate::i18n::pick_language_pack(shell, code);
             true
         }
         "makeDefaultBrowser" => {
@@ -1002,5 +1101,6 @@ fn string_key_allowed(key: &str) -> bool {
             | keys::TTS_PIPER_VOICE
             | keys::VPN_CUSTOM_PROXY
             | keys::VPN_PROVIDER
+            | keys::UI_READING_DIRECTION
     )
 }

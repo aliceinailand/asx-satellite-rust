@@ -180,6 +180,84 @@ pub mod keys {
     /// Experimental flag: keep the machine awake via `systemd-inhibit`
     /// while Satellite is open (`asx://flags/experimental`). Default false.
     pub const FLAGS_STAY_AWAKE: &str = "flags.stay_awake";
+    /// Experimental: mirror horizontal tab strip + open-tab insert for RTL
+    /// (`asx://flags/experimental/rtl-tabs`). Default false.
+    pub const FLAGS_RTL_TABS: &str = "flags.rtl_tabs";
+    /// When true, enable [`FLAGS_RTL_TABS`] when the primary UI locale is RTL.
+    pub const FLAGS_RTL_TABS_AUTO: &str = "flags.rtl_tabs_auto";
+    /// User-facing reading / tab-strip direction: `ltr` | `rtl` | `auto`.
+    /// `auto` follows GTK locale direction (app) or primary UI locale (shell).
+    pub const UI_READING_DIRECTION: &str = "ui.reading_direction";
+    /// BCP-47 language code for on-demand UI pack (`en`, `ar`, …).
+    pub const UI_LANGUAGE_PACK: &str = "ui.language_pack";
+    /// Experimental: force `document.documentElement.dir=rtl` on web pages.
+    pub const FLAGS_FORCE_PAGE_RTL: &str = "flags.force_page_rtl";
+}
+
+/// ISO 639-1 prefixes treated as right-to-left for tab chrome.
+pub const RTL_LANGUAGE_PREFIXES: &[&str] = &[
+    "he", "ar", "fa", "ur", "yi", "dv", "ps", "sd", "ku", "ug", "arc",
+];
+
+/// Whether `tag` (BCP 47, e.g. `he-IL`) is an RTL language.
+pub fn language_tag_is_rtl(tag: &str) -> bool {
+    let base = tag
+        .split('-')
+        .next()
+        .unwrap_or(tag)
+        .to_ascii_lowercase();
+    RTL_LANGUAGE_PREFIXES
+        .iter()
+        .any(|p| base.as_str() == *p)
+}
+
+/// Primary UI language tag from `LANGUAGE` / `LC_*` / `LANG` (first entry).
+pub fn primary_ui_language_tag() -> String {
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let raw = set("LANGUAGE")
+        .or_else(|| set("LC_ALL"))
+        .or_else(|| set("LC_MESSAGES"))
+        .or_else(|| set("LANG"))
+        .unwrap_or_default();
+    for entry in raw.split(':') {
+        let base = entry.trim().split('@').next().unwrap_or(entry);
+        let base = base.split('.').next().unwrap_or(base);
+        if base.is_empty() || base.eq_ignore_ascii_case("c") || base.eq_ignore_ascii_case("posix") {
+            continue;
+        }
+        let mut parts = base.split(['_', '-']);
+        let lang = match parts.next() {
+            Some(l) if (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_alphabetic()) => {
+                l.to_ascii_lowercase()
+            }
+            _ => continue,
+        };
+        let mut out = lang;
+        for p in parts {
+            if p.is_empty() {
+                continue;
+            }
+            out.push('-');
+            if p.len() == 2 {
+                out.push_str(&p.to_ascii_uppercase());
+            } else {
+                out.push_str(&p.to_ascii_lowercase());
+            }
+        }
+        return out;
+    }
+    "en-US".to_string()
+}
+
+/// Flip `p + 1` insert semantics to `p` when mirroring tab open for RTL.
+pub fn rtl_mirror_open_index(explicit: Option<usize>, at_end: bool) -> Option<usize> {
+    if at_end {
+        return explicit;
+    }
+    match explicit {
+        Some(i) if i > 0 => Some(i - 1),
+        other => other,
+    }
 }
 
 /// The keys the cloud `settings` document may carry (`CloudSettingsKeys.allowed`).
@@ -230,6 +308,33 @@ pub enum ArchiveAfter {
     Never,
 }
 
+/// Chrome reading order for tabs and bidi alignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadingDirection {
+    #[default]
+    Auto,
+    Ltr,
+    Rtl,
+}
+
+impl ReadingDirection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReadingDirection::Ltr => "ltr",
+            ReadingDirection::Rtl => "rtl",
+            ReadingDirection::Auto => "auto",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "ltr" => Some(ReadingDirection::Ltr),
+            "rtl" => Some(ReadingDirection::Rtl),
+            "auto" => Some(ReadingDirection::Auto),
+            _ => None,
+        }
+    }
+}
+
 /// Where the tabs are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TabsPosition {
@@ -240,6 +345,8 @@ pub enum TabsPosition {
     Left,
     /// Down the right (ASX; column after the page).
     Right,
+    /// Across the bottom (ASX; vertical mirror of Top).
+    Bottom,
 }
 
 impl TabsPosition {
@@ -248,6 +355,7 @@ impl TabsPosition {
             TabsPosition::Top => "top",
             TabsPosition::Left => "left",
             TabsPosition::Right => "right",
+            TabsPosition::Bottom => "bottom",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -255,12 +363,17 @@ impl TabsPosition {
             "top" => Some(TabsPosition::Top),
             "left" => Some(TabsPosition::Left),
             "right" => Some(TabsPosition::Right),
+            "bottom" => Some(TabsPosition::Bottom),
             _ => None,
         }
     }
-    /// Column beside the page (left or right), not the top bar.
+    /// Column beside the page (left or right), not the top/bottom bar.
     pub fn is_side(self) -> bool {
         matches!(self, TabsPosition::Left | TabsPosition::Right)
+    }
+    /// Tab row integrated in the window chrome (top or bottom).
+    pub fn is_bar(self) -> bool {
+        matches!(self, TabsPosition::Top | TabsPosition::Bottom)
     }
 }
 
@@ -587,6 +700,70 @@ impl Settings {
         }
     }
 
+    pub fn flags_rtl_tabs(&self) -> bool {
+        self.bool_or(keys::FLAGS_RTL_TABS, false)
+    }
+
+    pub fn set_flags_rtl_tabs(&mut self, on: bool) {
+        self.set(keys::FLAGS_RTL_TABS, on);
+    }
+
+    pub fn flags_rtl_tabs_auto(&self) -> bool {
+        self.bool_or(keys::FLAGS_RTL_TABS_AUTO, false)
+    }
+
+    pub fn set_flags_rtl_tabs_auto(&mut self, on: bool) {
+        self.set(keys::FLAGS_RTL_TABS_AUTO, on);
+    }
+
+    pub fn reading_direction(&self) -> ReadingDirection {
+        self.string(keys::UI_READING_DIRECTION)
+            .and_then(ReadingDirection::parse)
+            .unwrap_or_default()
+    }
+
+    pub fn set_reading_direction(&mut self, d: ReadingDirection) {
+        self.set(keys::UI_READING_DIRECTION, d.as_str());
+    }
+
+    pub fn reading_direction_explicit(&self) -> bool {
+        self.string(keys::UI_READING_DIRECTION).is_some()
+    }
+
+    pub fn flags_force_page_rtl(&self) -> bool {
+        self.bool_or(keys::FLAGS_FORCE_PAGE_RTL, false)
+    }
+
+    pub fn set_flags_force_page_rtl(&mut self, on: bool) {
+        self.set(keys::FLAGS_FORCE_PAGE_RTL, on);
+    }
+
+    /// RTL tab chrome when `system_auto_rtl` is GTK locale direction (or fallback).
+    pub fn rtl_tabs_effective_for(&self, system_auto_rtl: bool) -> bool {
+        if self.flags_rtl_tabs() {
+            return true;
+        }
+        match self.reading_direction() {
+            ReadingDirection::Rtl => true,
+            ReadingDirection::Ltr => false,
+            ReadingDirection::Auto => {
+                if system_auto_rtl {
+                    return true;
+                }
+                if !self.reading_direction_explicit() && self.flags_rtl_tabs_auto() {
+                    return language_tag_is_rtl(&primary_ui_language_tag());
+                }
+                false
+            }
+        }
+    }
+
+    /// Manual RTL tabs or auto when primary locale is RTL (no GTK; tab insert paths).
+    pub fn rtl_tabs_effective(&self) -> bool {
+        let locale_rtl = language_tag_is_rtl(&primary_ui_language_tag());
+        self.rtl_tabs_effective_for(locale_rtl)
+    }
+
     /// The cloud `settings` document's values for this device: the allowed
     /// keys that are set, as strings (`CloudApply`).
     pub fn cloud_values(&self) -> BTreeMap<String, String> {
@@ -669,8 +846,12 @@ mod tests {
         assert_eq!(s.tabs_position(), TabsPosition::Right);
         assert_eq!(s.string(keys::TABS_POSITION), Some("right"));
         assert!(!s.bool_or(keys::SIDEBAR, true), "Right is not Mac sidebar");
+        s.set_tabs_position(TabsPosition::Bottom);
+        assert_eq!(s.tabs_position(), TabsPosition::Bottom);
+        assert_eq!(TabsPosition::parse("bottom"), Some(TabsPosition::Bottom));
         assert!(TabsPosition::Right.is_side());
         assert!(!TabsPosition::Top.is_side());
+        assert!(TabsPosition::Bottom.is_bar());
         s.set_shield_paused("b.test", true);
         s.set_shield_paused("a.test", true);
         assert_eq!(s.shield_paused(), vec!["a.test", "b.test"]);
@@ -703,5 +884,27 @@ mod tests {
         assert!(s.get("zoom.www.example.com").is_none());
         assert_eq!(ArchiveAfter::H48.hours(), Some(48.0));
         assert_eq!(ArchiveAfter::Never.hours(), None);
+    }
+
+    #[test]
+    fn rtl_locale_and_mirror() {
+        assert!(language_tag_is_rtl("he-IL"));
+        assert!(language_tag_is_rtl("ar"));
+        assert!(!language_tag_is_rtl("en-US"));
+        assert_eq!(rtl_mirror_open_index(Some(3), false), Some(2));
+        assert_eq!(rtl_mirror_open_index(Some(0), false), Some(0));
+        assert_eq!(rtl_mirror_open_index(Some(2), true), Some(2));
+        let mut s = Settings::default();
+        assert!(!s.rtl_tabs_effective());
+        s.set_flags_rtl_tabs(true);
+        assert!(s.rtl_tabs_effective());
+        s.set_flags_rtl_tabs(false);
+        s.set_reading_direction(ReadingDirection::Rtl);
+        assert!(s.rtl_tabs_effective());
+        s.set_reading_direction(ReadingDirection::Ltr);
+        assert!(!s.rtl_tabs_effective());
+        s.set_reading_direction(ReadingDirection::Auto);
+        assert!(s.rtl_tabs_effective_for(true));
+        assert!(!s.rtl_tabs_effective_for(false));
     }
 }

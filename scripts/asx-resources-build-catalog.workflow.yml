@@ -1,0 +1,23 @@
+# Copy to asx-resources: .github/workflows/build-catalog.yml
+name: build-catalog
+on:
+  push:
+    paths:
+      - "satellite/**"
+      - "scripts/build_catalog.py"
+  workflow_dispatch:
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build catalog.json
+        run: python3 scripts/build_catalog.py . --drop-index
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add catalog.json
+          git diff --staged --quiet || git commit -m "chore: regenerate catalog.json"
+          git push

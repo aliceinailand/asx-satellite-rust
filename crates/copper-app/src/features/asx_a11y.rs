@@ -68,6 +68,117 @@ impl ColorFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HighContrastMode {
+    #[default]
+    Off,
+    WhiteOnBlack,
+    BlackOnWhite,
+    YellowOnBlack,
+}
+
+impl HighContrastMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::WhiteOnBlack => "White on black",
+            Self::BlackOnWhite => "Black on white",
+            Self::YellowOnBlack => "Yellow on black",
+        }
+    }
+
+    pub fn css(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::WhiteOnBlack => {
+                r#"
+html, body, body * {
+  background-color: #000000 !important;
+  background-image: none !important;
+  color: #ffffff !important;
+  border-color: #ffffff !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+a, a * {
+  color: #ffff00 !important;
+  text-decoration: underline !important;
+}
+a:visited, a:visited * {
+  color: #ff77ff !important;
+}
+button, input, select, textarea, [role="button"] {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+  border: 2px solid #ffffff !important;
+}
+::selection {
+  background: #ffff00 !important;
+  color: #000000 !important;
+}
+"#
+            }
+            Self::BlackOnWhite => {
+                r#"
+html, body, body * {
+  background-color: #ffffff !important;
+  background-image: none !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+a, a * {
+  color: #0000ee !important;
+  text-decoration: underline !important;
+}
+a:visited, a:visited * {
+  color: #551a8b !important;
+}
+button, input, select, textarea, [role="button"] {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+}
+::selection {
+  background: #000000 !important;
+  color: #ffffff !important;
+}
+"#
+            }
+            Self::YellowOnBlack => {
+                r#"
+html, body, body * {
+  background-color: #000000 !important;
+  background-image: none !important;
+  color: #ffff00 !important;
+  border-color: #ffff00 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+a, a * {
+  color: #00ffff !important;
+  text-decoration: underline !important;
+}
+a:visited, a:visited * {
+  color: #ff77ff !important;
+}
+button, input, select, textarea, [role="button"] {
+  background-color: #000000 !important;
+  color: #ffff00 !important;
+  border: 2px solid #ffff00 !important;
+}
+::selection {
+  background: #ffff00 !important;
+  color: #000000 !important;
+}
+"#
+            }
+        }
+    }
+}
+
 /// Which header-strip icons are visible. Entire group can be off via
 /// `show_group` or `features.a11y_header_strip`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,17 +212,29 @@ impl Default for StripChrome {
     }
 }
 
+fn default_font_size_val() -> u32 {
+    18
+}
+
+fn default_min_font_size_val() -> u32 {
+    14
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct A11yState {
     pub text_size: f64,
     pub text_only_zoom: bool,
+    #[serde(default = "default_font_size_val")]
+    pub default_font_size: u32,
+    #[serde(default = "default_min_font_size_val")]
     pub min_font_size: u32,
     pub font_family: String,
     pub line_height: f64,
     pub word_spacing: f64,
     pub letter_spacing: f64,
     pub high_contrast: bool,
+    pub high_contrast_mode: HighContrastMode,
     pub force_dark: bool,
     pub reduce_motion: bool,
     pub color_filter: ColorFilter,
@@ -131,12 +254,14 @@ impl Default for A11yState {
         Self {
             text_size: 1.0,
             text_only_zoom: false,
-            min_font_size: 0,
+            default_font_size: 18,
+            min_font_size: 14,
             font_family: "system".into(),
             line_height: 1.5,
             word_spacing: 0.0,
             letter_spacing: 0.0,
             high_contrast: false,
+            high_contrast_mode: HighContrastMode::Off,
             force_dark: false,
             reduce_motion: false,
             color_filter: ColorFilter::None,
@@ -153,16 +278,27 @@ impl Default for A11yState {
 }
 
 impl A11yState {
+    pub fn effective_high_contrast(&self) -> HighContrastMode {
+        if self.high_contrast_mode != HighContrastMode::Off {
+            self.high_contrast_mode
+        } else if self.high_contrast {
+            HighContrastMode::WhiteOnBlack
+        } else {
+            HighContrastMode::Off
+        }
+    }
+
     pub fn is_active(&self) -> bool {
         let d = Self::default();
         self.text_size != d.text_size
             || self.text_only_zoom
-            || self.min_font_size != 0
+            || self.default_font_size != d.default_font_size
+            || self.min_font_size != d.min_font_size
             || self.font_family != d.font_family
             || (self.line_height - d.line_height).abs() > 0.01
             || self.word_spacing > 0.0
             || self.letter_spacing > 0.0
-            || self.high_contrast
+            || self.effective_high_contrast() != HighContrastMode::Off
             || self.force_dark
             || self.reduce_motion
             || self.color_filter != ColorFilter::None
@@ -232,12 +368,10 @@ impl A11yState {
         }
         // Contrast / dark: applied when CVD is off so filters don't fight.
         if self.color_filter == ColorFilter::None {
-            if self.high_contrast {
-                rules.push_str(
-                    ":root { filter: contrast(1.5) brightness(0.9) !important; }\n",
-                );
-            }
-            if self.force_dark {
+            let hc = self.effective_high_contrast();
+            if hc != HighContrastMode::Off {
+                rules.push_str(hc.css());
+            } else if self.force_dark {
                 rules.push_str(
                     "html { background-color: #111 !important; filter: invert(1) hue-rotate(180deg) !important; }\n\
                      img, video, picture, canvas, svg, embed, object, iframe, [style*=\"background-image\"] {\n\
@@ -478,12 +612,38 @@ fn apply_native(state: &A11yState, page: &WebKitPage) {
     settings.set_zoom_text_only(state.text_only_zoom);
     settings.set_media_playback_requires_user_gesture(state.autoplay_off);
     settings.set_enable_caret_browsing(state.caret_browsing);
+    if state.default_font_size > 0 {
+        settings.set_default_font_size(state.default_font_size);
+    }
     settings.set_minimum_font_size(state.min_font_size);
     // Text size: only nudge when a11y zoom differs from default; leave
     // per-site zoom alone when text_size is 1.0.
     if (state.text_size - 1.0).abs() > 0.01 {
         page.set_zoom(state.text_size.clamp(0.5, 3.0));
     }
+}
+
+fn user_stylesheet_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(proj) = directories::ProjectDirs::from("", "", "asx-satellite") {
+        paths.push(proj.config_dir().join("user-styles.css"));
+    }
+    if let Some(base) = directories::BaseDirs::new() {
+        paths.push(base.config_dir().join("asx-satellite").join("user-styles.css"));
+        paths.push(base.config_dir().join("copper").join("user-styles.css"));
+    }
+    paths
+}
+
+fn load_user_stylesheet() -> String {
+    for p in user_stylesheet_paths() {
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            if !s.trim().is_empty() {
+                return s;
+            }
+        }
+    }
+    String::new()
 }
 
 fn apply_css(state: &A11yState, page: &impl PageView) {
@@ -493,12 +653,19 @@ fn apply_css(state: &A11yState, page: &impl PageView) {
             let _ = page.remove_user_style_sheet(sid);
         }
     });
-    let css = state.build_css();
+    let mut css = state.build_css();
+    let user_css = load_user_stylesheet();
+    if !user_css.trim().is_empty() {
+        if !css.is_empty() {
+            css.push('\n');
+        }
+        css.push_str(&user_css);
+    }
     if css.trim().is_empty() {
         return;
     }
     let sheet = UserStyleSheet::new(css)
-        .frames(Frames::TopOnly)
+        .frames(Frames::All)
         .level(StyleLevel::User);
     let sid = page.add_user_style_sheet(&sheet);
     SHEETS.with(|m| {
@@ -917,13 +1084,33 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
         |s, on| update_state(|st| st.text_only_zoom = on, s),
     ));
 
-    let min_opts = ["None", "12px", "14px", "16px", "18px"];
-    let min_vals = [0_u32, 12, 14, 16, 18];
+    let def_opts = ["Default", "14px", "16px", "18px", "20px", "22px", "24px"];
+    let def_vals = [0_u32, 14, 16, 18, 20, 22, 24];
+    let def_sel = with_state(|s| {
+        def_vals
+            .iter()
+            .position(|v| *v == s.default_font_size)
+            .unwrap_or(3)
+    });
+    text.add(&settings_ui::combo(
+        shell,
+        "Default font size",
+        "Base body size when pages omit one",
+        &def_opts,
+        def_sel,
+        move |s, i| {
+            let v = def_vals.get(i).copied().unwrap_or(18);
+            update_state(|st| st.default_font_size = v, s);
+        },
+    ));
+
+    let min_opts = ["None", "12px", "14px", "16px", "18px", "20px", "24px"];
+    let min_vals = [0_u32, 12, 14, 16, 18, 20, 24];
     let min_sel = with_state(|s| {
         min_vals
             .iter()
             .position(|v| *v == s.min_font_size)
-            .unwrap_or(0)
+            .unwrap_or(2)
     });
     text.add(&settings_ui::combo(
         shell,
@@ -1031,12 +1218,35 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
     // --- Display ---
     let display = adw::PreferencesGroup::new();
     display.set_title("Display");
-    display.add(&settings_ui::switch(
+    let hc_opts = ["Off", "White on black", "Black on white", "Yellow on black"];
+    let hc_vals = [
+        HighContrastMode::Off,
+        HighContrastMode::WhiteOnBlack,
+        HighContrastMode::BlackOnWhite,
+        HighContrastMode::YellowOnBlack,
+    ];
+    let hc_sel = with_state(|s| match s.effective_high_contrast() {
+        HighContrastMode::Off => 0,
+        HighContrastMode::WhiteOnBlack => 1,
+        HighContrastMode::BlackOnWhite => 2,
+        HighContrastMode::YellowOnBlack => 3,
+    });
+    display.add(&settings_ui::combo(
         shell,
         "High contrast",
-        "",
-        with_state(|s| s.high_contrast),
-        |s, on| update_state(|st| st.high_contrast = on, s),
+        "Override page colors and borders for readability",
+        &hc_opts,
+        hc_sel,
+        move |s, i| {
+            let mode = hc_vals.get(i).copied().unwrap_or(HighContrastMode::Off);
+            update_state(
+                |st| {
+                    st.high_contrast_mode = mode;
+                    st.high_contrast = mode != HighContrastMode::Off;
+                },
+                s,
+            );
+        },
     ));
     display.add(&settings_ui::switch(
         shell,
@@ -1302,25 +1512,30 @@ pub fn cycle_cvd(shell: &Shell) {
 /// Contrast strip cycle: normal → dark → high contrast → normal.
 pub fn cycle_contrast(shell: &Shell) {
     let label = with_state(|s| {
-        if !s.force_dark && !s.high_contrast {
+        let hc = s.effective_high_contrast() != HighContrastMode::Off;
+        if !s.force_dark && !hc {
             "Dark"
-        } else if s.force_dark && !s.high_contrast {
-            "High contrast"
+        } else if s.force_dark && !hc {
+            "High contrast (White on black)"
         } else {
             "Contrast off"
         }
     });
     update_state(
         |st| {
-            if !st.force_dark && !st.high_contrast {
+            let hc = st.effective_high_contrast() != HighContrastMode::Off;
+            if !st.force_dark && !hc {
                 st.force_dark = true;
                 st.high_contrast = false;
-            } else if st.force_dark && !st.high_contrast {
+                st.high_contrast_mode = HighContrastMode::Off;
+            } else if st.force_dark && !hc {
                 st.force_dark = false;
                 st.high_contrast = true;
+                st.high_contrast_mode = HighContrastMode::WhiteOnBlack;
             } else {
                 st.force_dark = false;
                 st.high_contrast = false;
+                st.high_contrast_mode = HighContrastMode::Off;
             }
         },
         shell,

@@ -81,6 +81,42 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             let q = body.get("q").and_then(|v| v.as_str()).unwrap_or("");
             crate::features::asx_construct::open_search(&shell, q);
         }
+        "installGame" => {
+            let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            crate::features::asx_resources::install_game_async(shell, id);
+        }
+        "removeGame" | "uninstallGame" => {
+            let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            crate::features::asx_resources::remove_game_async(shell, id);
+        }
+        "installAllGames" => {
+            crate::features::asx_resources::install_all_games_async(shell);
+        }
+        "refreshResourcesIndex" => {
+            let weak = shell.downgrade();
+            glib::spawn_future_local(async move {
+                let result = gio::spawn_blocking(|| {
+                    crate::features::asx_resources::refresh_catalog_blocking()
+                })
+                .await;
+                let Some(s) = weak.upgrade() else {
+                    return;
+                };
+                match result {
+                    Ok(Ok(_)) => {
+                        s.toast("Resources catalog updated");
+                        if let Some(id) = s.active_id() {
+                            s.reload(&id);
+                        }
+                    }
+                    Ok(Err(e)) => s.toast(&format!("Index fetch failed: {e}")),
+                    Err(_) => s.toast("Index fetch failed"),
+                }
+            });
+        }
+        "installGamesPack" => {
+            shell.toast("Install games individually — use Install on each card below");
+        }
         "openSettingsPage" => {
             let page = body.get("page").and_then(|v| v.as_str());
             crate::features::asx_settings_chrome::open(&shell, page);
@@ -636,6 +672,16 @@ fn page_flags(shell: &Shell, path: &str) -> String {
             "flags",
             &crate::features::asx_flags::page_experimental_body(shell),
         ),
+        "experimental/rtl-tabs" | "experimental/rtl_tabs" => page_shell(
+            "RTL tabs",
+            "flags",
+            &crate::features::asx_flags::page_rtl_tabs_body(shell),
+        ),
+        "experimental/force-page-rtl" | "experimental/force_page_rtl" => page_shell(
+            "Force page RTL",
+            "flags",
+            &crate::features::asx_flags::page_force_page_rtl_body(shell),
+        ),
         other => {
             let body = format!(
                 r#"
@@ -661,7 +707,9 @@ fn page_games(path: &str) -> String {
 
 fn games_roots() -> Vec<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let data = copper_mcp::local_profiles::profile_data_root(None);
     vec![
+        data.join("addons").join("pkg").join("games"),
         PathBuf::from(dirs_data()).join("games"),
         home.join(".local/share/asx-satellite/games"),
         home.join(".local/share/copper/games"),
@@ -705,6 +753,25 @@ fn find_games_pack() -> Option<(PathBuf, JsonValue)> {
 
 fn page_game_play(raw_id: &str) -> String {
     let want = resolve_game_id(raw_id);
+    if let Some((html_path, _manifest)) =
+        crate::features::asx_resources::installed_game_html(&want)
+    {
+        return match std::fs::read_to_string(&html_path) {
+            Ok(html) => crate::features::asx_games::inject_state_into_html(&html, &want),
+            Err(_) => page_shell(
+                "Games",
+                "games",
+                &format!(
+                    r#"
+<p><a href="asx://games">← Games</a></p>
+<h1>Unreadable</h1>
+<p class="lead">Could not read <code>{path}</code>.</p>
+"#,
+                    path = html_escape_lite(&html_path.display().to_string()),
+                ),
+            ),
+        };
+    }
     let Some((root, v)) = find_games_pack() else {
         return page_shell(
             "Games",
@@ -762,11 +829,100 @@ fn page_game_play(raw_id: &str) -> String {
     }
 }
 
+struct ResourcesGamesView {
+    install_all_bar: String,
+    jump: String,
+    rows: String,
+}
+
+fn resources_games_catalog_html() -> Option<ResourcesGamesView> {
+    let index = crate::features::asx_resources::cached_index()?;
+    let mut entries: Vec<_> = index.satellite.games.iter().collect();
+    if entries.is_empty() {
+        return None;
+    }
+    entries.sort_by(|a, b| a.1.name.to_ascii_lowercase().cmp(&b.1.name.to_ascii_lowercase()));
+    let total_bytes = crate::features::asx_resources::catalog_games_total_bytes(&index);
+    let total_label = crate::features::asx_resources::format_pack_size(total_bytes);
+    let install_all_bar = format!(
+        r#"<div class="card" style="margin-bottom:0.75rem">
+  <p class="actions" style="margin:0">
+    <button type="button" class="primary" onclick="asx('installAllGames',{{}})">Install All Games</button>
+    <span class="mono" style="margin-left:0.5rem">Total size: {total}</span>
+  </p>
+  <p class="lead" style="margin:0.5rem 0 0;font-size:0.9rem">Nothing pre-installed — pick Install or install the full catalog. Sizes are <code>.asx</code> download weights from ASX Resources.</p>
+</div>"#,
+        total = html_escape_lite(&total_label),
+    );
+    let mut games_html = String::new();
+    let mut jump = String::new();
+    for (id, meta) in entries {
+        let name = if meta.name.is_empty() {
+            id.as_str()
+        } else {
+            meta.name.as_str()
+        };
+        let desc = if meta.description.is_empty() {
+            "Offline waiting-room game."
+        } else {
+            meta.description.as_str()
+        };
+        let size = crate::features::asx_resources::format_pack_size(meta.bytes);
+        let installed = crate::features::asx_resources::game_installed(id);
+        let href = format!("asx://games/{id}");
+        let needle = format!("{name} {id} {desc}").to_ascii_lowercase();
+        jump.push_str(&format!(
+            r##"<a href="#game-{id}">{name}</a>"##,
+            id = html_escape_attr(id),
+            name = html_escape_lite(name),
+        ));
+        let actions = if installed {
+            format!(
+                r#"<a class="btn primary" href="{href}">Play</a>
+    <button type="button" onclick="asx('uninstallGame',{{id:'{id}'}})">Uninstall</button>"#,
+                href = html_escape_attr(&href),
+                id = html_escape_attr(id),
+            )
+        } else {
+            format!(
+                r#"<button type="button" class="primary" onclick="asx('installGame',{{id:'{id}'}})">Install</button>"#,
+                id = html_escape_attr(id),
+            )
+        };
+        games_html.push_str(&format!(
+            r##"<div class="card game-card" id="game-{id}" data-search="{needle}">
+  <h2>{name}</h2>
+  <p>{desc}</p>
+  <p class="mono">Total size: {size}</p>
+  <p class="actions">{actions}</p>
+</div>"##,
+            id = html_escape_attr(id),
+            name = html_escape_lite(name),
+            desc = html_escape_lite(desc),
+            size = html_escape_lite(&size),
+            needle = html_escape_attr(&needle),
+            actions = actions,
+        ));
+    }
+    Some(ResourcesGamesView {
+        install_all_bar,
+        jump,
+        rows: games_html,
+    })
+}
+
 fn page_games_index() -> String {
     let mut games_html = String::new();
     let mut jump = String::new();
     let mut found_root: Option<PathBuf> = None;
-    if let Some((root, v)) = find_games_pack() {
+    let mut from_resources = false;
+    let mut resources_bar = String::new();
+    if let Some(view) = resources_games_catalog_html() {
+        resources_bar = view.install_all_bar;
+        jump = view.jump;
+        games_html = view.rows;
+        from_resources = true;
+    } else if let Some((root, v)) = find_games_pack() {
         found_root = Some(root);
         let mut arr = v
             .get("games")
@@ -822,28 +978,57 @@ fn page_games_index() -> String {
         }
     }
     let body = if games_html.is_empty() {
-        r#"
+        format!(
+            r#"
 <h1>Games</h1>
-<p class="lead">Offline / waiting-room games. Pack not installed yet.</p>
+<p class="lead">Offline / waiting-room games from <a href="https://github.com/aliceinailand/asx-resources">ASX Resources</a>.</p>
 <div class="card">
-  <p>Install under <code>~/.local/share/asx-satellite/games/manifest.json</code> (engine also looks under the legacy WebKit data tree <code>…/copper/games/</code>). Face stays thin — HTML games stay on disk.</p>
+  <p>Catalog: root <code>catalog.json</code> → <code>satellite/games/{{id}}.asx</code>. Installs unpack to <code>~/.local/share/asx-satellite/addons/pkg/games/{{id}}/</code> (zip root <code>manifest.json</code> + entry HTML). Registry: <code>~/.local/share/asx-satellite/installed.json</code>.</p>
   <p class="mono">Type <code>asx://games</code> or <code>asx://games/snake</code>.</p>
+  <p><button type="button" class="primary" onclick="asx('refreshResourcesIndex',{{}})">Refresh catalog</button></p>
 </div>
 "#
-        .into()
+        )
+    } else if from_resources {
+        games_index_body_with_filter(
+            &jump,
+            &games_html,
+            &format!(
+                r#"{bar}
+<p class="lead">Catalog from <a href="https://github.com/aliceinailand/asx-resources">ASX Resources</a> <code>catalog.json</code>. Installs unpack to <code>addons/pkg/games/{{id}}/</code>.</p>
+<div class="actions" style="margin:0 0 0.75rem">
+  <button type="button" onclick="asx('refreshResourcesIndex',{{}})">Refresh catalog</button>
+  <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('games-filter').value}})">Search in Construct →</button>
+</div>"#,
+                bar = resources_bar,
+            ),
+        )
     } else {
         let root = found_root
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        format!(
-            r#"
-<h1>Games</h1>
-<p class="lead">Construct index from <code>{root}</code>. Jump links scroll the list; PLAY opens <code>asx://games/{{id}}</code>.</p>
-<input class="search-live" id="games-filter" type="search" placeholder="Live filter games…" autocomplete="off" />
+        games_index_body_with_filter(
+            &jump,
+            &games_html,
+            &format!(
+                r#"<p class="lead">Construct index from <code>{root}</code>. Jump links scroll the list; PLAY opens <code>asx://games/{{id}}</code>.</p>
 <div class="actions" style="margin:0 0 0.75rem">
   <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('games-filter').value}})">Search in Construct →</button>
-</div>
+</div>"#,
+                root = html_escape_lite(&root),
+            ),
+        )
+    };
+    page_shell("Games", "games", &body)
+}
+
+fn games_index_body_with_filter(lead_and_actions: &str, jump: &str, games_html: &str) -> String {
+    format!(
+        r#"
+<h1>Games</h1>
+{lead}
+<input class="search-live" id="games-filter" type="search" placeholder="Live filter games…" autocomplete="off" />
 <h2 class="sec">Jump</h2>
 <nav class="jump" id="games-jump">{jump}</nav>
 {games}
@@ -868,12 +1053,10 @@ fn page_games_index() -> String {
 }})();
 </script>
 "#,
-            root = html_escape_lite(&root),
-            jump = jump,
-            games = games_html,
-        )
-    };
-    page_shell("Games", "games", &body)
+        lead = lead_and_actions,
+        jump = jump,
+        games = games_html,
+    )
 }
 
 /// Catalog rows for Construct live search (title, detail, url).
@@ -1084,10 +1267,11 @@ fn page_about_alison(shell: &Shell) -> String {
     let webkit = webkit_version();
     let data = dirs_data();
     let welcomed = shell.settings().welcomed();
+    let app_name = html_escape_lite(&crate::i18n::app_name(&shell.settings()));
     let body = format!(
         r#"
 <h1>Alison Scorpion</h1>
-<p class="lead">Alison Scorpion Satellite (ASX) — local-first WebKitGTK research browser. <strong>X</strong> = Projects (multi-feature spans Honey Bee Engine, DSPE, Alison Scorpion, ASIST, ASXI, and related lanes). Home is <a href="asx://overview"><code>asx://overview</code></a>.</p>
+<p class="lead"><strong>{app_name}</strong> is a browser for everyone. It's fast, light, and does what you need without making you configure it, install it, or fight it. Your tabs go where you want them. Your reading direction is correct. Your contrast is readable. Your motion is respected. Your hardware is enough. The games are there for the kids. The reading mode is there for when you just want the words. The high contrast is there for when the page isn't. It's all here. It's all built in. You don't need to find it, install it, or configure it. It's just there. That's the whole design. Home is <a href="asx://overview"><code>asx://overview</code></a>.</p>
 <div class="card">
   <p><strong>Face version</strong> {ver}</p>
   <p><strong>WebKitGTK</strong> {webkit}</p>
@@ -1096,9 +1280,18 @@ fn page_about_alison(shell: &Shell) -> String {
   <p class="mono">Engine session data (legacy path name): {data}</p>
   <p class="mono">Cookies: {data}/profiles/default/cookies.sqlite</p>
   <p class="mono">Binary: ~/.local/bin/asx-satellite</p>
+  <p class="mono">Locale app name (starter i18n): {app_name}</p>
 </div>
 <div class="card">
-  <h3>Accessibility &amp; Stay Awake</h3>
+  <h3>ASX Resources &amp; platforms</h3>
+  <ul class="plain">
+    <li><strong>Face binary</strong> ~28&nbsp;MB; 100+ features; English chrome built in — zero lang/game packs in the ELF.</li>
+    <li><strong>Linux desktop</strong> (Debian, Lubuntu, …): light, fast, and runs on what you have — memory pressure scales automatically to your hardware (floor ~1.5&nbsp;GB RAM); optional langs/games download from <a href="https://github.com/aliceinailand/asx-resources">ASX Resources</a> (<code>catalog.json</code>) when online.</li>
+    <li><strong>Chromebook</strong>: not a native ChromeOS Android app (Opera-style ARChon is unrelated). Use <strong>Crostini</strong> or a <strong>Baguette</strong> Linux VM; plan for <strong>≥4&nbsp;GB RAM</strong>. Prefer X11/Xwayland on Crostini — Satellite sets <code>GDK_BACKEND=x11</code> when <code>CROS_CONTAINER</code> is set.</li>
+  </ul>
+</div>
+<div class="card">
+  <h3>Screen Reader &amp; Stay Awake</h3>
   <ul class="plain">
     <li><strong>Screen reader:</strong> start <strong>Orca</strong> before launching Satellite (AT-SPI).</li>
     <li><strong>Stay Awake</strong> (<code>asx://flags/experimental</code>): uses <code>systemd-inhibit</code>. If the face is killed hard (<code>kill -9</code>), the inhibitor’s cgroup releases so sleep is not left blocked.</li>
@@ -1115,7 +1308,12 @@ fn page_about_alison(shell: &Shell) -> String {
   <li><code>copper://canvas/…</code> — canvases (engine scheme URL; product name is ASX)</li>
 </ul>
 <p class="lead" style="margin-top:1rem"><a href="asx://about/privacy">Privacy Policy</a> · <a href="asx://about/terms">Terms of Use</a></p>
-"#
+"#,
+        ver = ver,
+        webkit = webkit,
+        welcomed = welcomed,
+        data = data,
+        app_name = app_name,
     );
     page_shell_about("Alison Scorpion", "", &body)
 }
@@ -1538,7 +1736,15 @@ fn page_version(shell: &Shell) -> String {
   <li><a href="asx://about/changelog"><code>asx://about/changelog</code></a> — recent notes</li>
   <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
 </ul>
-"#
+"#,
+        ver = ver,
+        webkit = webkit,
+        target = target,
+        welcomed = welcomed,
+        bin = bin,
+        bin_size = bin_size,
+        data = data,
+        asx_data = asx_data,
     );
     page_shell_about("Version", "version", &body)
 }

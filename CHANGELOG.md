@@ -10,6 +10,104 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.121 — 2026-12-18
+
+- Sidebar layout and collapse controls, reading preferences, page contrast, RTL tab experiment, and scroll arrows.
+- ASX Resources catalog cache with individual game install/removal; native PDF viewer prototype using hayro and unpdf.
+- PDF renderers are not yet optional catalog add-ons.
+
+## ASX Satellite face 0.8.115 — 2026-12-17
+
+- **Collapse** — CSS-first on one column (no rebuild); dual tab glyphs; Ctrl+Shift+C; motion media query.
+
+## ASX Satellite face 0.8.114 — 2026-12-17
+
+- **Collapsed mini bar** — collapse restored; one icon per row; generic tab glyph + tooltip; container chips under tabs.
+
+## ASX Satellite face 0.8.113 — 2026-12-17
+
+- **Sidebar** — collapse strip disabled; force full width after map; heal crushed paned `< WIDTH_MIN`.
+
+## ASX Satellite face 0.8.112 — 2026-12-17
+
+- **Sidebar** — never restore stuck `sidebar.collapsed`; collapse is session-only; heal treats width `0` as unusable.
+
+## ASX Satellite face 0.8.111 — 2026-12-17
+
+- **ASX Resources** — sole discovery `catalog.json` (`packages` + `v`/`size` fields); launch poll 5s; legacy `index.json` parsed from disk cache only.
+- **`asx://games`** — install staging `.downloading`, stronger zip path checks; About adds Chromebook / desktop honesty.
+
+## ASX Satellite face 0.8.110 — 2026-12-17
+
+- **`asx://games`** — Install All Games + catalog total size; per-game Install / Play / Uninstall from ASX Resources `index.json` (`bytes` field).
+- **ASX Resources** — https://github.com/aliceinailand/asx-resources (`satellite/lang/*.jsonl`, `satellite/games/*.asx`).
+
+## ASX Satellite face 0.8.109 — 2026-12-17
+
+- ASX Resources architecture: JSONL langs, `manifest.json` `.asx`, `installed.json`, index poll.
+
+## ASX Satellite face 0.8.108 — 2026-12-17
+
+### Changed
+
+- **Optional packs** — language **`.po`** from
+  [**aliceinailand/asx-resources**](https://github.com/aliceinailand/asx-resources) (`satellite/lang/*.jsonl`);
+  cache `addons/pkg/lang/` (legacy `.jsonl` / `i18n/` migrate on read).
+- **Games** — individual **`{id}.asx`** packs + public `catalog.json`; install UI stub on Construct.
+
+## ASX Satellite face 0.8.107 — 2026-12-17
+
+### Added
+
+- **Reading position (Settings)** — `ui.reading_direction` on Appearance.
+- **On-demand language packs** — `i18n/languages/*.jsonl` on GitHub raw; cache under
+  `~/.local/share/asx-satellite/i18n/`; not bundled in the ~27MB face.
+
+## ASX Satellite face 0.8.106 — 2026-12-17
+
+### Added
+
+- **Reading position (Settings)** — `asx://settings/appearance`: LTR | RTL | Auto
+  persisted as `ui.reading_direction`. Composes with experimental
+  `flags.rtl_tabs` (force on) and legacy `flags.rtl_tabs_auto`. Collapse heal
+  unchanged.
+- **i18n scaffold** — bundled JSONL per language under `crates/copper-app/i18n/`
+  (`load_language`, native `app_name` on About).
+- **Force page RTL (experimental)** — `asx://flags/experimental/force-page-rtl`.
+
+## ASX Satellite face 0.8.105 — 2026-12-17
+
+### Added
+
+- **RTL tabs (experimental)** — `asx://flags/experimental/rtl-tabs` toggles
+  `flags.rtl_tabs` and `flags.rtl_tabs_auto` (locale he/ar/fa/ur/…). Mirrors
+  horizontal tab strip order via GTK direction; flips new-tab insert beside
+  active. Side columns: strip direction (prefer Tabs Right for leading edge).
+  Collapse heal (0.8.104) unchanged.
+
+## ASX Satellite face 0.8.104 — 2026-12-17
+
+### Fixed
+
+- **Stuck collapsed sidebar** — 44px collapsed strip, large sidebar-show expand
+  control, startup auto-heal, stale collapse cleared on Top/Bottom tabs.
+
+## ASX Satellite face 0.8.103 — 2026-12-17
+
+### Fixed
+
+- **Sidebar collapse restore** — expand chevron on collapsed Left/Right strip;
+  **Ctrl+Shift+B** still toggles full column.
+
+### Changed
+
+- **Collapsed side tabs** — compact favicon/letter chips instead of full rows.
+- **Tabs Right** — mirrored collapse chevron and strip styling with Left.
+
+### Added
+
+- **Tabs at Bottom** — tab row under the page; Settings adds **Bottom** position.
+
 ## ASX Satellite face 0.8.102 — 2026-12-17
 
 ### Changed

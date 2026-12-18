@@ -550,8 +550,17 @@ fn show_in_files(shell: &Shell, path: &str) -> gtk::Button {
     b
 }
 
-/// Open a file or folder with the desktop's choice of app.
+/// Open a file or folder with the desktop's choice of app (or native PDF viewer for .pdf).
 pub fn open_path(shell: &Shell, path: &Path) {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        && path.is_file()
+    {
+        crate::features::asx_pdf_viewer::open_pdf_file(shell, path);
+        return;
+    }
     let file = gio::File::for_path(path);
     let launcher = gtk::FileLauncher::new(Some(&file));
     let weak = shell.downgrade();

@@ -10,6 +10,7 @@
 //! ```
 
 pub mod column;
+pub mod sidebar_shell;
 pub mod header;
 pub mod peek;
 pub mod settings;
@@ -56,7 +57,7 @@ pub struct Ui {
     /// Right-mode left rail (nav + foot). Empty / unused in Left/Top.
     right_rail: gtk::Box,
     /// Right-mode host for the tab list (gives the paned a real min width).
-    right_tabs_host: gtk::Box,
+    right_tabs_host: sidebar_shell::SidebarShell,
     /// Outer paned for Right: rail | inner. Kept so we can reparent cleanly.
     right_outer: gtk::Paned,
     /// Inner paned for Right: main | tabs.
@@ -75,6 +76,10 @@ pub struct Ui {
     folded: Cell<bool>,
     /// Narrow strip vs full column ([`keys::SIDEBAR_COLLAPSED`], persisted).
     sidebar_collapsed: Cell<bool>,
+    /// Suppress paned `notify::position` while we set position programmatically.
+    paned_guard: Cell<bool>,
+    /// Debounced width save source (drag release ≈ 300ms quiet).
+    width_save: RefCell<Option<glib::SourceId>>,
 }
 
 impl Ui {
@@ -106,7 +111,8 @@ impl Ui {
         left_paned.add_css_class("asx-sidebar-paned");
         left_paned.set_wide_handle(true);
         left_paned.set_resize_start_child(false);
-        left_paned.set_shrink_start_child(false);
+        // TRUE = may allocate below natural size (required for 48px strip).
+        left_paned.set_shrink_start_child(true);
         left_paned.set_resize_end_child(true);
         left_paned.set_shrink_end_child(true);
         left_paned.set_vexpand(true);
@@ -115,34 +121,77 @@ impl Ui {
         left_paned.set_end_child(Some(&main));
         body.append(&left_paned);
 
-        let collapsed = shell.settings().sidebar_collapsed();
-        let start_w = if collapsed {
+        // Path B: paned position owns width. Expanded chrome until collapse.
+        let want_collapsed = shell.settings().sidebar_collapsed();
+        column.apply_collapsed(want_collapsed, column.widget.upcast_ref());
+        let start_w = if want_collapsed {
             column::COLLAPSED_WIDTH
         } else {
             column::sidebar_width_px(shell)
         };
         left_paned.set_position(start_w);
-        column.apply_collapsed(collapsed);
+        {
+            let paned = left_paned.clone();
+            let col = Rc::clone(&column);
+            let expanded_w = column::sidebar_width_px(shell);
+            let place = Rc::new(move || {
+                let w = if col.is_collapsed() {
+                    column::COLLAPSED_WIDTH
+                } else {
+                    expanded_w
+                };
+                if (paned.position() - w).abs() > 2 {
+                    paned.set_position(w);
+                }
+            });
+            let p0 = Rc::clone(&place);
+            glib::idle_add_local_once(move || p0());
+            for ms in [50_u64, 120, 250, 500, 1000] {
+                let p = Rc::clone(&place);
+                glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || p());
+            }
+        }
 
         let weak_shell = shell.downgrade();
-        let weak_col = Rc::downgrade(&column);
         left_paned.connect_notify_local(Some("position"), move |paned, _| {
-            let pos = paned.position();
-            let (Some(s), Some(col)) = (weak_shell.upgrade(), weak_col.upgrade()) else {
+            let Some(s) = weak_shell.upgrade() else {
                 return;
             };
-            if col.is_collapsed() {
-                if pos != column::COLLAPSED_WIDTH {
+            // Ui may not be installed yet during early place() retries.
+            let Some(ui) = s.try_ui() else {
+                return;
+            };
+            if ui.paned_guard.get() || ui.folded.get() || ui.layout.get() != TabsPosition::Left {
+                return;
+            }
+            let pos = paned.position();
+            if ui.sidebar_collapsed.get() {
+                // Drag out of the icon strip past threshold → expand.
+                if pos >= column::EXPAND_THRESHOLD {
+                    ui.apply_sidebar_collapsed(&s, false);
+                    return;
+                }
+                // Magnet: stay collapsed at 48 while user hasn't crossed expand.
+                if (pos - column::COLLAPSED_WIDTH).abs() > 2 {
+                    ui.paned_guard.set(true);
                     paned.set_position(column::COLLAPSED_WIDTH);
+                    ui.paned_guard.set(false);
                 }
                 return;
             }
-            if pos < column::WIDTH_MIN as i32 {
+            // Drag toward the edge → auto-collapse.
+            if pos < column::COLLAPSE_THRESHOLD {
+                ui.apply_sidebar_collapsed(&s, true);
                 return;
             }
-            let w = (pos as f64).clamp(column::WIDTH_MIN, column::WIDTH_MAX);
-            col.widget.set_size_request(w as i32, -1);
-            s.update_settings(|st| st.set_sidebar_width(w));
+            // Normal resize: clamp + debounced persist.
+            let clamped = (pos as f64).clamp(column::WIDTH_MIN, column::WIDTH_MAX) as i32;
+            if clamped != pos {
+                ui.paned_guard.set(true);
+                paned.set_position(clamped);
+                ui.paned_guard.set(false);
+            }
+            ui.schedule_sidebar_width_save(&s, clamped);
         });
 
         // Right-mode tree (assembled in set_layout): outer = rail | inner,
@@ -151,8 +200,7 @@ impl Ui {
         right_rail.add_css_class("copper-column");
         right_rail.add_css_class("asx-rail");
         right_rail.set_hexpand(false);
-        let right_tabs_host = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        right_tabs_host.add_css_class("copper-column");
+        let right_tabs_host = sidebar_shell::SidebarShell::new();
         right_tabs_host.add_css_class("asx-tabs-right");
         right_tabs_host.set_hexpand(false);
         right_tabs_host.set_vexpand(true);
@@ -162,7 +210,7 @@ impl Ui {
         right_inner.set_resize_start_child(true);
         right_inner.set_shrink_start_child(true);
         right_inner.set_resize_end_child(false);
-        right_inner.set_shrink_end_child(false);
+        right_inner.set_shrink_end_child(true);
         let right_outer = gtk::Paned::new(gtk::Orientation::Horizontal);
         right_outer.add_css_class("asx-tabs-right-outer");
         right_outer.set_wide_handle(true);
@@ -316,7 +364,9 @@ impl Ui {
             tint_key: RefCell::default(),
             layout: Cell::new(TabsPosition::Left),
             folded: Cell::new(false),
-            sidebar_collapsed: Cell::new(collapsed),
+            sidebar_collapsed: Cell::new(want_collapsed),
+            paned_guard: Cell::new(false),
+            width_save: RefCell::new(None),
         }
     }
 
@@ -344,7 +394,11 @@ impl Ui {
         let side = p.is_side();
         let show_side = side && !self.folded.get();
         self.header.widget.set_visible(side);
-        self.topbar.widget.set_visible(p == TabsPosition::Top);
+        let bar = p.is_bar();
+        self.topbar.widget.set_visible(bar);
+        if bar {
+            self.set_main_bar_placement(p);
+        }
 
         // Detach everything we might reparent so no widget has two parents.
         detach_widget(&self.column.head_chrome);
@@ -401,8 +455,19 @@ impl Ui {
                 tabs_foot_box.append(&self.column.foot_chrome);
 
                 self.right_tabs_host.append(&tabs_foot_box);
-                self.column.apply_collapsed(self.sidebar_collapsed.get());
-                self.column.set_collapse_visible(true);
+                self.column.set_expand_mirror(true);
+                self.column.set_collapse_allowed(true);
+                let collapsed = self.sidebar_collapsed.get();
+                self.right_tabs_host.set_collapsed(collapsed);
+                if collapsed {
+                    self.right_inner.add_css_class("sidebar-collapsed-paned");
+                } else {
+                    self.right_inner.remove_css_class("sidebar-collapsed-paned");
+                }
+                self.column.apply_collapsed(
+                    collapsed,
+                    self.right_tabs_host.upcast_ref(),
+                );
 
                 self.right_inner.set_start_child(Some(&self.main));
                 self.right_inner.set_end_child(Some(&self.right_tabs_host));
@@ -437,40 +502,16 @@ impl Ui {
                 }
                 self.column.widget.set_visible(false);
                 self.column.rebuild_tabs(shell);
-
-                // Pin divider positions after allocate. Re-run a few times:
-                // first map often reports width 0.
-                let inner = self.right_inner.clone();
-                let tabs = tabs_w;
-                let place = Rc::new(move || {
-                    let w = inner.width();
-                    if w <= tabs + 40 {
-                        return false;
-                    }
-                    // For two-pane layout, just position the tabs width from the right
-                    inner.set_position((w - tabs).max(80));
-                    tracing::debug!(w, tabs, pos = w - tabs, "asx right-tabs two-pane");
-                    true
-                });
-                let p0 = Rc::clone(&place);
-                glib::idle_add_local_once(move || {
-                    let _ = p0();
-                });
-                for ms in [50_u64, 120, 250, 500] {
-                    let p = Rc::clone(&place);
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
-                        let _ = p();
-                    });
+                if self.sidebar_collapsed.get() {
+                    schedule_sidebar_collapsed_heal(shell);
                 }
-                self.column.widget.set_visible(false);
-                self.column.rebuild_tabs(shell);
             }
             TabsPosition::Right => {
                 // Folded: page takes the room; rail + tabs stay detached.
                 self.body.append(&self.main);
                 self.column.widget.set_visible(false);
             }
-            TabsPosition::Left | TabsPosition::Top => {
+            TabsPosition::Left => {
                 // Restore the classic vertical column inside the sidebar paned.
                 self.column.widget.append(&self.column.head_chrome);
                 self.column.tabs_pane.set_vexpand(true); // Restore vertical expansion
@@ -482,72 +523,358 @@ impl Ui {
                 if self.main.parent().is_none() {
                     self.left_paned.set_end_child(Some(&self.main));
                 }
+                // Path B: clear size_request — paned position owns width.
+                self.column.widget.set_size_request(-1, -1);
                 self.column.tabs_pane.set_size_request(-1, -1);
-                // Collapse is Left-only here; Top keeps a full-width column chrome hidden.
-                self.column.set_collapse_visible(p == TabsPosition::Left);
-                if p == TabsPosition::Top && self.sidebar_collapsed.get() {
-                    // Tabs on Top never uses the mini bar.
-                    self.sidebar_collapsed.set(false);
-                    shell.update_settings(|st| st.set_sidebar_collapsed(false));
-                }
+                self.right_tabs_host.set_collapsed(false);
+                self.right_tabs_host.remove_css_class("sidebar-collapsed");
+                self.right_inner.remove_css_class("sidebar-collapsed-paned");
+                self.column.set_expand_mirror(false);
+                self.column.set_collapse_allowed(true);
                 self.column.apply_collapsed(
-                    p == TabsPosition::Left && self.sidebar_collapsed.get(),
+                    self.sidebar_collapsed.get(),
+                    self.column.widget.upcast_ref(),
                 );
                 if show_side {
                     self.sync_sidebar_paned(shell);
                     self.left_paned.set_visible(true);
                     self.body.append(&self.left_paned);
                     self.column.widget.set_visible(true);
+                    if self.sidebar_collapsed.get() {
+                        schedule_sidebar_collapsed_heal(shell);
+                    } else {
+                        schedule_sidebar_width_retries(shell);
+                    }
                 } else {
                     // Ctrl+S fold: page only (paned would hide both children).
                     self.body.append(&self.main);
                     self.column.widget.set_visible(false);
                 }
             }
+            TabsPosition::Top | TabsPosition::Bottom => {
+                self.column.widget.append(&self.column.head_chrome);
+                self.column.tabs_pane.set_vexpand(true);
+                self.column.widget.append(&self.column.tabs_pane);
+                self.column.widget.append(&self.column.foot_chrome);
+                if self.column.widget.parent().is_none() {
+                    self.left_paned.set_start_child(Some(&self.column.widget));
+                }
+                if self.main.parent().is_none() {
+                    self.left_paned.set_end_child(Some(&self.main));
+                }
+                self.column.tabs_pane.set_size_request(-1, -1);
+                self.right_tabs_host.set_collapsed(false);
+                self.right_tabs_host.remove_css_class("sidebar-collapsed");
+                self.right_inner.remove_css_class("sidebar-collapsed-paned");
+                self.column.set_expand_mirror(false);
+                self.column.set_collapse_allowed(false);
+                if self.sidebar_collapsed.get() {
+                    self.sidebar_collapsed.set(false);
+                    shell.update_settings(|st| st.set_sidebar_collapsed(false));
+                }
+                self.column.apply_collapsed(false, self.column.widget.upcast_ref());
+                self.body.append(&self.main);
+                self.column.widget.set_visible(false);
+            }
+        }
+        crate::features::asx_rtl_tabs::sync_chrome(shell, self);
+    }
+
+    /// Tab row above (Top) or below (Bottom) the page stack.
+    fn set_main_bar_placement(&self, p: TabsPosition) {
+        let bar = self.topbar.widget.upcast_ref::<gtk::Widget>();
+        let header = self.header.widget.upcast_ref::<gtk::Widget>();
+        let stage = self.stage.widget.upcast_ref::<gtk::Widget>();
+        detach_widget(bar);
+        detach_widget(header);
+        detach_widget(stage);
+        self.topbar
+            .widget
+            .remove_css_class("copper-bottombar");
+        match p {
+            TabsPosition::Bottom => {
+                self.main.append(header);
+                self.main.append(stage);
+                self.main.append(bar);
+                self.topbar.widget.add_css_class("copper-bottombar");
+            }
+            _ => {
+                self.main.append(bar);
+                self.main.append(header);
+                self.main.append(stage);
+            }
         }
     }
 
-    fn sync_sidebar_paned(&self, shell: &Shell) {
-        let w = if self.sidebar_collapsed.get() {
+    fn collapsed_css_host(&self) -> gtk::Widget {
+        if self.layout.get() == TabsPosition::Right {
+            self.right_tabs_host.clone().upcast()
+        } else {
+            self.column.widget.clone().upcast()
+        }
+    }
+
+    pub(crate) fn is_folded(&self) -> bool {
+        self.folded.get()
+    }
+
+    pub(crate) fn sync_sidebar_paned(&self, shell: &Shell) {
+        // Brave recipe: shrink=true + measure override (48) + position + size_request floor.
+        let collapsed = self.sidebar_collapsed.get();
+        self.left_paned.set_shrink_start_child(true);
+        self.left_paned.set_resize_start_child(false);
+        self.left_paned.set_wide_handle(!collapsed);
+        if collapsed {
+            self.left_paned.add_css_class("sidebar-collapsed-paned");
+        } else {
+            self.left_paned.remove_css_class("sidebar-collapsed-paned");
+        }
+        let w = if collapsed {
             column::COLLAPSED_WIDTH
         } else {
             column::sidebar_width_px(shell)
         };
-        if !self.sidebar_collapsed.get() {
-            self.column
-                .widget
-                .set_size_request(column::sidebar_width_px(shell), -1);
+        self.column.widget.set_collapsed(collapsed);
+        if collapsed {
+            self.column.widget.set_size_request(w, -1);
+            self.column.widget.set_hexpand(false);
+            self.column.widget.set_halign(gtk::Align::Start);
+        } else {
+            self.column.widget.set_size_request(w, -1);
+            self.column.widget.set_halign(gtk::Align::Fill);
         }
+        self.paned_guard.set(true);
         self.left_paned.set_position(w);
+        self.paned_guard.set(false);
+        self.column.widget.queue_resize();
+        self.left_paned.queue_resize();
+        self.left_paned.queue_allocate();
+        tracing::info!(
+            paned_pos = self.left_paned.position(),
+            allocated_w = self.column.widget.width(),
+            collapsed_class = self.column.widget.has_css_class("sidebar-collapsed")
+                || self.collapsed_css_host().has_css_class("sidebar-collapsed"),
+            measure_collapsed = self.column.widget.is_collapsed(),
+            "[sidebar] sync"
+        );
     }
 
-    /// Persisted icon-only mini bar vs full column (Tabs Left / Right only).
-    pub fn toggle_sidebar_collapsed(&self, shell: &Shell) {
+    /// Absolute collapse/expand (toggle, drag-to-edge, heal). Persists immediately.
+    pub fn apply_sidebar_collapsed(&self, shell: &Shell, collapsed: bool) {
+        self.apply_sidebar_collapsed_ex(shell, collapsed, false);
+    }
+
+    fn apply_sidebar_collapsed_ex(&self, shell: &Shell, collapsed: bool, animate: bool) {
         if !self.layout.get().is_side() || self.folded.get() {
             return;
         }
-        let next = !self.sidebar_collapsed.get();
-        self.sidebar_collapsed.set(next);
-        shell.update_settings(|st| st.set_sidebar_collapsed(next));
-        if !next {
-            let w = column::sidebar_width_px(shell);
-            self.column.widget.set_size_request(w, -1);
+        if self.sidebar_collapsed.get() == collapsed {
+            if collapsed {
+                self.sync_sidebar_paned(shell);
+            }
+            return;
         }
-        self.column.apply_collapsed(next);
+        let from = self.left_paned.position();
+        self.sidebar_collapsed.set(collapsed);
+        shell.update_settings(|st| st.set_sidebar_collapsed(collapsed));
+        self.column
+            .apply_collapsed(collapsed, &self.collapsed_css_host());
         match self.layout.get() {
-            TabsPosition::Left => self.sync_sidebar_paned(shell),
+            TabsPosition::Left => {
+                let to = if collapsed {
+                    column::COLLAPSED_WIDTH
+                } else {
+                    column::sidebar_width_px(shell)
+                };
+                // Prepare size_request before motion so natural min cannot fight.
+                if collapsed {
+                    self.column.widget.set_size_request(to, -1);
+                    self.column.widget.set_hexpand(false);
+                    self.column.widget.set_halign(gtk::Align::Start);
+                } else {
+                    self.column.widget.set_size_request(-1, -1);
+                    self.column.widget.set_halign(gtk::Align::Fill);
+                }
+                self.left_paned.set_shrink_start_child(true);
+                if animate {
+                    self.animate_left_paned(shell, from, to, collapsed);
+                } else {
+                    self.sync_sidebar_paned(shell);
+                }
+            }
             TabsPosition::Right => self.sync_right_tabs_width(shell),
-            TabsPosition::Top => {}
+            TabsPosition::Top | TabsPosition::Bottom => {}
         }
-        self.column.rebuild_tabs(shell);
+        if animate {
+            // Width retries/heal after the tween finishes (not mid-flight).
+            let weak = shell.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(320), move || {
+                if let Some(s) = weak.upgrade() {
+                    schedule_sidebar_width_retries(&s);
+                    if collapsed {
+                        schedule_sidebar_collapsed_heal(&s);
+                    }
+                }
+            });
+        } else {
+            schedule_sidebar_width_retries(shell);
+            if collapsed {
+                schedule_sidebar_collapsed_heal(shell);
+            }
+        }
+    }
+
+    /// Keyboard toggle: eased paned motion. Drag-to-edge stays instant (magnet).
+    /// Holds `paned_guard` for the whole run so collapse magnet cannot fight mid-tween.
+    fn animate_left_paned(&self, shell: &Shell, from: i32, to: i32, collapsing: bool) {
+        let paned = self.left_paned.clone();
+        let finish = |p: &gtk::Paned, ui: &Ui| {
+            ui.paned_guard.set(true);
+            if p.position() != to {
+                p.set_position(to);
+            }
+            ui.paned_guard.set(false);
+        };
+        let Some(settings) = gtk::Settings::default() else {
+            finish(&paned, self);
+            return;
+        };
+        // Reduced-motion: CSS @media kills label fade; here we skip paned tween.
+        // (gtk_interface_reduced_motion needs gtk4 feature v4_22; we use CSS + enable flag.)
+        if !settings.is_gtk_enable_animations() {
+            finish(&paned, self);
+            return;
+        }
+        let duration_ms: u64 = if collapsing { 200 } else { 250 };
+        let steps: u32 = 12;
+        let step_ms = (duration_ms / u64::from(steps)).max(1);
+        self.paned_guard.set(true);
+        let weak = shell.downgrade();
+        // Outer: one-frame delay so CSS class change lands first.
+        glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+            let mut step = 0u32;
+            let paned = paned.clone();
+            let weak = weak.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(step_ms), move || {
+                step += 1;
+                let t = f64::from(step) / f64::from(steps);
+                let eased = if collapsing {
+                    1.0 - (1.0 - t).powi(3) // ease-out-cubic
+                } else if t < 0.5 {
+                    4.0 * t * t * t // ease-in-out-cubic
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+                };
+                let pos = (f64::from(from) + (f64::from(to) - f64::from(from)) * eased) as i32;
+                if paned.position() != pos {
+                    paned.set_position(pos);
+                }
+                if step >= steps {
+                    if paned.position() != to {
+                        paned.set_position(to);
+                    }
+                    if let Some(s) = weak.upgrade() {
+                        if let Some(ui) = s.try_ui() {
+                            ui.paned_guard.set(false);
+                        }
+                    }
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn schedule_sidebar_width_save(&self, shell: &Shell, width: i32) {
+        if let Some(id) = self.width_save.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = shell.downgrade();
+        let id = glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+            if let Some(s) = weak.upgrade() {
+                if let Some(ui) = s.try_ui() {
+                    *ui.width_save.borrow_mut() = None;
+                    if !ui.sidebar_collapsed.get() {
+                        let w = (width as f64).clamp(column::WIDTH_MIN, column::WIDTH_MAX);
+                        s.update_settings(|st| st.set_sidebar_width(w));
+                    }
+                }
+            }
+            glib::ControlFlow::Break
+        });
+        *self.width_save.borrow_mut() = Some(id);
+    }
+
+    /// Only un-stick a *broken* collapsed strip (crushed to ~0). A healthy
+    /// ~44px icon column is intentional — do not treat it as stuck.
+    pub fn heal_sidebar_collapsed_if_stuck(&self, shell: &Shell) {
+        if !self.layout.get().is_side() || self.folded.get() || !self.sidebar_collapsed.get() {
+            return;
+        }
+        let host = self.collapsed_css_host();
+        let host_w = host.width();
+        let btn_w = self.column.collapse_control_width();
+        let pane_ok = match self.layout.get() {
+            TabsPosition::Left => self.left_paned.position() >= column::COLLAPSED_WIDTH - 2,
+            TabsPosition::Right => self.right_tabs_host.width() >= column::COLLAPSED_WIDTH - 2,
+            _ => true,
+        };
+        let strip_usable = host_w >= column::COLLAPSED_WIDTH - 8;
+        let btn_usable = btn_w >= 16;
+        if !pane_ok || !strip_usable || !btn_usable {
+            tracing::warn!(
+                host_w,
+                btn_w,
+                pane_ok,
+                "sidebar collapsed strip unusable; forcing expand"
+            );
+            self.force_sidebar_expanded(shell);
+        } else {
+            match self.layout.get() {
+                TabsPosition::Left => self.sync_sidebar_paned(shell),
+                TabsPosition::Right => self.sync_right_tabs_width(shell),
+                _ => {}
+            }
+        }
+    }
+
+    fn force_sidebar_expanded(&self, shell: &Shell) {
+        self.sidebar_collapsed.set(false);
+        shell.update_settings(|st| st.set_sidebar_collapsed(false));
+        self.column
+            .apply_collapsed(false, &self.collapsed_css_host());
+        match self.layout.get() {
+            TabsPosition::Left => {
+                self.sync_sidebar_paned(shell);
+                schedule_sidebar_width_retries(shell);
+            }
+            TabsPosition::Right => self.sync_right_tabs_width(shell),
+            _ => {}
+        }
+    }
+
+    /// Path B: CSS class + paned position. Keyboard toggle animates; drag snaps.
+    pub fn toggle_sidebar_collapsed(&self, shell: &Shell) {
+        self.apply_sidebar_collapsed_ex(shell, !self.sidebar_collapsed.get(), true);
     }
 
     fn sync_right_tabs_width(&self, shell: &Shell) {
-        let w = if self.sidebar_collapsed.get() {
+        // Right: inner paned end-child width via SidebarShell measure + size request.
+        let collapsed = self.sidebar_collapsed.get();
+        let w = if collapsed {
             column::COLLAPSED_WIDTH
         } else {
             column::sidebar_width_px(shell)
         };
+        self.right_tabs_host.set_collapsed(collapsed);
+        self.right_inner.set_shrink_end_child(true);
+        self.right_inner.set_wide_handle(!collapsed);
+        if collapsed {
+            self.right_inner.add_css_class("sidebar-collapsed-paned");
+        } else {
+            self.right_inner.remove_css_class("sidebar-collapsed-paned");
+        }
         self.column.tabs_pane.set_size_request(w, -1);
         self.right_tabs_host.set_size_request(w, -1);
         let inner = self.right_inner.clone();
@@ -581,17 +908,24 @@ impl Ui {
             // Reading List UI gone (merged into Star System); keep no-op hook.
             crate::features::asx_reading_list::on_space_changed(shell);
         }
+        let bar_layout = self.layout.get().is_bar();
         if r.all || r.tabs {
             self.column.rebuild_tabs(shell);
-            self.topbar.rebuild_tabs(shell);
+            if bar_layout {
+                self.topbar.rebuild_tabs(shell);
+            }
         } else {
             if r.selection {
                 self.column.mark_live(shell);
-                self.topbar.rebuild_tabs(shell);
+                if bar_layout {
+                    self.topbar.rebuild_tabs(shell);
+                }
             }
             for id in &r.changed {
                 self.column.update_tab(shell, id);
-                self.topbar.update_tab(shell, id);
+                if bar_layout {
+                    self.topbar.update_tab(shell, id);
+                }
             }
         }
         if r.all || r.chrome || r.selection || r.tabs {
@@ -609,7 +943,9 @@ impl Ui {
             }
             self.header.update(shell);
             self.column.update_nav(shell);
-            self.topbar.update_nav(shell);
+            if bar_layout {
+                self.topbar.update_nav(shell);
+            }
         }
         if r.all || r.selection || r.spaces {
             self.stage.update_empty(shell);
@@ -786,6 +1122,44 @@ fn window_action(action: &str) -> gtk::CallbackAction {
 }
 
 /// Remove `child` from whatever `gtk::Box` or `gtk::Paned` currently owns it.
+fn schedule_sidebar_collapsed_heal(shell: &Shell) {
+    let weak = shell.downgrade();
+    glib::idle_add_local_once(move || {
+        if let Some(s) = weak.upgrade() {
+            s.ui().heal_sidebar_collapsed_if_stuck(&s);
+        }
+    });
+    let weak = shell.downgrade();
+    for ms in [50_u64, 200, 600] {
+        let w = weak.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+            if let Some(s) = w.upgrade() {
+                s.ui().heal_sidebar_collapsed_if_stuck(&s);
+            }
+        });
+    }
+}
+
+/// Re-assert left paned width after GTK allocate (set_position before map is often ignored).
+fn schedule_sidebar_width_retries(shell: &Shell) {
+    let weak = shell.downgrade();
+    for ms in [0_u64, 50, 120, 250, 500, 1000, 2000] {
+        let w = weak.clone();
+        let run = move || {
+            if let Some(s) = w.upgrade() {
+                if s.tabs_position() == TabsPosition::Left && !s.ui().is_folded() {
+                    s.ui().sync_sidebar_paned(&s);
+                }
+            }
+        };
+        if ms == 0 {
+            glib::idle_add_local_once(run);
+        } else {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), run);
+        }
+    }
+}
+
 fn detach_widget(child: &gtk::Widget) {
     let Some(parent) = child.parent() else {
         return;

@@ -20,8 +20,137 @@ use webkit6::prelude::*;
 /// Soft cap for cached article HTML stored in the reading list.
 pub const ARTICLE_HTML_MAX: usize = 1_500_000;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReaderTheme {
+    Sepia,
+    Light,
+    Dark,
+    HighContrast,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReaderFont {
+    Serif,
+    Sans,
+    Mono,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReaderWidth {
+    Narrow,
+    Medium,
+    Wide,
+}
+
+#[derive(Clone, Copy)]
+struct ReaderPrefs {
+    theme: ReaderTheme,
+    font: ReaderFont,
+    font_size: u32,
+    line_height: f64,
+    width: ReaderWidth,
+    show_images: bool,
+}
+
+impl Default for ReaderPrefs {
+    fn default() -> Self {
+        Self {
+            theme: ReaderTheme::Sepia,
+            font: ReaderFont::Serif,
+            font_size: 18,
+            line_height: 1.72,
+            width: ReaderWidth::Medium,
+            show_images: true,
+        }
+    }
+}
+
 thread_local! {
     static CURRENT: RefCell<Option<glib::WeakRef<adw::Dialog>>> = const { RefCell::new(None) };
+    static PREFS: RefCell<ReaderPrefs> = RefCell::new(ReaderPrefs::default());
+}
+
+fn reader_css(p: &ReaderPrefs) -> String {
+    let (bg, fg, link) = match p.theme {
+        ReaderTheme::Sepia => ("#F5EDD8", "#0A0809", "#7C3AED"),
+        ReaderTheme::Light => ("#FFFFFF", "#111111", "#1D4ED8"),
+        ReaderTheme::Dark => ("#141416", "#E8E8EC", "#A78BFA"),
+        ReaderTheme::HighContrast => ("#000000", "#FFFFFF", "#FFFF00"),
+    };
+    let font_fam = match p.font {
+        ReaderFont::Serif => r#""Noto Serif", "Source Serif 4", Georgia, serif"#,
+        ReaderFont::Sans => r#"Inter, Cantarell, system-ui, sans-serif"#,
+        ReaderFont::Mono => r#""JetBrains Mono", "Fira Code", monospace"#,
+    };
+    let (size, lh, max_w, img_css) = if p.theme == ReaderTheme::HighContrast {
+        (
+            p.font_size.max(18),
+            p.line_height.max(1.5),
+            match p.width {
+                ReaderWidth::Narrow => "52ch",
+                ReaderWidth::Medium | ReaderWidth::Wide => "65ch",
+            },
+            if p.show_images {
+                "max-width: 100%; height: auto; border-radius: 6px; margin: 1.6em 0; display: block;"
+            } else {
+                "display: none !important;"
+            },
+        )
+    } else {
+        (
+            p.font_size,
+            p.line_height,
+            match p.width {
+                ReaderWidth::Narrow => "52ch",
+                ReaderWidth::Medium => "65ch",
+                ReaderWidth::Wide => "80ch",
+            },
+            if p.show_images {
+                "max-width: 100%; height: auto; border-radius: 6px; margin: 1.6em 0; display: block;"
+            } else {
+                "display: none !important;"
+            },
+        )
+    };
+    format!(
+        r#"
+  html, body {{
+    margin: 0; padding: 0;
+    background: {bg};
+    color: {fg};
+  }}
+  #office-reader {{
+    max-width: {max_w}; margin: 0 auto;
+    padding: 48px 28px 96px;
+    font: 400 {size}px/{lh} {font_fam};
+  }}
+  #office-reader h1 {{
+    font: 600 30px/1.24 Inter, Cantarell, system-ui, sans-serif;
+    margin: 0 0 8px; letter-spacing: -0.01em;
+  }}
+  #office-reader .office-from {{
+    font: 400 12px/1 Inter, system-ui, sans-serif;
+    color: {link}; margin: 0 0 40px;
+    text-transform: uppercase; letter-spacing: .06em;
+  }}
+  #office-reader p {{ margin: 0 0 1.35em; }}
+  #office-reader img, #office-reader video {{
+    {img_css}
+  }}
+  #office-reader a {{ color: {link}; text-decoration: underline; }}
+  #office-reader h2, #office-reader h3 {{
+    font: 600 20px/1.3 Inter, system-ui, sans-serif;
+    margin: 2em 0 .6em;
+  }}
+"#
+    )
+}
+
+fn reader_document(article_html: &str, p: &ReaderPrefs) -> String {
+    let css = reader_css(p);
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"/><style id=\"asx-reader-style\">{css}</style></head><body>{article_html}</body></html>"
+    )
 }
 
 /// Whether a Reading Mode modal is open (legacy callers).
@@ -247,6 +376,187 @@ fn present_modal(shell: &Shell, title: &str, article_html: &str) {
     zoom_box.append(&zoom_in);
     header.pack_start(&zoom_box);
 
+    // Reader appearance controls (Theme, Font, Size, Line height, Width, Images).
+    let style_btn = gtk::MenuButton::new();
+    style_btn.set_icon_name("font-x-generic-symbolic");
+    style_btn.set_tooltip_text(Some("Reading appearance"));
+    style_btn.add_css_class("flat");
+    style_btn.update_property(&[gtk::accessible::Property::Label("Reading appearance")]);
+
+    let pop_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    pop_box.set_margin_top(10);
+    pop_box.set_margin_bottom(10);
+    pop_box.set_margin_start(10);
+    pop_box.set_margin_end(10);
+
+    let apply_prefs = {
+        let web = web.clone();
+        move |p: ReaderPrefs| {
+            let css = reader_css(&p);
+            let js = format!(
+                "(function(){{ var s = document.getElementById('asx-reader-style'); if(s) s.textContent = {}; }})()",
+                serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".into())
+            );
+            web.evaluate_javascript(&js, None, None, None::<&gio::Cancellable>, |_| {});
+        }
+    };
+
+    let theme_dd = gtk::DropDown::from_strings(&["Sepia", "Light", "Dark", "High Contrast"]);
+    theme_dd.set_selected(PREFS.with(|p| match p.borrow().theme {
+        ReaderTheme::Sepia => 0,
+        ReaderTheme::Light => 1,
+        ReaderTheme::Dark => 2,
+        ReaderTheme::HighContrast => 3,
+    }));
+    theme_dd.update_property(&[gtk::accessible::Property::Label("Reader theme")]);
+    {
+        let apply = apply_prefs.clone();
+        theme_dd.connect_selected_notify(move |dd| {
+            let theme = match dd.selected() {
+                1 => ReaderTheme::Light,
+                2 => ReaderTheme::Dark,
+                3 => ReaderTheme::HighContrast,
+                _ => ReaderTheme::Sepia,
+            };
+            let p = PREFS.with(|c| {
+                let mut b = c.borrow_mut();
+                b.theme = theme;
+                if theme == ReaderTheme::HighContrast {
+                    b.show_images = false;
+                }
+                *b
+            });
+            apply(p);
+        });
+    }
+    pop_box.append(&gtk::Label::new(Some("Theme")));
+    pop_box.append(&theme_dd);
+
+    let font_dd = gtk::DropDown::from_strings(&["Serif", "Sans", "Mono"]);
+    font_dd.set_selected(PREFS.with(|p| match p.borrow().font {
+        ReaderFont::Serif => 0,
+        ReaderFont::Sans => 1,
+        ReaderFont::Mono => 2,
+    }));
+    font_dd.update_property(&[gtk::accessible::Property::Label("Reader font")]);
+    {
+        let apply = apply_prefs.clone();
+        font_dd.connect_selected_notify(move |dd| {
+            let font = match dd.selected() {
+                1 => ReaderFont::Sans,
+                2 => ReaderFont::Mono,
+                _ => ReaderFont::Serif,
+            };
+            let p = PREFS.with(|c| {
+                let mut b = c.borrow_mut();
+                b.font = font;
+                *b
+            });
+            apply(p);
+        });
+    }
+    pop_box.append(&gtk::Label::new(Some("Font")));
+    pop_box.append(&font_dd);
+
+    let sizes: [u32; 8] = [14, 16, 18, 20, 22, 24, 28, 30];
+    let size_dd =
+        gtk::DropDown::from_strings(&["14px", "16px", "18px", "20px", "22px", "24px", "28px", "30px"]);
+    size_dd.set_selected(PREFS.with(|p| {
+        sizes
+            .iter()
+            .position(|v| *v == p.borrow().font_size)
+            .unwrap_or(2) as u32
+    }));
+    size_dd.update_property(&[gtk::accessible::Property::Label("Reader font size")]);
+    {
+        let apply = apply_prefs.clone();
+        size_dd.connect_selected_notify(move |dd| {
+            let sz = sizes.get(dd.selected() as usize).copied().unwrap_or(18);
+            let p = PREFS.with(|c| {
+                let mut b = c.borrow_mut();
+                b.font_size = sz;
+                *b
+            });
+            apply(p);
+        });
+    }
+    pop_box.append(&gtk::Label::new(Some("Size")));
+    pop_box.append(&size_dd);
+
+    let lhs: [f64; 4] = [1.2, 1.5, 1.8, 2.0];
+    let lh_dd = gtk::DropDown::from_strings(&["1.2", "1.5", "1.8", "2.0"]);
+    lh_dd.set_selected(PREFS.with(|p| {
+        let cur = p.borrow().line_height;
+        lhs.iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| ((*a - cur).abs()).total_cmp(&((*b - cur).abs())))
+            .map(|(i, _)| i as u32)
+            .unwrap_or(1)
+    }));
+    lh_dd.update_property(&[gtk::accessible::Property::Label("Reader line height")]);
+    {
+        let apply = apply_prefs.clone();
+        lh_dd.connect_selected_notify(move |dd| {
+            let lh = lhs.get(dd.selected() as usize).copied().unwrap_or(1.5);
+            let p = PREFS.with(|c| {
+                let mut b = c.borrow_mut();
+                b.line_height = lh;
+                *b
+            });
+            apply(p);
+        });
+    }
+    pop_box.append(&gtk::Label::new(Some("Line height")));
+    pop_box.append(&lh_dd);
+
+    let width_dd = gtk::DropDown::from_strings(&["Narrow", "Medium", "Wide"]);
+    width_dd.set_selected(PREFS.with(|p| match p.borrow().width {
+        ReaderWidth::Narrow => 0,
+        ReaderWidth::Medium => 1,
+        ReaderWidth::Wide => 2,
+    }));
+    width_dd.update_property(&[gtk::accessible::Property::Label("Reader column width")]);
+    {
+        let apply = apply_prefs.clone();
+        width_dd.connect_selected_notify(move |dd| {
+            let w = match dd.selected() {
+                0 => ReaderWidth::Narrow,
+                2 => ReaderWidth::Wide,
+                _ => ReaderWidth::Medium,
+            };
+            let p = PREFS.with(|c| {
+                let mut b = c.borrow_mut();
+                b.width = w;
+                *b
+            });
+            apply(p);
+        });
+    }
+    pop_box.append(&gtk::Label::new(Some("Column width")));
+    pop_box.append(&width_dd);
+
+    let img_chk = gtk::CheckButton::with_label("Show images");
+    img_chk.set_active(PREFS.with(|p| p.borrow().show_images));
+    img_chk.update_property(&[gtk::accessible::Property::Label("Show images in reader")]);
+    {
+        let apply = apply_prefs.clone();
+        img_chk.connect_toggled(move |c| {
+            let on = c.is_active();
+            let p = PREFS.with(|cell| {
+                let mut b = cell.borrow_mut();
+                b.show_images = on;
+                *b
+            });
+            apply(p);
+        });
+    }
+    pop_box.append(&img_chk);
+
+    let pop = gtk::Popover::new();
+    pop.set_child(Some(&pop_box));
+    style_btn.set_popover(Some(&pop));
+    header.pack_start(&style_btn);
+
     // Reading-level badge (Flesch-Kincaid / Fog) — unique vs other browsers.
     if let Some(lvl) =
         crate::features::reading_level::analyze(&crate::features::reading_level::plain_from_html(
@@ -265,40 +575,7 @@ fn present_modal(shell: &Shell, title: &str, article_html: &str) {
 
     view.add_top_bar(&header);
 
-    let doc = format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"/>
-<style>
-  html, body {{
-    margin: 0; padding: 0;
-    background: #F5EDD8;
-    color: #0A0809;
-  }}
-  #office-reader {{
-    max-width: 38em; margin: 0 auto;
-    padding: 48px 28px 96px;
-    font: 400 18px/1.72 "Noto Serif", "Source Serif 4", Georgia, serif;
-  }}
-  #office-reader h1 {{
-    font: 600 30px/1.24 Inter, Cantarell, system-ui, sans-serif;
-    margin: 0 0 8px; letter-spacing: -0.01em;
-  }}
-  #office-reader .office-from {{
-    font: 400 12px/1 Inter, system-ui, sans-serif;
-    color: #7C3AED; margin: 0 0 40px;
-    text-transform: uppercase; letter-spacing: .06em;
-  }}
-  #office-reader p {{ margin: 0 0 1.35em; }}
-  #office-reader img, #office-reader video {{
-    max-width: 100%; height: auto; border-radius: 6px;
-    margin: 1.6em 0; display: block;
-  }}
-  #office-reader a {{ color: #7C3AED; }}
-  #office-reader h2, #office-reader h3 {{
-    font: 600 20px/1.3 Inter, system-ui, sans-serif;
-    margin: 2em 0 .6em;
-  }}
-</style></head><body>{article_html}</body></html>"#
-    );
+    let doc = PREFS.with(|p| reader_document(article_html, &p.borrow()));
     web.load_html(&doc, None);
 
     let scroll = gtk::ScrolledWindow::new();

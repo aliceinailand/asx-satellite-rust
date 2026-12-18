@@ -170,6 +170,8 @@ fn start_memory_monitor(shell: &Shell) {
 pub trait GtkShell {
     /// Every widget the shell talks to.
     fn ui(&self) -> &Ui;
+    /// None until the window widgets are installed.
+    fn try_ui(&self) -> Option<&Ui>;
     fn window(&self) -> &adw::ApplicationWindow;
     fn app(&self) -> &adw::Application;
     /// What the lanes added: commands, settings pages, panels, menu items.
@@ -181,6 +183,10 @@ pub trait GtkShell {
 impl GtkShell for Shell {
     fn ui(&self) -> &Ui {
         self.view().ui()
+    }
+
+    fn try_ui(&self) -> Option<&Ui> {
+        self.view().try_ui()
     }
 
     fn window(&self) -> &adw::ApplicationWindow {

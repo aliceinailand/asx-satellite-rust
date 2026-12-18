@@ -1,0 +1,71 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ping Pong</title>
+<style>
+body{margin:0;background:#0d1f14;color:#e8ffe8;font-family:system-ui,sans-serif;text-align:center}
+a{color:#8f8}canvas{background:#1a3d2a;margin:1rem;border:2px solid #2e6b45}
+#s{margin:.4rem}
+</style></head><body>
+<p><a href="asx://games">← Games</a></p>
+<div id="s">You 0 — CPU 0 · mouse / ← → · first to 11</div>
+<canvas id="c" width="480" height="640"></canvas>
+<script>
+(()=>{
+const C=document.getElementById('c'),X=C.getContext('2d'),W=480,H=640;
+let px=W/2-40,pw=80,cx=W/2-40,ys=0,cs=0,spin=0;
+let ball={x:W/2,y:H/2,vx:2.5,vy:4.2};
+const keys={};
+addEventListener('keydown',e=>{keys[e.key]=1});
+addEventListener('keyup',e=>{keys[e.key]=0});
+C.addEventListener('mousemove',e=>{
+  const r=C.getBoundingClientRect();
+  px=Math.max(0,Math.min(W-pw,(e.clientX-r.left)*(W/r.width)-pw/2));
+});
+function serve(dir){
+  ball={x:W/2,y:H/2,vx:(Math.random()*2+2)*(Math.random()<.5?-1:1),vy:4.2*dir};
+  spin=0;
+}
+function hud(){document.getElementById('s').textContent=`You ${ys} — CPU ${cs} · mouse / ← → · first to 11`}
+function tick(){
+  if(keys['ArrowLeft']||keys['a'])px=Math.max(0,px-7);
+  if(keys['ArrowRight']||keys['d'])px=Math.min(W-pw,px+7);
+  // CPU tracks with lag + noise
+  const target=ball.x-pw/2+(Math.random()-0.5)*18;
+  cx+=(target-cx)*0.07;
+  cx=Math.max(0,Math.min(W-pw,cx));
+  ball.x+=ball.vx+spin*0.15;
+  ball.y+=ball.vy;
+  spin*=0.98;
+  if(ball.x<8){ball.x=8;ball.vx=Math.abs(ball.vx)}
+  if(ball.x>W-8){ball.x=W-8;ball.vx=-Math.abs(ball.vx)}
+  // you paddle (bottom)
+  if(ball.vy>0&&ball.y>H-36&&ball.y<H-18&&ball.x>px&&ball.x<px+pw){
+    const hit=((ball.x-px)/pw)-0.5;
+    ball.vy=-Math.abs(ball.vy)*1.03;
+    ball.vx+=hit*5;
+    spin=hit*4;
+    ball.y=H-36;
+  }
+  // cpu paddle (top)
+  if(ball.vy<0&&ball.y<36&&ball.y>18&&ball.x>cx&&ball.x<cx+pw){
+    const hit=((ball.x-cx)/pw)-0.5;
+    ball.vy=Math.abs(ball.vy)*1.02;
+    ball.vx+=hit*4;
+    spin=-hit*3;
+    ball.y=36;
+  }
+  if(ball.y>H){cs++;hud();if(cs>=11){ys=0;cs=0}serve(1)}
+  if(ball.y<0){ys++;hud();if(ys>=11){ys=0;cs=0}serve(-1)}
+  // draw table
+  X.fillStyle='#1a3d2a';X.fillRect(0,0,W,H);
+  X.strokeStyle='#2e6b45';X.lineWidth=2;
+  X.strokeRect(8,8,W-16,H-16);
+  X.setLineDash([8,8]);X.beginPath();X.moveTo(8,H/2);X.lineTo(W-8,H/2);X.stroke();X.setLineDash([]);
+  X.fillStyle='#cfc';X.fillRect(px,H-28,pw,10);
+  X.fillStyle='#faa';X.fillRect(cx,18,pw,10);
+  X.fillStyle='#fff';X.beginPath();X.arc(ball.x,ball.y,7,0,7);X.fill();
+  X.fillStyle='#8f8';X.font='14px system-ui';
+  X.fillText(ys+'',W/2-20,H/2+24);X.fillText(cs+'',W/2-20,H/2-12);
+  requestAnimationFrame(tick);
+}
+hud();tick();
+})();
+</script></body></html>

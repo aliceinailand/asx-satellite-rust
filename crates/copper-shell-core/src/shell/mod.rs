@@ -519,9 +519,10 @@ impl<P: Platform> Shell<P> {
     /// Open `url` in a new tab. Returns its id.
     pub fn open(&self, url: &str, how: OpenTab) -> TabId {
         let url = copper_core::clear_urls::strip_tracking(url);
+        let rtl = self.settings().rtl_tabs_effective();
         let id = {
             let mut b = self.0.browser.borrow_mut();
-            let index = how.after.as_ref().and_then(|after| {
+            let mut index = how.after.as_ref().and_then(|after| {
                 let t = b.tab(after)?;
                 if t.is_pinned() {
                     return Some(0);
@@ -532,6 +533,23 @@ impl<P: Platform> Shell<P> {
                     .position(|r| r.id == *after)
                     .map(|p| p + 1)
             });
+            if rtl && !how.at_end {
+                if index.is_none() {
+                    let space = how
+                        .space
+                        .clone()
+                        .unwrap_or_else(|| b.current_space_id().to_string());
+                    if let Some(a) = b.active_id() {
+                        index = b
+                            .row(&space)
+                            .iter()
+                            .position(|t| t.id == a)
+                            .map(|p| p);
+                    }
+                } else {
+                    index = copper_core::settings::rtl_mirror_open_index(index, false);
+                }
+            }
             b.open_tab(
                 &url,
                 OpenOptions {

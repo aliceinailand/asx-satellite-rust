@@ -117,11 +117,12 @@ fn general(shell: &Shell) -> adw::PreferencesPage {
     tabs.set_title("Tabs");
     let position = combo(
         "Position",
-        &["On left", "On top", "On right"],
+        &["On left", "On top", "On right", "On bottom"],
         match shell.tabs_position() {
             TabsPosition::Left => 0,
             TabsPosition::Top => 1,
             TabsPosition::Right => 2,
+            TabsPosition::Bottom => 3,
         },
     );
     let weak = shell.downgrade();
@@ -130,6 +131,7 @@ fn general(shell: &Shell) -> adw::PreferencesPage {
             s.set_tabs_position(match r.selected() {
                 1 => TabsPosition::Top,
                 2 => TabsPosition::Right,
+                3 => TabsPosition::Bottom,
                 _ => TabsPosition::Left,
             });
         }

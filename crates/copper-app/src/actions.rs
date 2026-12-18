@@ -385,7 +385,8 @@ pub fn register_core(shell: &Shell) {
         let next = match s.tabs_position() {
             TabsPosition::Left => TabsPosition::Top,
             TabsPosition::Top => TabsPosition::Right,
-            TabsPosition::Right => TabsPosition::Left,
+            TabsPosition::Right => TabsPosition::Bottom,
+            TabsPosition::Bottom => TabsPosition::Left,
         };
         s.set_tabs_position(next);
     });
@@ -397,10 +398,12 @@ pub fn register_core(shell: &Shell) {
     register_action(
         shell,
         "toggle-sidebar-collapse",
-        &["<Control><Shift>b"],
+        &["<Control><Shift>c", "<Control><Shift>b"],
         |s| {
             if s.tabs_position().is_side() {
                 s.ui().toggle_sidebar_collapsed(s);
+            } else if s.settings().sidebar_collapsed() {
+                s.update_settings(|st| st.set_sidebar_collapsed(false));
             }
         },
     );
@@ -472,6 +475,7 @@ pub fn register_core(shell: &Shell) {
         let pos = match v.as_str() {
             "top" => TabsPosition::Top,
             "right" => TabsPosition::Right,
+            "bottom" => TabsPosition::Bottom,
             _ => TabsPosition::Left,
         };
         s.set_tabs_position(pos);
@@ -818,13 +822,14 @@ pub fn register_core(shell: &Shell) {
         .when(|s| s.browser().spaces().count() > 1),
         Command::new(
             "toggle-layout",
-            "Move Tabs Left, Top, or Right",
+            "Move Tabs Left, Top, Right, or Bottom",
             "view-dual-symbolic",
             |s| {
                 let next = match s.tabs_position() {
                     TabsPosition::Left => TabsPosition::Top,
                     TabsPosition::Top => TabsPosition::Right,
-                    TabsPosition::Right => TabsPosition::Left,
+                    TabsPosition::Right => TabsPosition::Bottom,
+                    TabsPosition::Bottom => TabsPosition::Left,
                 };
                 s.set_tabs_position(next);
             },
