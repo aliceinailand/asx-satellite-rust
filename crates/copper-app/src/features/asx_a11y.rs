@@ -1,4 +1,4 @@
-//! Accessibility (`Aa`) modal — Brave.ai Tier-1 matrix.
+//! Accessibility (`Aa`) — Construct menu page + header strip tools.
 //!
 //! Instant apply via WebKitGTK settings + user style sheets + page JS.
 //! Persist: `~/.config/copper/accessibility.json`.
@@ -624,16 +624,16 @@ fn widget_for_strip_id(refs: &StripWidgets, id: &str) -> Option<gtk::Widget> {
 fn strip_id_visible(id: &str, strip: &StripChrome) -> bool {
     match id {
         "aa" => strip.show_aa,
-        "print" | "view_source" => true,
-        "reader" => strip.show_aa,
-        "zoom_out" | "zoom_reset" | "zoom_in" => strip.show_zoom,
-        "audio" => strip.show_audio,
-        "stop" => strip.show_stop,
-        "cvd" => strip.show_cvd,
-        "contrast" => strip.show_contrast,
-        "motion" => strip.show_motion,
-        "font" => strip.show_font,
-        "scroll_strip" | "tooltips" => true,
+        "print" | "view_source" => strip.show_group,
+        "reader" => strip.show_group && strip.show_aa,
+        "zoom_out" | "zoom_reset" | "zoom_in" => strip.show_group && strip.show_zoom,
+        "audio" => strip.show_group && strip.show_audio,
+        "stop" => strip.show_group && strip.show_stop,
+        "cvd" => strip.show_group && strip.show_cvd,
+        "contrast" => strip.show_group && strip.show_contrast,
+        "motion" => strip.show_group && strip.show_motion,
+        "font" => strip.show_group && strip.show_font,
+        "scroll_strip" | "tooltips" => strip.show_group,
         _ => false,
     }
 }
@@ -750,6 +750,217 @@ pub fn strip_layout_message(shell: &Shell, body: &serde_json::Value) -> bool {
     true
 }
 
+fn strip_chrome_bool_row(key: &str, title: &str, subtitle: &str, on: bool) -> String {
+    format!(
+        r#"<label class="settings-toggle">
+  <input type="checkbox" data-key="{key}" onchange="asx('a11yStrip',{{key:this.dataset.key,on:this.checked}})" {checked} />
+  <span><strong>{title}</strong><br/><span class="mono" style="opacity:0.8">{subtitle}</span></span>
+</label>"#,
+        key = crate::features::asx_chrome::html_escape_attr_public(key),
+        title = crate::features::asx_chrome::html_escape_lite_public(title),
+        subtitle = crate::features::asx_chrome::html_escape_lite_public(subtitle),
+        checked = if on { "checked" } else { "" },
+    )
+}
+
+/// Construct body for Settings › Accessibility / Aa menu page.
+pub fn accessibility_menu_construct_body(
+    shell: &Shell,
+    scroll_strip_row: &str,
+    tooltips_row: &str,
+    header_feature_row: &str,
+    large_touch_row: &str,
+) -> String {
+    let strip = with_state(|s| s.strip.clone());
+    let strip_icons = format!(
+        r#"{show_aa}
+{show_zoom}
+{show_audio}
+{show_stop}
+{show_cvd}
+{show_contrast}
+{show_motion}
+{show_font}"#,
+        show_aa = strip_chrome_bool_row(
+            "show_aa",
+            "Reading Mode icon",
+            "Reader toggle next to Aa when the tool menu is on",
+            strip.show_aa,
+        ),
+        show_zoom = strip_chrome_bool_row(
+            "show_zoom",
+            "Zoom − / Actual Size / Zoom +",
+            "Page zoom tools on the strip",
+            strip.show_zoom,
+        ),
+        show_audio = strip_chrome_bool_row(
+            "show_audio",
+            "Read to Me (audio)",
+            "TTS play / pause on the strip",
+            strip.show_audio,
+        ),
+        show_stop = strip_chrome_bool_row(
+            "show_stop",
+            "Stop audio",
+            "TTS stop/eject while playing",
+            strip.show_stop,
+        ),
+        show_cvd = strip_chrome_bool_row(
+            "show_cvd",
+            "Color vision filter",
+            "Cycle CVD filters on the strip",
+            strip.show_cvd,
+        ),
+        show_contrast = strip_chrome_bool_row(
+            "show_contrast",
+            "Dark / high contrast",
+            "Cycle contrast modes on the strip",
+            strip.show_contrast,
+        ),
+        show_motion = strip_chrome_bool_row(
+            "show_motion",
+            "Reduce motion",
+            "Animations on / off from the strip",
+            strip.show_motion,
+        ),
+        show_font = strip_chrome_bool_row(
+            "show_font",
+            "Dyslexia-friendly font",
+            "Cycle OpenDyslexic / Atkinson / system",
+            strip.show_font,
+        ),
+    );
+    let customize = strip_customize_construct_html(shell);
+    format!(
+        r##"
+<p><a href="asx://settings">← Settings</a></p>
+<h1>Accessibility Menu</h1>
+<p class="lead">Aa on the header opens this page. Pick a section or tune the header strip below.</p>
+
+<div class="card">
+  <h2>Sections</h2>
+  <div class="actions" style="flex-wrap:wrap;gap:0.45rem">
+    <a class="btn" href="#sec-strip-menu">Header tool menu</a>
+    <a class="btn" href="#sec-strip-icons">Strip icons</a>
+    <a class="btn" href="#sec-customize">Customize strip</a>
+    <a class="btn" href="#sec-scroll">Page scroll strip</a>
+    <a class="btn" href="#sec-touch">Large touch</a>
+    <a class="btn" href="#sec-advanced">Text &amp; display</a>
+  </div>
+</div>
+
+<div class="card" id="sec-strip-menu">
+  <h2>Header tool menu</h2>
+  <p class="lead">The <strong>Aa</strong> button always opens this menu. Turn off the strip of quick tool icons without losing Aa.</p>
+  {header_feature}
+  {show_group}
+</div>
+
+<div class="card" id="sec-strip-icons">
+  <h2>Which icons appear on the strip</h2>
+  <p class="lead">Only applies when the header tool menu above is on.</p>
+  {strip_icons}
+</div>
+
+<div class="card" id="sec-customize">
+  <h2>Customize strip layout</h2>
+  <p class="lead">Add, remove, or re-order header-strip buttons.</p>
+  {customize}
+  <div class="actions" style="margin-top:0.75rem">
+    <button type="button" onclick="asx('stripLayout',{{op:'reset'}})">Reset strip to default</button>
+  </div>
+</div>
+
+<div class="card" id="sec-scroll">
+  <h2>Page scroll strip</h2>
+  {scroll_strip}
+  {tooltips}
+</div>
+
+<div class="card" id="sec-touch">
+  <h2>Touch targets</h2>
+  {touch}
+</div>
+
+<div class="card" id="sec-advanced">
+  <h2>Text &amp; display (advanced)</h2>
+  <p class="lead">Sliders and deep options — same matrix as before, in a focused window.</p>
+  <div class="actions">
+    <button type="button" class="primary" onclick="asx('openA11yAdvanced',{{}})">Open advanced accessibility</button>
+    <button type="button" onclick="asx('runWin',{{action:'win.look::system'}})">Match system theme</button>
+  </div>
+  <p class="mono" style="margin-top:0.75rem">Also: <a href="asx://settings/appearance">Settings › Appearance</a> for zoom shortcuts.</p>
+</div>
+"##,
+        header_feature = header_feature_row,
+        show_group = strip_chrome_bool_row(
+            "show_group",
+            "Show quick tools on the header strip",
+            "Zoom, audio, CVD, contrast, motion, font, print, view source, reading mode",
+            strip.show_group,
+        ),
+        strip_icons = strip_icons,
+        customize = customize,
+        scroll_strip = scroll_strip_row,
+        tooltips = tooltips_row,
+        touch = large_touch_row,
+    )
+}
+
+/// `accessibility.json` strip chrome toggles from Construct (`a11yStrip` message).
+pub fn strip_chrome_message(shell: &Shell, body: &serde_json::Value) -> bool {
+    let Some(key) = body.get("key").and_then(|v| v.as_str()) else {
+        return true;
+    };
+    let on = body.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+    let allowed = matches!(
+        key,
+        "show_group"
+            | "show_aa"
+            | "show_zoom"
+            | "show_audio"
+            | "show_stop"
+            | "show_cvd"
+            | "show_contrast"
+            | "show_motion"
+            | "show_font"
+    );
+    if !allowed {
+        shell.toast("Unknown accessibility strip key");
+        return true;
+    }
+    update_state(
+        |st| match key {
+            "show_group" => st.strip.show_group = on,
+            "show_aa" => st.strip.show_aa = on,
+            "show_zoom" => st.strip.show_zoom = on,
+            "show_audio" => st.strip.show_audio = on,
+            "show_stop" => st.strip.show_stop = on,
+            "show_cvd" => st.strip.show_cvd = on,
+            "show_contrast" => st.strip.show_contrast = on,
+            "show_motion" => st.strip.show_motion = on,
+            "show_font" => st.strip.show_font = on,
+            _ => {}
+        },
+        shell,
+    );
+    shell.toast(if on { "On" } else { "Off" });
+    true
+}
+
+/// Open the Accessibility Menu Construct (`asx://settings/accessibility`).
+pub fn open_accessibility_menu(shell: &Shell) {
+    crate::features::asx_settings_chrome::open(shell, Some("accessibility"));
+}
+
+fn repair_strip_layout_if_bare(layout: &mut Vec<String>) {
+    const CORE: [&str; 4] = ["zoom_out", "audio", "cvd", "contrast"];
+    if CORE.iter().all(|id| !layout.iter().any(|x| x == id)) {
+        *layout = default_strip_button_order();
+        ensure_page_tool_strip_ids(layout);
+    }
+}
+
 /// Accessibility "Block autoplay" — YouTube Shorts policy must Deny when on.
 pub fn autoplay_blocked() -> bool {
     with_state(|s| s.autoplay_off)
@@ -768,44 +979,48 @@ fn update_state(mut f: impl FnMut(&mut A11yState), shell: &Shell) {
 }
 
 /// Apply master group flag + per-icon visibility to the live header strip.
+/// **Aa stays visible** when the feature is on; `show_group` only hides tool icons.
 pub fn refresh_strip_chrome(shell: &Shell) {
     use copper_core::settings::keys;
     let feature_on =
         crate::features::asx_safety::feature_on(shell, keys::FEATURE_A11Y_HEADER_STRIP);
     let strip = with_state(|s| s.strip.clone());
-    let group_on = feature_on && strip.show_group;
+    let row_visible = feature_on && strip.show_aa;
     STRIP.with(|slot| {
         let slot = slot.borrow();
         let Some(refs) = slot.as_ref() else {
             return;
         };
         if let Some(row) = refs.row.upgrade() {
-            row.set_visible(group_on);
+            row.set_visible(row_visible);
         }
-        if !group_on {
+        if !feature_on {
             return;
         }
+        let tools_on = strip.show_group;
         let set = |w: &glib::WeakRef<gtk::Widget>, on: bool| {
             if let Some(widget) = w.upgrade() {
                 widget.set_visible(on);
             }
         };
         set(&refs.aa, strip.show_aa);
-        set(&refs.reader, strip.show_aa); // Reading Mode lives next to Aa
-        set(&refs.zoom_out, strip.show_zoom);
-        set(&refs.zoom_reset, strip.show_zoom);
-        set(&refs.zoom_in, strip.show_zoom);
-        set(&refs.audio, strip.show_audio);
+        set(&refs.print, tools_on);
+        set(&refs.view_source, tools_on);
+        set(&refs.reader, tools_on && strip.show_aa); // Reading Mode lives next to Aa
+        set(&refs.zoom_out, tools_on && strip.show_zoom);
+        set(&refs.zoom_reset, tools_on && strip.show_zoom);
+        set(&refs.zoom_in, tools_on && strip.show_zoom);
+        set(&refs.audio, tools_on && strip.show_audio);
         // Stop/eject only while TTS is actually Playing (strip.show_stop = user may
         // include the control when playing; never show at idle/paused).
         set(
             &refs.stop,
-            strip.show_stop && asx_tts::is_playing(),
+            tools_on && strip.show_stop && asx_tts::is_playing(),
         );
-        set(&refs.cvd, strip.show_cvd);
-        set(&refs.contrast, strip.show_contrast);
-        set(&refs.motion, strip.show_motion);
-        set(&refs.font, strip.show_font);
+        set(&refs.cvd, tools_on && strip.show_cvd);
+        set(&refs.contrast, tools_on && strip.show_contrast);
+        set(&refs.motion, tools_on && strip.show_motion);
+        set(&refs.font, tools_on && strip.show_font);
         let layout = with_state(|s| {
             let mut layout = if s.strip_layout.is_empty() {
                 default_strip_button_order()
@@ -817,11 +1032,11 @@ pub fn refresh_strip_chrome(shell: &Shell) {
         });
         set(
             &refs.scroll_strip,
-            layout.iter().any(|x| x == "scroll_strip"),
+            tools_on && layout.iter().any(|x| x == "scroll_strip"),
         );
         set(
             &refs.tooltips,
-            layout.iter().any(|x| x == "tooltips"),
+            tools_on && layout.iter().any(|x| x == "tooltips"),
         );
         reorder_strip_row(refs, &layout, &strip);
     });
@@ -1667,7 +1882,7 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
     page
 }
 
-fn present_modal(shell: &Shell) {
+pub fn present_advanced_dialog(shell: &Shell) {
     if let Some(existing) = DIALOG.with(|d| d.borrow().as_ref().and_then(|w| w.upgrade())) {
         existing.present(Some(shell.window()));
         return;
@@ -1726,13 +1941,13 @@ pub fn a11y_button(shell: &Shell) -> gtk::Button {
     btn.add_css_class("flat");
     btn.set_valign(gtk::Align::Center);
     btn.set_tooltip_text(Some(
-        "Accessibility (Ctrl+Shift+A · Ctrl+Super+A)",
+        "Accessibility Menu (Ctrl+Shift+A · Ctrl+Super+A)",
     ));
     btn.update_property(&[gtk::accessible::Property::Label("Accessibility")]);
     let weak = shell.downgrade();
     btn.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            present_modal(&s);
+            open_accessibility_menu(&s);
         }
     });
     BUTTONS.with(|list| list.borrow_mut().push(btn.downgrade()));
@@ -1850,7 +2065,7 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
     aa.add_css_class("a11y-strip-btn");
     aa.add_css_class("a11y-aa");
     aa.set_tooltip_text(Some(
-        "Accessibility Options (Ctrl+Shift+A · Ctrl+Super+A)",
+        "Accessibility Menu (Ctrl+Shift+A · Ctrl+Super+A)",
     ));
     aa.update_property(&[gtk::accessible::Property::Label(
         "Accessibility Options",
@@ -1861,7 +2076,7 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         let weak = shell.downgrade();
         aa.connect_clicked(move |_| {
             if let Some(s) = weak.upgrade() {
-                present_modal(&s);
+                open_accessibility_menu(&s);
             }
         });
     }
@@ -1994,7 +2209,7 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         shell,
         &aa,
         "Accessibility Options",
-        "Accessibility Options (Ctrl+Shift+A · Ctrl+Super+A)",
+        "Accessibility Menu (Ctrl+Shift+A · Ctrl+Super+A)",
     );
 
     STRIP.with(|slot| {
@@ -2042,6 +2257,7 @@ pub fn register(shell: &Shell) {
     apply_large_touch_targets(shell);
     let loaded = load_disk();
     STATE.with(|s| *s.borrow_mut() = loaded);
+    STATE.with(|s| repair_strip_layout_if_bare(&mut s.borrow_mut().strip_layout));
     if let Some(arr) = shell
         .settings()
         .get(keys::A11Y_STRIP_LAYOUT)
@@ -2074,7 +2290,7 @@ pub fn register(shell: &Shell) {
         shell,
         "accessibility",
         &["<Control><Shift>a", "<Control><Super>a", "<Control><Meta>a"],
-        present_modal,
+        open_accessibility_menu,
     );
     register_command(
         shell,
@@ -2082,7 +2298,7 @@ pub fn register(shell: &Shell) {
             "accessibility",
             "Accessibility",
             "preferences-desktop-accessibility-symbolic",
-            present_modal,
+            open_accessibility_menu,
         )
         .shortcut("Ctrl+Shift+A"),
     );

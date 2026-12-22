@@ -104,7 +104,7 @@ fn hub(shell: &Shell) -> String {
     // this hub — About strip, Games chrome, Stats (Session · Hardware).
     let extras: Vec<(&str, &str, &str)> = vec![
         ("accounts", "Accounts", "Local user accounts on this machine"),
-        ("accessibility", "Accessibility", "Aa strip, scroll strip, large touch"),
+        ("accessibility", "Accessibility", "Accessibility Menu — Aa, strip, scroll"),
         ("agents", "Agents", "Agent bridge helpers"),
         ("appearance", "Appearance", "Theme, look, zoom"),
         ("cloud", "Cloud", "Optional cloud helpers"),
@@ -807,44 +807,26 @@ fn scroll_strip_row(shell: &Shell) -> String {
 }
 
 fn page_accessibility(shell: &Shell) -> String {
-    let body = format!(
-        r#"
-<p><a href="asx://settings">← Settings</a></p>
-<h1>Accessibility</h1>
-<p class="lead">Header strip (Aa), page scroll strip, and large targets. Full Aa panel stays on the strip.</p>
-{tooltips}
-{scroll}
-{strip}
-{touch}
-<div class="card">
-  <h2>Customize Aa strip</h2>
-  <p class="lead">Add, remove, or re-order header-strip buttons. aria-labels stay on; tooltips follow <code>ui.tooltips</code>.</p>
-  {customize}
-  <div class="actions" style="margin-top:0.75rem">
-    <button type="button" onclick="asx('stripLayout',{{op:'reset'}})">Reset strip to default</button>
-    <button type="button" class="primary" onclick="asx('runWin',{{action:'win.accessibility'}})">Open Accessibility Options</button>
-  </div>
-</div>
-"#,
-        tooltips = tooltips_row(shell),
-        scroll = scroll_strip_row(shell),
-        strip = bool_row(
+    let body = crate::features::asx_a11y::accessibility_menu_construct_body(
+        shell,
+        &scroll_strip_row(shell),
+        &tooltips_row(shell),
+        &bool_row(
             shell,
             keys::FEATURE_A11Y_HEADER_STRIP,
-            "Header accessibility strip",
-            "Aa + tools in the address-bar start",
+            "Enable header accessibility strip",
+            "Master feature — when off, hides Aa and every strip icon",
             true,
         ),
-        touch = bool_row(
+        &bool_row(
             shell,
             keys::FEATURE_LARGE_TOUCH_TARGETS,
             "Large touch targets",
             "WCAG-ish ≥44×44 chrome controls",
             false,
         ),
-        customize = crate::features::asx_a11y::strip_customize_construct_html(shell),
     );
-    wrap("Accessibility", &body)
+    wrap("Accessibility Menu", &body)
 }
 
 fn page_intelligence(_shell: &Shell) -> String {
@@ -1052,6 +1034,17 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             if let Some(id) = shell.active_id() {
                 shell.reload(&id);
             }
+            true
+        }
+        "a11yStrip" => {
+            crate::features::asx_a11y::strip_chrome_message(shell, body);
+            if let Some(id) = shell.active_id() {
+                shell.reload(&id);
+            }
+            true
+        }
+        "openA11yAdvanced" => {
+            crate::features::asx_a11y::present_advanced_dialog(shell);
             true
         }
         "setString" => {

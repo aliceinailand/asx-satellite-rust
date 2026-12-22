@@ -318,6 +318,9 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "changelog" => page_about_family(&shell, "changelog"),
         "version" => page_about_family(&shell, "version"),
         // chrome://settings / brave://settings style — hub + /page path (all toggles).
+        "accessibility" | "a11y" => {
+            crate::features::asx_settings_chrome::page(&shell, "accessibility")
+        }
         "settings" => crate::features::asx_settings_chrome::page(&shell, &path),
         "games" => page_games(&path),
         "tools" => page_tools(&path),
