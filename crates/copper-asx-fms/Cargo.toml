@@ -1,0 +1,21 @@
+[package]
+name = "copper-asx-fms"
+description = "ASX Satellite File Memory System: content-addressed seals, AREAD ingest, Container membership."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

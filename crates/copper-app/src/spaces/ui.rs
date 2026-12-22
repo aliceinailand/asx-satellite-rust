@@ -80,10 +80,7 @@ pub fn menu(shell: &Shell, space: &str) -> gio::Menu {
             } else {
                 "Incognito Container"
             };
-            privacy.append(
-                Some(label),
-                Some(&format!("win.space-incognito::{space}")),
-            );
+            privacy.append(Some(label), Some(&format!("win.space-incognito::{space}")));
         }
     }
     if privacy.n_items() > 0 {
@@ -205,11 +202,7 @@ pub fn header(shell: &Shell) -> gtk::Button {
     button.update_property(&[gtk::accessible::Property::Label(&format!(
         "Container {}{}, menu",
         space.name,
-        if space.incognito {
-            ", Incognito"
-        } else {
-            ""
-        }
+        if space.incognito { ", Incognito" } else { "" }
     ))]);
     let weak = shell.downgrade();
     let id = space.id.clone();
@@ -257,6 +250,31 @@ pub fn chips(shell: &Shell) -> gtk::Box {
     add.set_tooltip_text(Some("New Container"));
     add.update_property(&[gtk::accessible::Property::Label("New Container")]);
     add.set_action_name(Some("win.new-space"));
+    // Drop a file on + : create a Container, then seal the file into it.
+    let drop = gtk::DropTarget::new(
+        gtk::gdk::FileList::static_type(),
+        gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE | gtk::gdk::DragAction::LINK,
+    );
+    let weak = shell.downgrade();
+    drop.connect_drop(move |_, value, _, _| {
+        let Ok(list) = value.get::<gtk::gdk::FileList>() else {
+            return false;
+        };
+        let Some(s) = weak.upgrade() else {
+            return false;
+        };
+        let files: Vec<_> = list.files().into_iter().filter_map(|f| f.path()).collect();
+        if files.is_empty() {
+            return false;
+        }
+        create_space_now(&s);
+        let space_id = s.browser().current_space_id().to_string();
+        for path in files {
+            crate::features::fms::ingest_and_surface(&s, &space_id, &path);
+        }
+        true
+    });
+    add.add_controller(drop);
     strip.append(&add);
     let trash = gtk::Button::from_icon_name("user-trash-symbolic");
     trash.add_css_class("foot-button");
@@ -383,10 +401,13 @@ pub fn new_space(shell: &Shell) {
 }
 
 /// Create without the confirm (tests / callers that already asked).
+/// New Container = new Form: `container_id`, `ledger_root`, `ops_ceiling`
+/// are assigned together, then the FMS ingest surface opens for that Container.
 pub fn create_space_now(shell: &Shell) {
     let name = super::fresh_name(shell.browser().spaces());
     let id = shell.add_space(&name);
     edit_space(shell, &id);
+    crate::features::fms::on_container_created(shell, &id);
 }
 
 /// "Are you sure you want to create a new container?"

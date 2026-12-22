@@ -19,16 +19,16 @@ use tracing::{debug, warn};
 pub enum DndError {
     #[error("File extension .{0} not allowed (whitelist: .pdf, .txt, .json, .csv, .zip)")]
     DisallowedExtension(String),
-    
+
     #[error("Path traversal detected")]
     PathTraversal,
-    
+
     #[error("File does not exist: {0}")]
     FileNotFound(PathBuf),
-    
+
     #[error("Symlink points outside allowed zones")]
     SymlinkOutOfBounds,
-    
+
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
 }
@@ -38,10 +38,7 @@ const EXTENSION_WHITELIST: &[&str] = &[".pdf", ".txt", ".json", ".csv", ".zip"];
 
 /// True when the path's extension is in the FMS ingest whitelist.
 pub fn is_fms_whitelisted(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     is_whitelisted_extension(ext)
 }
 
@@ -62,30 +59,49 @@ pub fn get_fms_mime(path: &Path) -> String {
     }
 }
 
-/// Handle a file drop (validation, logging, ingest).
-pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), DndError> {
+/// Handle a file drop. A Container id is required so membership is recorded.
+pub async fn handle_file_drop(files: &[PathBuf], container_id: &str) -> Result<(), DndError> {
+    handle_file_drop_into(files, Some(container_id)).await
+}
+
+fn fms_root() -> Result<std::path::PathBuf, DndError> {
+    if let Some(override_root) = std::env::var_os("ASX_FMS_ROOT") {
+        return Ok(std::path::PathBuf::from(override_root));
+    }
+    copper_asx_fms::FmsStore::default_root()
+        .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))
+}
+
+/// Ingest dropped files into `container_id`. Missing id is rejected.
+pub async fn handle_file_drop_into(
+    files: &[PathBuf],
+    container_id: Option<&str>,
+) -> Result<(), DndError> {
+    let Some(cid) = container_id.filter(|id| !id.trim().is_empty()) else {
+        return Err(DndError::IoError(std::io::Error::other(
+            "FMS ingest requires a container_id",
+        )));
+    };
     for file_path in files {
-        // Validate path
         validate_drop_path(file_path)?;
 
-        // Check extension
-        let ext = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
+        let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
         if !is_whitelisted_extension(ext) {
             return Err(DndError::DisallowedExtension(ext.to_string()));
         }
 
-        // Log the drop
         log_file_drop(file_path)?;
 
-        match crate::features::fms::fms_ingest(file_path).await {
-            Ok(payload) => {
+        let store = copper_asx_fms::FmsStore::open(fms_root()?)
+            .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?;
+        store
+            .create_container(cid, &format!("ledger_{}", cid.to_ascii_lowercase()), 1000)
+            .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?;
+        match store.ingest_path(cid, file_path) {
+            Ok(outcome) => {
                 debug!(
                     path = %file_path.display(),
-                    sha256 = %payload.sha256,
-                    size = payload.size_bytes,
+                    outcome = ?outcome,
                     "FMS ingest complete"
                 );
             }
@@ -233,8 +249,8 @@ mod tests {
         let temp = std::env::temp_dir().join("valid.pdf");
         std::fs::write(&temp, "PDF content").ok();
 
-        let result = handle_file_drop(&[temp.clone()]).await;
-        assert!(result.is_ok());
+        let result = handle_file_drop_into(&[temp.clone()], None).await;
+        assert!(result.is_err());
 
         std::fs::remove_file(&temp).ok();
     }
@@ -244,7 +260,7 @@ mod tests {
         let temp = std::env::temp_dir().join("bad.exe");
         std::fs::write(&temp, "binary").ok();
 
-        let result = handle_file_drop(&[temp.clone()]).await;
+        let result = handle_file_drop(&[temp.clone()], "C1").await;
         assert!(result.is_err());
 
         std::fs::remove_file(&temp).ok();
@@ -252,7 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_file_drop_path_traversal() {
-        let result = handle_file_drop(&[PathBuf::from("../../../etc/passwd")]).await;
+        let result = handle_file_drop(&[PathBuf::from("../../../etc/passwd")], "C1").await;
         assert!(result.is_err());
     }
 

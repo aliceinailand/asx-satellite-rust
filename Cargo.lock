@@ -505,6 +505,7 @@ dependencies = [
  "asx-fact",
  "base64 0.23.1",
  "chrono",
+ "copper-asx-fms",
  "copper-botpass",
  "copper-cloud",
  "copper-core",
@@ -544,6 +545,19 @@ dependencies = [
  "webkit6",
  "webster",
  "zstd",
+]
+
+[[package]]
+name = "copper-asx-fms"
+version = "0.8.45"
+dependencies = [
+ "chrono",
+ "directories",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

@@ -29,6 +29,7 @@ copper-import.workspace = true
 copper-shield.workspace = true
 copper-shell-core.workspace = true
 asx-fact.workspace = true
+copper-asx-fms.workspace = true
 # Settings › Passwords › BotPass and `copper botpass pair|status|unpair`.
 copper-botpass.workspace = true
 gtk4.workspace = true
