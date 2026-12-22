@@ -59,16 +59,29 @@ pub fn get_fms_mime(path: &Path) -> String {
     }
 }
 
-/// Handle a file drop (validation, logging, ingest) into a Container.
-pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), DndError> {
-    handle_file_drop_into(files, None).await
+/// Handle a file drop. A Container id is required so membership is recorded.
+pub async fn handle_file_drop(files: &[PathBuf], container_id: &str) -> Result<(), DndError> {
+    handle_file_drop_into(files, Some(container_id)).await
 }
 
-/// Ingest dropped files into `container_id` when provided.
+fn fms_root() -> Result<std::path::PathBuf, DndError> {
+    if let Some(override_root) = std::env::var_os("ASX_FMS_ROOT") {
+        return Ok(std::path::PathBuf::from(override_root));
+    }
+    copper_asx_fms::FmsStore::default_root()
+        .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))
+}
+
+/// Ingest dropped files into `container_id`. Missing id is rejected.
 pub async fn handle_file_drop_into(
     files: &[PathBuf],
     container_id: Option<&str>,
 ) -> Result<(), DndError> {
+    let Some(cid) = container_id.filter(|id| !id.trim().is_empty()) else {
+        return Err(DndError::IoError(std::io::Error::other(
+            "FMS ingest requires a container_id",
+        )));
+    };
     for file_path in files {
         validate_drop_path(file_path)?;
 
@@ -79,28 +92,26 @@ pub async fn handle_file_drop_into(
 
         log_file_drop(file_path)?;
 
-        if let Some(cid) = container_id {
-            let store = copper_asx_fms::FmsStore::open(
-                copper_asx_fms::FmsStore::default_root()
-                    .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?,
-            )
+        let store = copper_asx_fms::FmsStore::open(fms_root()?)
             .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?;
-            match store.ingest_path(cid, file_path) {
-                Ok(outcome) => {
-                    debug!(
-                        path = %file_path.display(),
-                        outcome = ?outcome,
-                        "FMS ingest complete"
-                    );
-                }
-                Err(e) => {
-                    warn!(
-                        path = %file_path.display(),
-                        error = %e,
-                        "FMS ingest failed"
-                    );
-                    return Err(DndError::IoError(std::io::Error::other(e.to_string())));
-                }
+        store
+            .create_container(cid, &format!("ledger_{}", cid.to_ascii_lowercase()), 1000)
+            .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?;
+        match store.ingest_path(cid, file_path) {
+            Ok(outcome) => {
+                debug!(
+                    path = %file_path.display(),
+                    outcome = ?outcome,
+                    "FMS ingest complete"
+                );
+            }
+            Err(e) => {
+                warn!(
+                    path = %file_path.display(),
+                    error = %e,
+                    "FMS ingest failed"
+                );
+                return Err(DndError::IoError(std::io::Error::other(e.to_string())));
             }
         }
     }
@@ -238,8 +249,8 @@ mod tests {
         let temp = std::env::temp_dir().join("valid.pdf");
         std::fs::write(&temp, "PDF content").ok();
 
-        let result = handle_file_drop(&[temp.clone()]).await;
-        assert!(result.is_ok());
+        let result = handle_file_drop_into(&[temp.clone()], None).await;
+        assert!(result.is_err());
 
         std::fs::remove_file(&temp).ok();
     }
@@ -249,7 +260,7 @@ mod tests {
         let temp = std::env::temp_dir().join("bad.exe");
         std::fs::write(&temp, "binary").ok();
 
-        let result = handle_file_drop(&[temp.clone()]).await;
+        let result = handle_file_drop(&[temp.clone()], "C1").await;
         assert!(result.is_err());
 
         std::fs::remove_file(&temp).ok();
@@ -257,7 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_handle_file_drop_path_traversal() {
-        let result = handle_file_drop(&[PathBuf::from("../../../etc/passwd")]).await;
+        let result = handle_file_drop(&[PathBuf::from("../../../etc/passwd")], "C1").await;
         assert!(result.is_err());
     }
 

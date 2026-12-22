@@ -97,12 +97,18 @@ pub struct ContainerRecord {
 }
 
 /// Immutable seal metadata. Payload lives beside this file as `payload`.
+/// Container membership is not stored here: one seal can be referenced by
+/// many Containers. Edges live in each Container's `members.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SealRecord {
     pub sha256: String,
     pub size_bytes: u64,
     pub mime: String,
     pub added_at: String,
+    pub payload_present: bool,
+    /// Provenance only. The original path may move; identity stays the hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// Membership edge: this Container holds a reference to a Library seal.
@@ -233,10 +239,22 @@ impl FmsStore {
         filename: &str,
         bytes: &[u8],
     ) -> Result<IngestOutcome, FmsError> {
+        self.ingest_bytes_from(container_id, filename, bytes, None)
+    }
+
+    /// Ingest raw bytes, recording `path` on the seal as provenance when present.
+    pub fn ingest_bytes_from(
+        &self,
+        container_id: &str,
+        filename: &str,
+        bytes: &[u8],
+        path: Option<&Path>,
+    ) -> Result<IngestOutcome, FmsError> {
         let mut container = self.load_container(container_id)?;
         if container.ops_consumed.saturating_add(INGEST_OPS) > container.ops_ceiling {
             self.append_activity(&serde_json::json!({
                 "ts": rfc3339_now(),
+                "timestamp": rfc3339_now(),
                 "action": "ops_ceiling_reject",
                 "container_id": container_id,
                 "ops_consumed": container.ops_consumed,
@@ -273,9 +291,11 @@ impl FmsStore {
                 true,
             )?;
             self.consume_ops(&mut container)?;
+            self.append_seal_activity(&sha256, "rejected_duplicate", container_id)?;
             self.append_activity(&serde_json::json!({
                 "ts": rfc3339_now(),
-                "action": "kill_at_source",
+                "timestamp": rfc3339_now(),
+                "action": "rejected_duplicate",
                 "classification": Classification::ExactDuplicate.as_str(),
                 "sha256": sha256,
                 "container_id": container_id,
@@ -286,7 +306,8 @@ impl FmsStore {
         }
 
         let (classification, candidate) = self.classify_new(container_id, &filename, bytes)?;
-        self.store_seal(&sha256, bytes, &mime)?;
+        self.store_seal(&sha256, bytes, &mime, path)?;
+        self.append_seal_activity(&sha256, "accepted", container_id)?;
         self.record_filename(&filename, &sha256)?;
 
         if classification.needs_family_confirmation() {
@@ -361,7 +382,38 @@ impl FmsStore {
         }
         let bytes = fs::read(path)?;
         let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-        self.ingest_bytes(container_id, filename, &bytes)
+        self.ingest_bytes_from(container_id, filename, &bytes, Some(path))
+    }
+
+    pub fn load_seal(&self, sha256: &str) -> Result<SealRecord, FmsError> {
+        let raw = fs::read_to_string(self.seal_dir(sha256).join("seal.json"))?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    /// Containers that currently hold a membership edge to this seal.
+    pub fn references(&self, sha256: &str) -> Result<Vec<String>, FmsError> {
+        let mut out = Vec::new();
+        let dir = self.root.join("containers");
+        if !dir.exists() {
+            return Ok(out);
+        }
+        for ent in fs::read_dir(dir)? {
+            let ent = ent?;
+            let container_id = ent.file_name().to_string_lossy().to_string();
+            if self
+                .memberships(&container_id)?
+                .iter()
+                .any(|edge| edge.sha256 == sha256)
+            {
+                out.push(container_id);
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    pub fn seal_activity_entries(&self, sha256: &str) -> Result<Vec<serde_json::Value>, FmsError> {
+        read_jsonl(&self.seal_dir(sha256).join("activity.jsonl"))
     }
 
     /// Confirm a pending family link. Does nothing unless a proposal exists.
@@ -528,7 +580,13 @@ impl FmsStore {
         Ok((Classification::New, None))
     }
 
-    fn store_seal(&self, sha256: &str, bytes: &[u8], mime: &str) -> Result<(), FmsError> {
+    fn store_seal(
+        &self,
+        sha256: &str,
+        bytes: &[u8],
+        mime: &str,
+        path: Option<&Path>,
+    ) -> Result<(), FmsError> {
         let dir = self.seal_dir(sha256);
         if dir.join("payload").exists() {
             return Err(FmsError::SealExists(sha256.to_string()));
@@ -552,9 +610,27 @@ impl FmsStore {
             size_bytes: bytes.len() as u64,
             mime: mime.to_string(),
             added_at: rfc3339_now(),
+            payload_present: true,
+            path: path.map(|p| p.to_string_lossy().into_owned()),
         };
         write_json_atomic(&seal_path, &record)?;
         Ok(())
+    }
+
+    fn append_seal_activity(
+        &self,
+        sha256: &str,
+        action: &str,
+        container_id: &str,
+    ) -> Result<(), FmsError> {
+        append_jsonl(
+            &self.seal_dir(sha256).join("activity.jsonl"),
+            &serde_json::json!({
+                "timestamp": rfc3339_now(),
+                "action": action,
+                "container_id": container_id,
+            }),
+        )
     }
 
     fn verify_reconstruct(&self, sha256: &str) -> Result<(), FmsError> {
@@ -982,8 +1058,22 @@ mod tests {
         assert_eq!(c2.len(), 1);
         assert_eq!(c2[0].sha256, sha256_hex(bytes));
         let activity = fs::read_to_string(store.activity_path()).unwrap();
-        assert!(activity.contains("kill_at_source"));
+        assert!(activity.contains("rejected_duplicate"));
         assert!(activity.contains("EXACT_DUPLICATE"));
+        let sha = sha256_hex(bytes);
+        let seal_log = store.seal_activity_entries(&sha).unwrap();
+        assert_eq!(seal_log[0]["action"], "accepted");
+        assert_eq!(seal_log[0]["container_id"], "C1");
+        assert_eq!(seal_log[1]["action"], "rejected_duplicate");
+        assert_eq!(seal_log[1]["container_id"], "C2");
+        let refs = store.references(&sha).unwrap();
+        assert_eq!(refs, vec!["C1".to_string(), "C2".to_string()]);
+        let seal = store.load_seal(&sha).unwrap();
+        assert!(seal.payload_present);
+        assert!(seal.path.is_none());
+        let seal_json =
+            fs::read_to_string(store.root().join("seals").join(&sha).join("seal.json")).unwrap();
+        assert!(!seal_json.contains("space_id"));
     }
 
     #[test]
@@ -1105,6 +1195,53 @@ mod tests {
         store.ingest_bytes("C1", "y.bin", bytes).unwrap();
         let after = fs::read_to_string(&seal_json).unwrap();
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn seal_json_has_required_fields_and_path_provenance() {
+        let (dir, store) = store();
+        container(&store, "C1");
+        let path = dir.path().join("brief.txt");
+        fs::write(&path, b"brief body").unwrap();
+        store.ingest_path("C1", &path).unwrap();
+        let sha = sha256_hex(b"brief body");
+        let seal = store.load_seal(&sha).unwrap();
+        assert_eq!(seal.sha256, sha);
+        assert_eq!(seal.size_bytes, 10);
+        assert_eq!(seal.mime, "text/plain");
+        assert!(!seal.added_at.is_empty());
+        assert!(seal.payload_present);
+        assert_eq!(seal.path.as_deref(), Some(path.to_string_lossy().as_ref()));
+        let reconstructed = store.reconstruct(&sha).unwrap();
+        assert_eq!(reconstructed.len() as u64, seal.size_bytes);
+        let log = store.seal_activity_entries(&sha).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0]["action"], "accepted");
+        assert_eq!(log[0]["container_id"], "C1");
+    }
+
+    #[test]
+    fn two_containers_share_one_payload_without_overwriting_seal() {
+        let (_dir, store) = store();
+        container(&store, "ct_0042");
+        container(&store, "ct_0043");
+        let bytes = b"shared payload";
+        store.ingest_bytes("ct_0042", "a.txt", bytes).unwrap();
+        let sha = sha256_hex(bytes);
+        let seal_before =
+            fs::read_to_string(store.root().join("seals").join(&sha).join("seal.json")).unwrap();
+        store.ingest_bytes("ct_0043", "b.txt", bytes).unwrap();
+        let seal_after =
+            fs::read_to_string(store.root().join("seals").join(&sha).join("seal.json")).unwrap();
+        assert_eq!(seal_before, seal_after, "seal.json is immutable");
+        assert_eq!(store.seal_count().unwrap(), 1);
+        assert_eq!(store.reconstruct(&sha).unwrap(), bytes);
+        assert_eq!(
+            store.references(&sha).unwrap(),
+            vec!["ct_0042".to_string(), "ct_0043".to_string()]
+        );
+        assert_eq!(store.memberships("ct_0042").unwrap()[0].sha256, sha);
+        assert_eq!(store.memberships("ct_0043").unwrap()[0].sha256, sha);
     }
 
     #[test]
