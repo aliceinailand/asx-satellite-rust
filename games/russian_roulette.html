@@ -1,0 +1,151 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Russian Roulette</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d0f12;color:#c8c4b8;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-align:center;padding:1rem;min-height:100vh}
+a{color:#8af}h1{font-size:1.35rem;font-weight:600;letter-spacing:.08em;margin:.4rem 0 .2rem}
+.sub{opacity:.7;font-size:.85rem;margin:0 0 1rem}
+#stage{position:relative;width:min(320px,90vw);margin:0 auto 1rem}
+#cylinder{width:180px;height:180px;margin:1rem auto;border-radius:50%;border:3px solid #3a3f4a;background:radial-gradient(circle at 50% 50%,#1a1e26 0%,#12151b 70%);position:relative;transition:transform .9s cubic-bezier(.2,.8,.2,1);box-shadow:inset 0 0 24px #000,0 0 0 1px #2a2f3a}
+.chamber{position:absolute;width:28px;height:28px;border-radius:50%;border:2px solid #555;background:#1c2129;top:50%;left:50%;margin:-14px 0 0 -14px;transform:rotate(var(--a)) translateY(-62px) rotate(calc(-1*var(--a)))}
+.chamber.live{background:#6b2a2a;border-color:#a44;box-shadow:0 0 8px #802}
+.chamber.empty{background:#222;border-color:#444}
+#gun{font-size:2.4rem;line-height:1;margin:.5rem 0;letter-spacing:-.1em;user-select:none}
+#status{min-height:1.4em;margin:.5rem 0;color:#9ab}
+#streak{font-size:.85rem;opacity:.75;margin-bottom:.8rem}
+button{margin:.3rem;padding:.55rem 1.1rem;border-radius:4px;border:1px solid #3a3f4a;background:#1c2129;color:#c8c4b8;cursor:pointer;font-family:inherit;letter-spacing:.06em;font-size:.9rem}
+button:hover{background:#272d38}button:disabled{opacity:.35;cursor:default}
+#bang{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(40,0,0,.88);z-index:9;font-size:4rem;font-weight:700;color:#f44;letter-spacing:.2em;text-shadow:0 0 24px #800}
+#bang.show{display:flex;animation:flash .15s steps(2) 3}
+@keyframes flash{50%{opacity:.4}}
+.figure{display:inline-block;margin:0 .4rem;vertical-align:middle}
+.figure .head{width:18px;height:18px;border:2px solid #888;border-radius:50%;margin:0 auto}
+.figure .body{width:2px;height:28px;background:#888;margin:2px auto 0}
+.figure .arms{width:36px;height:2px;background:#888;margin:-22px auto 0}
+.figure .legs{width:20px;height:18px;border:2px solid #888;border-top:0;margin:8px auto 0;border-radius:0 0 4px 4px}
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p>
+<h1>RUSSIAN ROULETTE</h1>
+<p class="sub">Six chambers · one round · spin, then fire. Simulated — no gore.</p>
+<div class="figure" aria-hidden="true"><div class="head"></div><div class="arms"></div><div class="body"></div><div class="legs"></div></div>
+<div id="gun">═╤═</div>
+<div id="stage">
+  <div id="cylinder"></div>
+</div>
+<p id="status">Load a round, then SPIN.</p>
+<p id="streak">Survival streak: 0 · Best: 0</p>
+<div>
+  <button type="button" id="spin">SPIN</button>
+  <button type="button" id="fire" disabled>FIRE</button>
+  <button type="button" id="reset">RESET</button>
+</div>
+<div id="bang">BANG</div>
+<script>
+(function(){
+  const N=6;
+  let live=-1, chamber=0, spun=false, dead=false, streak=0, best=0, rot=0;
+  const cyl=document.getElementById('cylinder');
+  const status=document.getElementById('status');
+  const streakEl=document.getElementById('streak');
+  const bang=document.getElementById('bang');
+  const btnSpin=document.getElementById('spin');
+  const btnFire=document.getElementById('fire');
+  let actx=null;
+
+  function loadSaved(){
+    try{
+      const s=(typeof loadState==='function'?loadState():null)||(window.__COPPER_STATE__||null);
+      if(s&&typeof s.best==='number')best=s.best|0;
+      if(s&&typeof s.streak==='number')streak=s.streak|0;
+    }catch(e){}
+  }
+  function persist(){
+    try{if(typeof saveState==='function')saveState({best:best,streak:streak});}catch(e){}
+  }
+  function ensureAudio(){
+    if(!actx){try{actx=new(window.AudioContext||window.webkitAudioContext)();}catch(e){return null;}}
+    if(actx.state==='suspended')actx.resume();
+    return actx;
+  }
+  function tone(freq,dur,type,vol){
+    const c=ensureAudio();if(!c)return;
+    const o=c.createOscillator(),g=c.createGain();
+    o.type=type||'square';o.frequency.value=freq;
+    g.gain.value=vol||0.08;g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+dur);
+    o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+dur);
+  }
+  function sfx(kind){
+    if(kind==='click')tone(180,0.04,'square',0.06);
+    else if(kind==='clack'){tone(90,0.08,'triangle',0.1);tone(220,0.05,'square',0.04);}
+    else if(kind==='bang'){tone(55,0.35,'sawtooth',0.2);tone(120,0.2,'square',0.12);}
+  }
+  function buildChambers(){
+    cyl.innerHTML='';
+    for(let i=0;i<N;i++){
+      const d=document.createElement('div');
+      d.className='chamber'+(i===live?' live':' empty');
+      d.style.setProperty('--a',(i*60)+'deg');
+      cyl.appendChild(d);
+    }
+  }
+  function updateStreak(){
+    streakEl.textContent='Survival streak: '+streak+' · Best: '+best;
+  }
+  function loadRound(){
+    live=Math.floor(Math.random()*N);
+    chamber=0;spun=false;dead=false;
+    rot=0;cyl.style.transform='rotate(0deg)';
+    buildChambers();
+    status.textContent='Round loaded. SPIN the cylinder.';
+    btnSpin.disabled=false;btnFire.disabled=true;
+    bang.classList.remove('show');
+  }
+  function spin(){
+    if(dead)return;
+    ensureAudio();
+    const turns=3+Math.floor(Math.random()*4);
+    const land=Math.floor(Math.random()*N);
+    chamber=land;
+    rot+=turns*360+land*60;
+    cyl.style.transform='rotate('+rot+'deg)';
+    spun=true;btnFire.disabled=false;btnSpin.disabled=true;
+    status.textContent='Cylinder spun. FIRE when ready.';
+    sfx('clack');
+  }
+  function fire(){
+    if(!spun||dead)return;
+    ensureAudio();
+    if(chamber===live){
+      dead=true;sfx('bang');bang.classList.add('show');
+      status.textContent='BANG — you did not survive.';
+      streak=0;persist();updateStreak();
+      btnFire.disabled=true;btnSpin.disabled=true;
+      setTimeout(function(){bang.classList.remove('show');},900);
+    }else{
+      sfx('click');
+      streak++;if(streak>best){best=streak;persist();}else persist();
+      updateStreak();
+      chamber=(chamber+1)%N;
+      status.textContent='Click. Empty chamber. FIRE again or RESET.';
+      btnSpin.disabled=false;
+    }
+  }
+  document.getElementById('spin').onclick=spin;
+  document.getElementById('fire').onclick=fire;
+  document.getElementById('reset').onclick=function(){loadRound();};
+  loadSaved();updateStreak();loadRound();
+})();
+</script></body></html>

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Paint — ASX Satellite</title>
+<style>
+:root { --bg:#12141a; --fg:#e8e6e1; --muted:#9a968c; --card:#1c1f28; --line:#2a2e3a; --accent:#c4a35a; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; }
+.top { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; padding:.55rem .75rem; border-bottom:1px solid var(--line); background:var(--card); min-height:48px; }
+.top a { color:var(--accent); margin-right:.35rem; }
+.top button, .top select, .top input[type="color"] {
+  appearance:none; border:1px solid var(--line); background:var(--bg); color:var(--fg);
+  border-radius:6px; padding:.3rem .5rem; font:inherit; cursor:pointer; height:32px;
+}
+.top button.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+.wrap { padding:1rem; display:flex; justify-content:center; }
+#c {
+  max-width:100%; background:#fff; border:1px solid var(--line); border-radius:4px;
+  cursor:crosshair; background-image:radial-gradient(#ddd 1px, transparent 1px);
+  background-size:10px 10px; touch-action:none;
+}
+.layers { display:flex; gap:.5rem; align-items:center; color:var(--muted); font-size:.8rem; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a>
+  <strong>Paint</strong>
+  <button type="button" class="on" data-tool="brush" id="t-brush">Brush</button>
+  <button type="button" data-tool="eraser" id="t-eraser">Eraser</button>
+  <button type="button" data-tool="line">Line</button>
+  <button type="button" data-tool="rect">Rect</button>
+  <button type="button" data-tool="ellipse">Ellipse</button>
+  <button type="button" data-tool="text">Text</button>
+  <label>Size <select id="size"><option>1</option><option selected>5</option><option>10</option><option>20</option><option>50</option></select></label>
+  <input type="color" id="color" value="#111111" aria-label="Color"/>
+  <button type="button" id="undo">Undo</button>
+  <button type="button" id="redo">Redo</button>
+  <button type="button" id="clear">Clear</button>
+  <button type="button" id="png">SAVE PNG</button>
+  <button type="button" id="json">SAVE JSON</button>
+  <label class="layers"><input type="file" id="load" accept=".json,application/json" hidden/> <button type="button" id="load-btn">LOAD</button></label>
+  <span class="layers">
+    Layer:
+    <label><input type="radio" name="layer" value="0" checked/> BG</label>
+    <label><input type="radio" name="layer" value="1"/> Draw</label>
+    <label><input type="radio" name="layer" value="2"/> Anno</label>
+    <label><input type="checkbox" id="v0" checked/> show0</label>
+    <label><input type="checkbox" id="v1" checked/> show1</label>
+    <label><input type="checkbox" id="v2" checked/> show2</label>
+  </span>
+</div>
+<div class="wrap"><canvas id="c" width="800" height="600" aria-label="Paint canvas"></canvas></div>
+<script>
+window.addEventListener('error', function(e) {
+  if (e.target && e.target.tagName === 'SCRIPT' && e.target.src && e.target.src.includes('cdnjs')) {
+    var local = e.target.src.replace('https://cdnjs.cloudflare.com/ajax/libs', '/local/lib');
+    var fb = document.createElement('script'); fb.src = local; e.target.parentNode.replaceChild(fb, e.target);
+  }
+}, true);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+<script>
+const KEY = 'asx_paint_v1';
+const canvas = new fabric.Canvas('c', { isDrawingMode: true, backgroundColor: '#ffffff' });
+let tool = 'brush';
+let history = [];
+let redoStack = [];
+let lock = false;
+
+function activeLayer() {
+  return parseInt(document.querySelector('input[name="layer"]:checked').value, 10);
+}
+function pushHist() {
+  if (lock) return;
+  history.push(JSON.stringify(canvas.toJSON(['selectable','evented'])));
+  if (history.length > 50) history.shift();
+  redoStack = [];
+}
+function applyVis() {
+  canvas.getObjects().forEach(o => {
+    const L = o.asxLayer == null ? 1 : o.asxLayer;
+    o.visible = document.getElementById('v' + L).checked;
+  });
+  canvas.requestRenderAll();
+}
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('.top button[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  canvas.isDrawingMode = (t === 'brush' || t === 'eraser');
+  if (t === 'brush') {
+    canvas.freeDrawingBrush = new fabric.PencilBrush(canvas);
+    canvas.freeDrawingBrush.color = document.getElementById('color').value;
+    canvas.freeDrawingBrush.width = parseInt(document.getElementById('size').value, 10);
+  } else if (t === 'eraser') {
+    canvas.freeDrawingBrush = new fabric.PencilBrush(canvas);
+    canvas.freeDrawingBrush.color = '#ffffff';
+    canvas.freeDrawingBrush.width = parseInt(document.getElementById('size').value, 10);
+  }
+}
+
+document.querySelectorAll('.top button[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+document.getElementById('size').onchange = () => setTool(tool);
+document.getElementById('color').oninput = () => setTool(tool);
+['v0','v1','v2'].forEach(id => document.getElementById(id).onchange = applyVis);
+
+let shape = null, start = null;
+canvas.on('mouse:down', (opt) => {
+  if (tool === 'brush' || tool === 'eraser') return;
+  const p = canvas.getPointer(opt.e);
+  start = p;
+  const col = document.getElementById('color').value;
+  const L = activeLayer();
+  if (tool === 'text') {
+    const t = new fabric.IText('Text', { left:p.x, top:p.y, fill:col, fontSize:20, asxLayer:L });
+    canvas.add(t); canvas.setActiveObject(t); pushHist(); persist(); return;
+  }
+  if (tool === 'line') shape = new fabric.Line([p.x,p.y,p.x,p.y], { stroke:col, strokeWidth:parseInt(document.getElementById('size').value,10), asxLayer:L });
+  if (tool === 'rect') shape = new fabric.Rect({ left:p.x, top:p.y, width:1, height:1, fill:'transparent', stroke:col, strokeWidth:2, asxLayer:L });
+  if (tool === 'ellipse') shape = new fabric.Ellipse({ left:p.x, top:p.y, rx:1, ry:1, fill:'transparent', stroke:col, strokeWidth:2, asxLayer:L });
+  if (shape) canvas.add(shape);
+});
+canvas.on('mouse:move', (opt) => {
+  if (!shape || !start) return;
+  const p = canvas.getPointer(opt.e);
+  if (tool === 'line') { shape.set({ x2:p.x, y2:p.y }); }
+  if (tool === 'rect') { shape.set({ width:Math.abs(p.x-start.x), height:Math.abs(p.y-start.y), left:Math.min(p.x,start.x), top:Math.min(p.y,start.y) }); }
+  if (tool === 'ellipse') {
+    shape.set({ rx:Math.abs(p.x-start.x)/2, ry:Math.abs(p.y-start.y)/2, left:Math.min(p.x,start.x), top:Math.min(p.y,start.y) });
+  }
+  canvas.requestRenderAll();
+});
+canvas.on('mouse:up', () => {
+  if (shape) { shape = null; start = null; pushHist(); persist(); }
+});
+canvas.on('path:created', (e) => {
+  e.path.asxLayer = activeLayer();
+  pushHist(); persist();
+});
+
+document.getElementById('undo').onclick = () => {
+  if (history.length < 2) return;
+  redoStack.push(history.pop());
+  lock = true;
+  canvas.loadFromJSON(history[history.length-1], () => { lock=false; applyVis(); canvas.requestRenderAll(); });
+};
+document.getElementById('redo').onclick = () => {
+  if (!redoStack.length) return;
+  const j = redoStack.pop(); history.push(j);
+  lock = true;
+  canvas.loadFromJSON(j, () => { lock=false; applyVis(); canvas.requestRenderAll(); });
+};
+document.getElementById('clear').onclick = () => {
+  if (!confirm('Clear canvas?')) return;
+  canvas.clear(); canvas.backgroundColor = '#ffffff'; pushHist(); persist();
+};
+document.getElementById('png').onclick = () => {
+  const a = document.createElement('a'); a.href = canvas.toDataURL({ format:'png' }); a.download = 'paint.png'; a.click();
+};
+document.getElementById('json').onclick = () => {
+  const blob = new Blob([JSON.stringify(canvas.toJSON(['asxLayer']))], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'paint.json'; a.click();
+};
+document.getElementById('load-btn').onclick = () => document.getElementById('load').click();
+document.getElementById('load').onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { lock=true; canvas.loadFromJSON(r.result, () => { lock=false; pushHist(); applyVis(); persist(); }); };
+  r.readAsText(f);
+};
+
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(canvas.toJSON(['asxLayer']))); } catch(_){} }
+setInterval(persist, 30000);
+
+const saved = localStorage.getItem(KEY);
+if (saved) {
+  lock = true;
+  canvas.loadFromJSON(saved, () => { lock=false; pushHist(); applyVis(); });
+} else {
+  pushHist();
+}
+setTool('brush');
+</script>
+</body>
+</html>

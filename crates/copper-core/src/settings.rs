@@ -41,6 +41,8 @@ pub mod keys {
     pub const SPACES_SWIPE: &str = "spaces.swipe";
     /// Put idle tabs to sleep. Default true.
     pub const TABS_SLEEP: &str = "tabs.sleep";
+    /// Select a newly opened tab. Default true.
+    pub const TABS_FOCUS_ON_OPEN: &str = "tabs.focus_on_open";
     /// Seconds before an idle tab sleeps (0/absent = 1800).
     pub const SLEEP_AFTER: &str = "sleep.after";
     /// How many pages stay loaded however long they are left (0/absent:
@@ -80,8 +82,12 @@ pub mod keys {
     /// Read to Me speaking rate multiplier. `1.0` = normal. Typical range `0.5`–`2.0`.
     pub const TTS_SPEED: &str = "tts.speed";
     /// When true, only one Alison Scorpion Satellite process; a second launch
-    /// focuses the existing window (GApplication unique). Default false.
+    /// focuses the existing window (GApplication unique). Legacy — prefer
+    /// [`ALLOW_MULTIPLE_INSTANCES`] (inverse). Default when unset: single instance.
     pub const SINGLE_INSTANCE: &str = "app.single_instance";
+    /// When true, multiple Satellite processes may run; Settings shows New window.
+    /// Default false (single instance, focus + URL handoff).
+    pub const ALLOW_MULTIPLE_INSTANCES: &str = "app.allow_multiple_instances";
     /// `h12` | `h24` | `h48` | `never`. Default `h24`.
     pub const SECTIONS_ARCHIVE: &str = "sections.archive";
     /// `zoom.<host>`: a site's zoom (number; absent = 100%; Mac
@@ -174,6 +180,9 @@ pub mod keys {
     /// Show the header a11y/tool strip (Aa | tools) as a group. Per-icon
     /// visibility lives in accessibility.json (`strip.*`).
     pub const FEATURE_A11Y_HEADER_STRIP: &str = "features.a11y_header_strip";
+    /// Right-edge page scroll strip (Home / Page Up / Page Down / End). Default on.
+    /// Styling stays dark ASX chrome even in light theme.
+    pub const A11Y_PAGE_SCROLL_STRIP: &str = "a11y.page_scroll_strip";
     /// Crash report consent: `ask` (default) | `always` | `never`.
     /// Local reports always save; network submit only when Ask→Submit or Always.
     pub const CRASH_REPORTS_MODE: &str = "crash_reports.mode";
@@ -190,6 +199,10 @@ pub mod keys {
     pub const UI_READING_DIRECTION: &str = "ui.reading_direction";
     /// BCP-47 language code for on-demand UI pack (`en`, `ar`, …).
     pub const UI_LANGUAGE_PACK: &str = "ui.language_pack";
+    /// Show GTK tooltips on chrome controls (aria-labels stay on). Default true.
+    pub const UI_TOOLTIPS: &str = "ui.tooltips";
+    /// Ordered header Aa-strip button ids (JSON string array). Mirror of accessibility.json.
+    pub const A11Y_STRIP_LAYOUT: &str = "a11y.strip_layout";
     /// Experimental: force `document.documentElement.dir=rtl` on web pages.
     pub const FLAGS_FORCE_PAGE_RTL: &str = "flags.force_page_rtl";
 }
@@ -456,6 +469,17 @@ impl Settings {
         }
     }
 
+    /// Settings › “Allow multiple instances” (default off → single instance).
+    pub fn allow_multiple_instances(&self) -> bool {
+        if self.values.contains_key(keys::ALLOW_MULTIPLE_INSTANCES) {
+            return self.bool_or(keys::ALLOW_MULTIPLE_INSTANCES, false);
+        }
+        if self.values.contains_key(keys::SINGLE_INSTANCE) {
+            return !self.bool_or(keys::SINGLE_INSTANCE, false);
+        }
+        false
+    }
+
     /// A bool, or `default`. Accepts `"true"`/`"false"` strings and 0/1 too.
     pub fn bool_or(&self, key: &str, default: bool) -> bool {
         match self.values.get(key) {
@@ -546,6 +570,14 @@ impl Settings {
     }
     pub fn set_sleeps_tabs(&mut self, on: bool) {
         self.set(keys::TABS_SLEEP, on);
+    }
+
+    /// Newly opened tabs take focus (default true).
+    pub fn focus_tabs_on_open(&self) -> bool {
+        self.bool_or(keys::TABS_FOCUS_ON_OPEN, true)
+    }
+    pub fn set_focus_tabs_on_open(&mut self, on: bool) {
+        self.set(keys::TABS_FOCUS_ON_OPEN, on);
     }
 
     /// Seconds before an idle tab sleeps (default 30 minutes).
@@ -826,6 +858,35 @@ pub fn filter_cloud_values(values: &BTreeMap<String, String>) -> BTreeMap<String
         })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
+}
+
+/// Read `settings.json` before GTK starts. Default **false** (single instance).
+pub fn peek_allow_multiple_instances() -> bool {
+    let path = crate::store::Paths::from_env().config.join("settings.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    let Some(obj) = v.as_object() else {
+        return false;
+    };
+    if let Some(b) = json_bool(obj.get(keys::ALLOW_MULTIPLE_INSTANCES)) {
+        return b;
+    }
+    if let Some(b) = json_bool(obj.get(keys::SINGLE_INSTANCE)) {
+        return !b;
+    }
+    false
+}
+
+fn json_bool(v: Option<&Value>) -> Option<bool> {
+    match v? {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) if s == "true" || s == "false" => Some(s == "true"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

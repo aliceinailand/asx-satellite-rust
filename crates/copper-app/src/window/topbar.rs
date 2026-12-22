@@ -1,8 +1,8 @@
 //! Tabs across the top: the title bar *is* the row of tabs (Mac:
-//! `TabBar.swift`) — Nav (Home / history / print / zoom / tab tools),
+//! `TabBar.swift`) — Nav (Home / history / reload / tab tools; Print is on the foot),
 //! the space, pinned marks, then the tabs sharing the width, the live one
-//! on a paper pill. Group stays after the tab strip. Session
-//! timer live on the column foot (right of the scorpion).
+//! on a paper pill. Group stays after the tab strip. Container load time
+//! sits on the container home label.
 //!
 //! No horizontal scrollbar, ever: tabs shrink to their mark when the row is
 //! crowded, and when even marks do not fit, the ones furthest from the
@@ -111,9 +111,9 @@ impl TopBar {
         dashboard.add_css_class("foot-button");
         dashboard.add_css_class("flat");
         dashboard.set_valign(gtk::Align::Center);
-        dashboard.set_tooltip_text(Some("Dashboard — asx://overview"));
+        dashboard.set_tooltip_text(Some("Dashboard — asx://dashboard"));
         dashboard.update_property(&[gtk::accessible::Property::Label("Dashboard")]);
-        dashboard.set_action_name(Some("win.home"));
+        dashboard.set_action_name(Some("win.dashboard"));
         bar.append(&crate::features::door(shell));
         bar.append(&restart);
         bar.append(&dashboard);
@@ -188,6 +188,8 @@ impl TopBar {
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
         name.set_max_width_chars(16);
         row.append(&name);
+        crate::window::note_container_loaded(&sp.id);
+        row.append(&crate::window::container_uptime_label(shell));
         let button = gtk::Button::new();
         button.add_css_class("top-space");
         button.set_child(Some(&row));

@@ -175,8 +175,8 @@ async fn run(shell: &Shell) -> Vec<String> {
         .map(|t| t.url.clone())
         .unwrap_or_default();
     r.check(
-        url == "copper://canvas/personal",
-        "the canvas tab's address is copper://canvas/personal",
+        url == "copper://canvas" || url == "copper://canvas/personal",
+        "the canvas tab's address is copper://canvas",
     );
     let ops = json!([
         {"op": "add", "shape": {"type": "frame", "id": "f1", "x": -40, "y": -60, "w": 760, "h": 360, "title": "Linux self-test"}},

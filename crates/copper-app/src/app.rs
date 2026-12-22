@@ -120,23 +120,9 @@ pub fn restart(shell: &Shell) {
     shell.app().quit();
 }
 
-/// Peek `app.single_instance` from settings.json before GApplication starts.
-/// Default false → multiple instances allowed (current behavior).
+/// Single process unless Settings › “Allow multiple instances” is on (default off).
 fn settings_want_single_instance() -> bool {
-    let path = copper_core::store::Paths::from_env()
-        .config
-        .join("settings.json");
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return false;
-    };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    match v.get(copper_core::settings::keys::SINGLE_INSTANCE) {
-        Some(serde_json::Value::Bool(b)) => *b,
-        Some(serde_json::Value::String(s)) => s == "true",
-        _ => false,
-    }
+    !copper_core::settings::peek_allow_multiple_instances()
 }
 
 pub fn run(opts: Options) -> ExitCode {
@@ -158,8 +144,8 @@ pub fn run(opts: Options) -> ExitCode {
     let world = std::env::var("COPPER_WORLD").is_ok_and(|w| !w.trim().is_empty());
     let mut flags =
         gio::ApplicationFlags::HANDLES_COMMAND_LINE | gio::ApplicationFlags::HANDLES_OPEN;
-    // Scripted / COPPER_WORLD / headless always allow parallel. Otherwise honor
-    // Settings › "Allow only single instance" (default off → NON_UNIQUE).
+    // Scripted / COPPER_WORLD / headless always allow parallel. Otherwise single
+    // instance by default (focus existing + URL handoff via GApplication).
     let single = !opts.scripted() && !world && !opts.headless && settings_want_single_instance();
     if !single {
 
@@ -172,6 +158,8 @@ pub fn run(opts: Options) -> ExitCode {
     app.connect_startup(|_| {
         // After GTK init: window switcher / dialogs use Alison Scorpion mark.
         gtk4::Window::set_default_icon_name(crate::APP_ID);
+        // Face-local symbolic icons (unique names; e.g. Extract Links broken chain).
+        crate::icons::install();
         // Style Guide v2 (Cosmic / Light / White tokens; zero brand-orange).
         crate::style::load_asx_palette();
         // GTK4 CSD titlebar CSS (pure GTK4 syntax, fixes parse errors in asx-palette.css).
@@ -268,14 +256,10 @@ fn activate(app: &adw::Application, opts: Options) {
                     crate::features::asx_splash::update_progress(s, pct);
                 }
             });
-            // Warm DNS for restored/open hosts while the splash still holds.
+            // Optional DNS Warm (default on): active tab only while splash holds.
+            // Background restored tabs stay cold until clicked (Startup Hibernation).
             if splash.is_some() {
-                let urls: Vec<String> = shell
-                    .browser()
-                    .all_tabs()
-                    .map(|t| t.url.clone())
-                    .collect();
-                crate::features::asx_speculative::warm_dns_for_urls(&shell, &urls);
+                crate::features::asx_speculative::warm_dns_active_tab(&shell);
                 if let Some(ref s) = splash {
                     crate::features::asx_splash::update_progress(s, 92.0);
                 }

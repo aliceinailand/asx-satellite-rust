@@ -325,8 +325,7 @@ impl ConstructPanel {
                     .filter(|u| u.starts_with("asx://"))
             });
             if let Some(url) = url {
-                s.open(&url, copper_shell_core::OpenTab::default());
-                s.toast("Opened");
+                asx_chrome::show_asx_in_active(&s, &url);
             }
         });
 
@@ -367,8 +366,7 @@ impl ConstructPanel {
                     .map(|r| r.widget_name().to_string())
                     .filter(|u| u.starts_with("asx://"))
                 {
-                    s.open(&url, copper_shell_core::OpenTab::default());
-                    s.toast("Opened in a new tab");
+                    asx_chrome::show_asx_in_active(&s, &url);
                     return;
                 }
             }
@@ -376,8 +374,12 @@ impl ConstructPanel {
                 s.toast("Nothing to open yet");
                 return;
             };
-            s.open(&url, copper_shell_core::OpenTab::default());
-            s.toast("Opened in a new tab");
+            if url.starts_with("asx://") {
+                asx_chrome::show_asx_in_active(&s, &url);
+            } else {
+                s.open(&url, copper_shell_core::OpenTab::default());
+                s.toast("Opened in a new tab");
+            }
         });
 
         let weak = shell.downgrade();

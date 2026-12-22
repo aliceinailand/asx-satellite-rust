@@ -1,0 +1,57 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Letter Mix</title>
+<style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center;padding:1rem}
+#letters{font-size:2rem;letter-spacing:.35rem;margin:1rem 0;font-weight:600}
+input{font-size:1.2rem;padding:.45rem .6rem;border-radius:8px;border:1px solid #2a2f3a;background:#1c1f28;color:#e8e6e1}
+button,.btn{margin:.35rem;padding:.5rem 1rem;border-radius:8px;border:1px solid #2a2f3a;background:#2a3140;color:#e8e6e1;cursor:pointer}
+a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p>
+<h1>Letter Mix</h1>
+<p>Jumble-style: unscramble the letters (newspaper puzzle — not affiliated with any syndicate).</p>
+<p id="hint" class="mono"></p>
+<div id="letters"></div>
+<input id="guess" type="text" placeholder="Your word" autocomplete="off" />
+<div><button type="button" id="check">Check</button> <button type="button" id="shuffle">Shuffle</button> <button type="button" id="new">New word</button></div>
+<p id="msg"></p>
+<script>
+const POOL=[
+  {w:'satellite',h:'Orbiting craft or ASX face name'},
+  {w:'anagram',h:'Rearranging letters'},
+  {w:'browser',h:'What you are using'},
+  {w:'scorpion',h:'Codex mascot'},
+  {w:'letters',h:'What you mix'},
+  {w:'offline',h:'Games pack works without net'},
+  {w:'construct',h:'ASX chrome pages'},
+  {w:'research',h:'Record-first work'}
+];
+function shuffle(s){const a=s.split('');for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a.join('');}
+let cur=POOL[Math.floor(Math.random()*POOL.length)],scramble=shuffle(cur.w);
+function draw(){
+  while(scramble===cur.w)scramble=shuffle(cur.w);
+  document.getElementById('letters').textContent=scramble.toUpperCase();
+  document.getElementById('hint').textContent='Hint: '+cur.h;
+  document.getElementById('guess').value='';
+  document.getElementById('msg').textContent='';
+}
+document.getElementById('check').onclick=function(){
+  const g=document.getElementById('guess').value.trim().toLowerCase();
+  document.getElementById('msg').textContent=g===cur.w?'Correct!':'Not yet — try again.';
+};
+document.getElementById('shuffle').onclick=function(){scramble=shuffle(cur.w);document.getElementById('letters').textContent=scramble.toUpperCase();};
+document.getElementById('new').onclick=function(){cur=POOL[Math.floor(Math.random()*POOL.length)];draw();};
+draw();
+</script></body></html>

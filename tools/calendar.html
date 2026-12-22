@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Calendar — ASX Satellite</title>
+<style>
+:root {
+  --bg: #12141a; --fg: #e8e6e1; --muted: #9a968c;
+  --card: #1c1f28; --line: #2a2e3a; --accent: #c4a35a; --ok: #6aa84f;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg:#f4f1ea; --fg:#1a1a1a; --muted:#5c584f; --card:#fff; --line:#d9d4c8; --accent:#8a6d2b; }
+}
+* { box-sizing: border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; }
+main { max-width:28rem; margin:0 auto; padding:1.5rem 1rem 2.5rem; }
+a { color:var(--accent); }
+h1 { font-size:1.35rem; margin:0 0 .25rem; }
+.lead { color:var(--muted); margin:0 0 1rem; font-size:.9rem; }
+.bar { display:flex; gap:.5rem; align-items:center; margin-bottom:.75rem; }
+.bar button, .add button {
+  appearance:none; border:1px solid var(--line); background:var(--card); color:var(--fg);
+  border-radius:6px; padding:.4rem .7rem; font:inherit; cursor:pointer;
+}
+.bar button.primary, .add button.primary { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 20%, var(--card)); }
+.bar .title { flex:1; text-align:center; font-weight:600; }
+.grid { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; }
+.dow { text-align:center; font-size:.7rem; color:var(--muted); padding:.25rem 0; }
+.day {
+  aspect-ratio:1; border:1px solid var(--line); border-radius:6px; background:var(--card);
+  padding:4px; cursor:pointer; display:flex; flex-direction:column; align-items:flex-start;
+}
+.day.empty { visibility:hidden; pointer-events:none; }
+.day.today { border-color:var(--accent); }
+.day.sel { outline:2px solid var(--accent); }
+.day .n { font-size:.8rem; font-weight:600; }
+.dots { display:flex; gap:2px; margin-top:auto; flex-wrap:wrap; }
+.dot { width:5px; height:5px; border-radius:50%; background:var(--accent); }
+.dot.more { background:var(--muted); width:auto; height:auto; font-size:8px; padding:0 2px; border-radius:3px; color:var(--fg); }
+.panel { margin-top:1rem; border:1px solid var(--line); border-radius:8px; background:var(--card); padding:.85rem; }
+.panel h2 { font-size:.95rem; margin:0 0 .5rem; }
+.panel li { margin:.35rem 0; font-size:.85rem; color:var(--muted); }
+.panel li strong { color:var(--fg); }
+.add { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.75rem; }
+.add input { flex:1; min-width:6rem; background:var(--bg); border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.4rem; font:inherit; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<main>
+  <p><a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+  <h1>Calendar</h1>
+  <p class="lead">Month grid + local events. iCal feeds (if wired) appear as dots.</p>
+  <div class="bar">
+    <button type="button" id="prev" aria-label="Previous month">‹</button>
+    <div class="title" id="label"></div>
+    <button type="button" id="next" aria-label="Next month">›</button>
+    <button type="button" class="primary" id="today">Today</button>
+    <button type="button" id="save" title="Download events as JSON">Save</button>
+  </div>
+  <div class="grid" id="grid" role="grid" aria-label="Month"></div>
+  <div class="panel" id="panel" hidden>
+    <h2 id="panel-title">Events</h2>
+    <ul id="panel-list"></ul>
+    <div class="add">
+      <input id="ev-title" type="text" placeholder="New event title" aria-label="Event title"/>
+      <button type="button" class="primary" id="ev-add">Add</button>
+    </div>
+  </div>
+</main>
+<script>
+const DOW = ['Su','Mo','Tu','We','Th','Fr','Sa'];
+const KEY = 'asx_calendar_events_v1';
+const VIEW = 'asx_calendar_view_v1';
+let y, m, sel = null;
+let events = {};
+try { events = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (_) { events = {}; }
+
+function keyFor(d) {
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function loadView() {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW) || 'null');
+    if (v && typeof v.y === 'number') { y = v.y; m = v.m; return; }
+  } catch (_) {}
+  const n = new Date(); y = n.getFullYear(); m = n.getMonth();
+}
+function saveView() { localStorage.setItem(VIEW, JSON.stringify({y,m})); }
+function saveEvents() { localStorage.setItem(KEY, JSON.stringify(events)); }
+
+function render() {
+  document.getElementById('label').textContent = new Date(y, m, 1).toLocaleString(undefined, {month:'long', year:'numeric'});
+  const grid = document.getElementById('grid');
+  grid.innerHTML = '';
+  DOW.forEach(d => {
+    const el = document.createElement('div'); el.className = 'dow'; el.textContent = d; grid.appendChild(el);
+  });
+  const first = new Date(y, m, 1);
+  const start = first.getDay();
+  const days = new Date(y, m+1, 0).getDate();
+  const today = new Date();
+  for (let i = 0; i < start; i++) {
+    const e = document.createElement('div'); e.className = 'day empty'; grid.appendChild(e);
+  }
+  for (let d = 1; d <= days; d++) {
+    const cell = document.createElement('button');
+    cell.type = 'button'; cell.className = 'day';
+    const dt = new Date(y, m, d);
+    const k = keyFor(dt);
+    if (dt.toDateString() === today.toDateString()) cell.classList.add('today');
+    if (sel === k) cell.classList.add('sel');
+    cell.innerHTML = '<span class="n">' + d + '</span>';
+    const list = events[k] || [];
+    if (list.length) {
+      const dots = document.createElement('div'); dots.className = 'dots';
+      list.slice(0,3).forEach(() => { const dot = document.createElement('span'); dot.className = 'dot'; dots.appendChild(dot); });
+      if (list.length > 3) { const more = document.createElement('span'); more.className = 'dot more'; more.textContent = '+'+(list.length-3); dots.appendChild(more); }
+      cell.appendChild(dots);
+    }
+    cell.onclick = () => { sel = k; showPanel(k, dt); render(); };
+    grid.appendChild(cell);
+  }
+  saveView();
+}
+
+function showPanel(k, dt) {
+  const panel = document.getElementById('panel');
+  panel.hidden = false;
+  document.getElementById('panel-title').textContent = dt.toLocaleDateString(undefined, {weekday:'long', month:'short', day:'numeric'});
+  const ul = document.getElementById('panel-list');
+  ul.innerHTML = '';
+  const list = events[k] || [];
+  if (!list.length) {
+    const li = document.createElement('li'); li.textContent = 'No events.'; ul.appendChild(li);
+  } else {
+    list.forEach((ev, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<strong>' + escapeHtml(ev.title) + '</strong>' + (ev.time ? ' · ' + escapeHtml(ev.time) : '') + ' · ' + escapeHtml(ev.source || 'local');
+      const del = document.createElement('button'); del.type='button'; del.textContent='×'; del.style.marginLeft='.5rem';
+      del.onclick = () => { events[k].splice(i,1); if (!events[k].length) delete events[k]; saveEvents(); showPanel(k, dt); render(); };
+      li.appendChild(del); ul.appendChild(li);
+    });
+  }
+  tryIcal(k);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function tryIcal(dayKey) {
+  try {
+    if (!window.webkit || !webkit.messageHandlers || !webkit.messageHandlers.icalFetch) return;
+    webkit.messageHandlers.icalFetch.postMessage({ day: dayKey });
+  } catch (_) {}
+}
+
+document.getElementById('prev').onclick = () => { m--; if (m<0){m=11;y--;} render(); };
+document.getElementById('next').onclick = () => { m++; if (m>11){m=0;y++;} render(); };
+document.getElementById('today').onclick = () => { const n=new Date(); y=n.getFullYear(); m=n.getMonth(); sel=keyFor(n); showPanel(sel,n); render(); };
+document.getElementById('save').onclick = () => {
+  const blob = new Blob([JSON.stringify({ version: 1, events }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'calendar-events.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+document.getElementById('ev-add').onclick = () => {
+  if (!sel) return;
+  const title = document.getElementById('ev-title').value.trim();
+  if (!title) return;
+  if (!events[sel]) events[sel] = [];
+  events[sel].push({ title, time: '', source: 'local' });
+  document.getElementById('ev-title').value = '';
+  saveEvents();
+  showPanel(sel, new Date(sel + 'T12:00:00'));
+  render();
+};
+
+loadView();
+render();
+</script>
+</body>
+</html>

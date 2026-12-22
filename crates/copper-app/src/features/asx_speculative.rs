@@ -1,5 +1,6 @@
-//! Speculative warm-up v1: visit-frequency tracker + DIY DNS prefetch.
-//! PrefetchCache / prerender / WebKit fork expose stay design-only.
+//! Optional DNS Warm (default on): visit-frequency tracker + DIY DNS prefetch
+//! for the **active** tab at launch / restore. PrefetchCache / prerender stay
+//! design-only.
 
 use crate::features::asx_safety;
 use crate::shell::Shell;
@@ -12,7 +13,7 @@ use std::path::PathBuf;
 use url::Url;
 
 const FILE: &str = "visit_stats.json";
-const DNS_CAP: usize = 20;
+const DNS_CAP: usize = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct VisitStats {
@@ -73,22 +74,18 @@ pub fn record_visit(shell: &Shell, id: &TabId) {
     save(&stats);
 }
 
-/// DIY DNS warm for hosts in `urls` plus top visit_stats hosts.
+/// DIY DNS warm for hosts in `urls` only (default launch path: active tab).
+/// Does **not** expand to historical visit_stats — that would warm cold tabs.
 pub fn warm_dns_for_urls(shell: &Shell, urls: &[String]) {
     if !asx_safety::feature_on(shell, keys::FEATURE_SPECULATIVE_WARMUP) {
         return;
     }
-    let mut hosts: Vec<String> = urls.iter().filter_map(|u| host_of(u)).collect();
-    let stats = load();
-    let mut ranked: Vec<(String, u64)> = stats
-        .hosts
-        .iter()
-        .map(|(k, v)| (k.clone(), *v))
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    for (h, _) in ranked {
-        if !hosts.iter().any(|x| x == &h) {
-            hosts.push(h);
+    let mut hosts: Vec<String> = Vec::new();
+    for u in urls {
+        if let Some(h) = host_of(u) {
+            if !hosts.iter().any(|x| x == &h) {
+                hosts.push(h);
+            }
         }
     }
     hosts.truncate(DNS_CAP);
@@ -101,6 +98,20 @@ pub fn warm_dns_for_urls(shell: &Shell, urls: &[String]) {
             let _ = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 443));
         }
     });
+}
+
+/// Warm DNS for the active (foreground) tab only — splash / cold-start default.
+pub fn warm_dns_active_tab(shell: &Shell) {
+    let browser = shell.browser();
+    let Some(tab) = browser.active() else {
+        return;
+    };
+    if tab.url.is_empty() || tab.url == "about:blank" {
+        return;
+    }
+    let url = tab.url.clone();
+    drop(browser);
+    warm_dns_for_urls(shell, &[url]);
 }
 
 /// Optional page hook (visit counting is also wired from `features::page_created`).

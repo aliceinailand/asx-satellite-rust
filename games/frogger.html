@@ -1,6 +1,21 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Frogger</title>
-<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#234}a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><div id="s">Arrows — reach the top</div><canvas id="c" width="360" height="400"></canvas>
+<style>body{margin:0;background:#111;color:#eee;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#234}a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><div id="s">Arrows — reach the top</div><canvas id="c" width="360" height="400"></canvas>
 <script>
 const C=document.getElementById('c'),X=C.getContext('2d');let f={x:170,y:360},cars=[],logs=[],dead=false,won=false;
 for(let i=0;i<6;i++)cars.push({x:i*80,y:280,w:40,h:18,v:2+(i%2)});

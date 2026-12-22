@@ -1,0 +1,70 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Word Rack</title>
+<style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center;padding:1rem}
+#rack{display:flex;justify-content:center;gap:.4rem;flex-wrap:wrap;margin:1rem 0}
+.tile{width:2.6rem;height:2.6rem;font-size:1.35rem;font-weight:600;background:#1c1f28;border:1px solid #2a2f3a;border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none}
+.tile.sel{outline:2px solid #c4a35a}
+input{font-size:1.1rem;padding:.4rem .55rem;border-radius:8px;border:1px solid #2a2f3a;background:#1c1f28;color:#e8e6e1;width:min(20rem,90vw)}
+button{margin:.35rem;padding:.45rem .9rem;border-radius:8px;border:1px solid #2a2f3a;background:#2a3140;color:#e8e6e1;cursor:pointer}
+a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p>
+<h1>Word Rack</h1>
+<p>Tap letters to build a word from the rack (original — not Scrabble™).</p>
+<div id="rack"></div>
+<input id="word" type="text" readonly placeholder="Selected letters" />
+<div><button type="button" id="clear">Clear</button> <button type="button" id="submit">Submit</button> <button type="button" id="new">New rack</button></div>
+<p id="score" class="mono">Score: 0</p>
+<p id="msg"></p>
+<script>
+const VOW='aeiou',CON='bcdfghjklmnpqrstvwxyz';
+const WORDS=new Set('sat cat rat art tar star ace tea eat ate ten net pen run sun fun fan ant any day say may ray law low cow bow row how who two new end men hen eye buy boy job hub cup cut tide dear read deal name game safe face race tile score word rack play tools games browser offline research construct anagram planet chrome stats satellite scorpion letters'.split(' '));
+function rack(){
+  const tiles=[];
+  for(let i=0;i<4;i++)tiles.push(VOW[Math.floor(Math.random()*VOW.length)]);
+  for(let i=0;i<3;i++)tiles.push(CON[Math.floor(Math.random()*CON.length)]);
+  for(let i=tiles.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[tiles[i],tiles[j]]=[tiles[j],tiles[i]];}
+  return tiles;
+}
+let tiles=rack(),picked=[],score=0;
+const el=document.getElementById('rack'),inp=document.getElementById('word');
+function paint(){
+  el.innerHTML='';
+  tiles.forEach((ch,i)=>{
+    const d=document.createElement('div');
+    d.className='tile'+(picked.includes(i)?' sel':'');
+    d.textContent=ch.toUpperCase();
+    d.onclick=function(){
+      if(picked.includes(i))picked=picked.filter(x=>x!==i);else picked.push(i);
+      inp.value=picked.map(x=>tiles[x]).join('');
+      paint();
+    };
+    el.appendChild(d);
+  });
+}
+document.getElementById('clear').onclick=function(){picked=[];inp.value='';paint();};
+document.getElementById('submit').onclick=function(){
+  const w=inp.value.toLowerCase();
+  if(w.length<3){document.getElementById('msg').textContent='Need at least 3 letters.';return;}
+  if(!WORDS.has(w)){document.getElementById('msg').textContent='Not in demo word list.';return;}
+  score+=w.length;
+  document.getElementById('score').textContent='Score: '+score;
+  document.getElementById('msg').textContent='Nice: '+w;
+  tiles=rack();picked=[];inp.value='';paint();
+};
+document.getElementById('new').onclick=function(){tiles=rack();picked=[];inp.value='';document.getElementById('msg').textContent='';paint();};
+paint();
+</script></body></html>

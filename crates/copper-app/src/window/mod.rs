@@ -232,6 +232,7 @@ impl Ui {
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&overlay));
         shell.window().set_content(Some(&toasts));
+        mark_browser_loaded();
 
         let shortcuts = gtk::ShortcutController::new();
         shortcuts.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1220,7 +1221,7 @@ pub fn window_menu(_shell: &Shell) -> gio::Menu {
 ///
 /// One Group icon opens the group modal (establish / add / remove / disband /
 /// make parent). Zoom / Aa / Audio / Stop live on the header strip (Zoom also
-/// on Settings Construct). Session timer is two notches right of the scorpion.
+/// on Settings Construct). Container load time sits on the container home label.
 /// Home is Settings → Features → Home Button (default on).
 /// Incognito / password lock live in Edit Container (not Nav / foot).
 pub struct Nav {
@@ -1229,7 +1230,6 @@ pub struct Nav {
     back: gtk::Button,
     forward: gtk::Button,
     reload: gtk::Button,
-    print: gtk::Button,
     pub(crate) tab_tools: gtk::Box,
 }
 
@@ -1242,9 +1242,9 @@ impl Nav {
 
         let home = gtk::Button::from_icon_name("go-home-symbolic");
         home.set_action_name(Some("win.home"));
-        home.set_tooltip_text(Some("Home — asx://overview (Alt+Home)"));
+        home.set_tooltip_text(Some("Home — asx://stats (Alt+Home)"));
         home.update_property(&[gtk::accessible::Property::Label(
-            "Home, asx://overview",
+            "Home, asx://stats",
         )]);
 
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
@@ -1259,14 +1259,10 @@ impl Nav {
         reload.set_action_name(Some("win.reload"));
         reload.set_tooltip_text(Some("Reload"));
 
-        let print = gtk::Button::from_icon_name("printer-symbolic");
-        print.set_action_name(Some("win.print"));
-        print.set_tooltip_text(Some("Print (Ctrl+P)"));
-        print.update_property(&[gtk::accessible::Property::Label("Print")]);
-
+        // Print lives on the foot (left of Search) — keeps Nav Reload fully visible.
         // Zoom±: asx://settings (+ a11y strip). Not on Nav.
 
-        for b in [&home, &back, &forward, &reload, &print] {
+        for b in [&home, &back, &forward, &reload] {
             b.set_valign(gtk::Align::Center);
             b.set_focus_on_click(false);
             widget.append(b);
@@ -1291,6 +1287,25 @@ impl Nav {
                 "win.toggle-star",
             ));
         }
+        // Menu Panel verbs (tab-context) — right of Star (Alice 2026-12-21).
+        // Not Tools destinations; operate on the active tab.
+        if crate::features::asx_screenshot::screenshot_enabled(shell) {
+            tab_tools.append(&crate::features::asx_workspace::action_icon(
+                "camera-photo-symbolic",
+                "Screenshot — capture active tab",
+                "win.screenshot",
+            ));
+        }
+        tab_tools.append(&crate::features::asx_workspace::action_icon(
+            "document-save-symbolic",
+            "Save Page",
+            "win.save-page",
+        ));
+        tab_tools.append(&crate::features::asx_workspace::action_icon(
+            crate::icons::LINK_BROKEN,
+            "Extract Links",
+            "win.extract-links",
+        ));
         tab_tools.append(&crate::features::asx_workspace::action_icon(
             "folder-new-symbolic",
             "Group — establish, add/remove children, disband, make parent",
@@ -1304,7 +1319,6 @@ impl Nav {
             back,
             forward,
             reload,
-            print,
             tab_tools,
         }
     }
@@ -1329,7 +1343,6 @@ impl Nav {
         apply_actionable(&self.back, can_back, show_disabled);
         apply_actionable(&self.forward, can_fwd, show_disabled);
         apply_actionable(&self.reload, has_tab, show_disabled);
-        apply_actionable(&self.print, has_tab, show_disabled);
         if show_home_feat {
             apply_actionable(&self.home, has_tab, show_disabled);
         } else {
@@ -1373,8 +1386,63 @@ pub(crate) fn apply_actionable(w: &impl IsA<gtk::Widget>, can: bool, show_disabl
     }
 }
 
-/// Process-local session start (first uptime label = window chrome up).
-static SESSION_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// Process start (program load). Tracked, not shown.
+static PROGRAM_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// Window chrome up (browser load). Tracked from program start, not shown.
+static BROWSER_STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+thread_local! {
+    /// First time each container is shown this session.
+    static CONTAINER_STARTED: RefCell<std::collections::HashMap<String, std::time::Instant>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn mark_program_started() {
+    let _ = PROGRAM_STARTED.get_or_init(std::time::Instant::now);
+}
+
+pub fn mark_browser_loaded() {
+    mark_program_started();
+    let _ = BROWSER_STARTED.get_or_init(std::time::Instant::now);
+}
+
+/// How long the process has been running. Not shown in chrome.
+#[allow(dead_code)]
+pub fn program_uptime() -> std::time::Duration {
+    PROGRAM_STARTED
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+}
+
+/// How long the browser window has been loaded. Derived from process start;
+/// not shown in chrome.
+#[allow(dead_code)]
+pub fn browser_uptime() -> std::time::Duration {
+    mark_browser_loaded();
+    BROWSER_STARTED
+        .get()
+        .copied()
+        .unwrap_or_else(|| *PROGRAM_STARTED.get_or_init(std::time::Instant::now))
+        .elapsed()
+}
+
+pub fn note_container_loaded(space_id: &str) {
+    CONTAINER_STARTED.with(|m| {
+        m.borrow_mut()
+            .entry(space_id.to_string())
+            .or_insert_with(std::time::Instant::now);
+    });
+}
+
+pub fn container_uptime(space_id: &str) -> std::time::Duration {
+    note_container_loaded(space_id);
+    CONTAINER_STARTED.with(|m| {
+        m.borrow()
+            .get(space_id)
+            .map(|t| t.elapsed())
+            .unwrap_or_default()
+    })
+}
 
 fn format_uptime(elapsed: std::time::Duration) -> String {
     let secs = elapsed.as_secs();
@@ -1384,25 +1452,29 @@ fn format_uptime(elapsed: std::time::Duration) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
-/// Foot session timer — place two notches right of the scorpion.
-pub(crate) fn session_uptime_label() -> gtk::Label {
-    let uptime = gtk::Label::new(Some("00:00:00"));
+/// Elapsed time for the active container — lives on the container home label.
+pub(crate) fn container_uptime_label(shell: &Shell) -> gtk::Label {
+    let space_id = shell.browser().current_space_id().to_string();
+    note_container_loaded(&space_id);
+    let uptime = gtk::Label::new(Some(&format_uptime(container_uptime(&space_id))));
     uptime.add_css_class("nav-uptime");
-    uptime.add_css_class("foot-uptime");
+    uptime.add_css_class("container-uptime");
     uptime.set_valign(gtk::Align::Center);
-    uptime.set_margin_start(4);
-    uptime.set_margin_end(6);
-    uptime.set_tooltip_text(Some("Time in ASX Satellite this session"));
+    uptime.set_tooltip_text(Some("Time this container has been loaded"));
     uptime.update_property(&[gtk::accessible::Property::Label(
-        "Session time in ASX Satellite",
+        "Container load time",
     )]);
-    let started = SESSION_STARTED.get_or_init(std::time::Instant::now);
     let weak_label = uptime.downgrade();
+    let weak_shell = shell.downgrade();
     glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
         let Some(label) = weak_label.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        label.set_text(&format_uptime(started.elapsed()));
+        let Some(s) = weak_shell.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let id = s.browser().current_space_id().to_string();
+        label.set_text(&format_uptime(container_uptime(&id)));
         glib::ControlFlow::Continue
     });
     uptime

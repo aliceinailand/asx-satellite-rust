@@ -1,8 +1,10 @@
-//! Conditional page scroll arrows (a11y): fixed 36px targets for Page Up/Down
-//! and Home/End. Main-frame scroll only — cross-origin iframes use native bars.
+//! Page scroll controls (a11y): vertical strip on the right edge of the page.
+//! Double-chevron icons → Home / End; single chevron → Page Up / Down.
+//! Main-frame scroll only — cross-origin iframes use native bars.
 
 use crate::shell::Shell;
 use copper_core::TabId;
+use copper_core::settings::keys;
 use copper_engine::{Frames, InjectionTime, PageView, UserScript, World};
 use copper_engine_webkitgtk::WebKitPage;
 use gtk4 as gtk;
@@ -14,14 +16,51 @@ use std::rc::Rc;
 
 pub const HANDLER: &str = "asxScrollState";
 
+pub fn scroll_strip_enabled(shell: &Shell) -> bool {
+    shell.settings().bool_or(keys::A11Y_PAGE_SCROLL_STRIP, true)
+}
+
+/// Apply show/hide preference to every attached strip (live toggle; no tab reload).
+pub fn refresh_tooltips(shell: &Shell) {
+    let tips = crate::features::asx_tooltips::tooltips_enabled(shell);
+    STRIPS.with(|m| {
+        for ui in m.borrow().values() {
+            for (btn, tip) in [
+                (&ui.home, "Home — top of page"),
+                (&ui.page_up, "Page up"),
+                (&ui.page_down, "Page down"),
+                (&ui.end, "End — bottom of page"),
+            ] {
+                btn.update_property(&[gtk::accessible::Property::Label(tip)]);
+                btn.set_tooltip_text(if tips { Some(tip) } else { None });
+            }
+        }
+    });
+}
+
+pub fn apply_global_preference(shell: &Shell) {
+    let on = scroll_strip_enabled(shell);
+    STRIPS.with(|m| {
+        for ui in m.borrow().values() {
+            if on {
+                ui.strip.remove_css_class("user-disabled");
+            } else {
+                ui.strip.add_css_class("user-disabled");
+                ui.strip.remove_css_class("visible");
+            }
+        }
+    });
+}
+
 const MONITOR_JS: &str = r#"(function(){
   if (window.__asxScrollMonitor) return;
   window.__asxScrollMonitor = true;
   function report() {
     try {
       var doc = document.documentElement;
-      var atTop = window.scrollY <= 1;
-      var atBottom = (window.scrollY + window.innerHeight) >= (doc.scrollHeight - 1);
+      var y = window.scrollY || doc.scrollTop || 0;
+      var atTop = y <= 1;
+      var atBottom = (y + window.innerHeight) >= (doc.scrollHeight - 1);
       var noOverflow = doc.scrollHeight <= window.innerHeight + 2;
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.asxScrollState) {
         window.webkit.messageHandlers.asxScrollState.postMessage(JSON.stringify({
@@ -36,16 +75,27 @@ const MONITOR_JS: &str = r#"(function(){
   setTimeout(report, 50);
 })();"#;
 
-struct ArrowPair {
-    up: gtk::Button,
-    down: gtk::Button,
+#[derive(Clone, Copy)]
+enum ScrollKind {
+    Home,
+    PageUp,
+    PageDown,
+    End,
+}
+
+struct ArrowStrip {
+    strip: gtk::Box,
+    home: gtk::Button,
+    page_up: gtk::Button,
+    page_down: gtk::Button,
+    end: gtk::Button,
 }
 
 thread_local! {
-    static ARROWS: RefCell<HashMap<String, Rc<ArrowPair>>> = RefCell::new(HashMap::new());
+    static STRIPS: RefCell<HashMap<String, Rc<ArrowStrip>>> = RefCell::new(HashMap::new());
 }
 
-/// Inject monitor + register handler (arrows attach when the frame overlay is ready).
+/// Inject monitor + register handler (strip attaches when the frame overlay is ready).
 pub fn dress(shell: &Shell, id: &TabId, page: &WebKitPage) {
     let _ = shell;
     page.add_message_handler(HANDLER, &World::Page);
@@ -54,70 +104,103 @@ pub fn dress(shell: &Shell, id: &TabId, page: &WebKitPage) {
         .frames(Frames::TopOnly)
         .world(World::Page);
     let _ = page.add_user_script(&script);
-    // Overlay widgets are added from page_added once GtkFrame exists.
     let _ = id;
 }
 
-/// Attach up/down overlays on the tab's page frame.
+/// Right-edge scroll strip on the tab's page frame.
 pub fn attach(shell: &Shell, tab: &TabId, overlay: &gtk::Overlay) {
-    if ARROWS.with(|m| m.borrow().contains_key(&tab.0)) {
+    if STRIPS.with(|m| m.borrow().contains_key(&tab.0)) {
         return;
     }
-    let up = make_arrow("go-up-symbolic", "scroll-arrow-up", "Page up (double-click: top)");
-    let down = make_arrow(
+    let strip = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    strip.add_css_class("scroll-control-strip");
+
+    let home = make_btn(
+        shell,
+        "go-top-symbolic",
+        "scroll-arrow-home",
+        "Home — top of page",
+    );
+    let page_up = make_btn(
+        shell,
+        "go-up-symbolic",
+        "scroll-arrow-up",
+        "Page up",
+    );
+    let page_down = make_btn(
+        shell,
         "go-down-symbolic",
         "scroll-arrow-down",
-        "Page down (double-click: bottom)",
+        "Page down",
     );
-    up.set_valign(gtk::Align::Start);
-    up.set_halign(gtk::Align::End);
-    up.set_margin_top(12);
-    up.set_margin_end(12);
-    down.set_valign(gtk::Align::End);
-    down.set_halign(gtk::Align::End);
-    down.set_margin_bottom(12);
-    down.set_margin_end(12);
+    let end = make_btn(
+        shell,
+        "go-bottom-symbolic",
+        "scroll-arrow-end",
+        "End — bottom of page",
+    );
 
-    wire_click(shell, tab, &up, -1);
-    wire_click(shell, tab, &down, 1);
+    for b in [&home, &page_up, &page_down, &end] {
+        strip.append(b);
+    }
 
-    overlay.add_overlay(&up);
-    overlay.add_overlay(&down);
+    wire_scroll(shell, tab, &home, ScrollKind::Home);
+    wire_scroll(shell, tab, &page_up, ScrollKind::PageUp);
+    wire_scroll(shell, tab, &page_down, ScrollKind::PageDown);
+    wire_scroll(shell, tab, &end, ScrollKind::End);
 
-    let pair = Rc::new(ArrowPair { up, down });
-    ARROWS.with(|m| {
-        m.borrow_mut().insert(tab.0.clone(), pair);
+    strip.set_halign(gtk::Align::End);
+    strip.set_valign(gtk::Align::Center);
+    strip.set_margin_end(8);
+    strip.set_can_target(false);
+    if !scroll_strip_enabled(shell) {
+        strip.add_css_class("user-disabled");
+    }
+    overlay.add_overlay(&strip);
+
+    let ui = Rc::new(ArrowStrip {
+        strip,
+        home,
+        page_up,
+        page_down,
+        end,
+    });
+
+    STRIPS.with(|m| {
+        m.borrow_mut().insert(tab.0.clone(), ui);
     });
 }
 
 pub fn detach(tab: &TabId) {
-    ARROWS.with(|m| {
+    STRIPS.with(|m| {
         m.borrow_mut().remove(&tab.0);
     });
 }
 
 pub fn on_message(shell: &Shell, tab: &TabId, body: &JsonValue) {
-    let _ = shell;
-    let parsed = parse_body(body);
-    let Some((at_top, at_bottom, no_overflow)) = parsed else {
+    if !scroll_strip_enabled(shell) {
+        return;
+    }
+    let Some((at_top, at_bottom, no_overflow)) = parse_body(body) else {
         return;
     };
-    ARROWS.with(|m| {
-        let Some(pair) = m.borrow().get(&tab.0).cloned() else {
+    STRIPS.with(|m| {
+        let Some(ui) = m.borrow().get(&tab.0).cloned() else {
             return;
         };
         if no_overflow {
-            set_visible_class(&pair.up, false);
-            set_visible_class(&pair.down, false);
+            set_strip_visible(&ui, false);
             return;
         }
-        set_visible_class(&pair.up, !at_top);
-        set_visible_class(&pair.down, !at_bottom);
+        set_strip_visible(&ui, true);
+        ui.home.set_sensitive(!at_top);
+        ui.page_up.set_sensitive(!at_top);
+        ui.page_down.set_sensitive(!at_bottom);
+        ui.end.set_sensitive(!at_bottom);
     });
 }
 
 fn parse_body(body: &JsonValue) -> Option<(bool, bool, bool)> {
-    // Handler may deliver a JSON string or an object.
     let obj = if let Some(s) = body.as_str() {
         serde_json::from_str::<JsonValue>(s).ok()?
     } else {
@@ -132,54 +215,60 @@ fn parse_body(body: &JsonValue) -> Option<(bool, bool, bool)> {
     Some((at_top, at_bottom, no_overflow))
 }
 
-fn make_arrow(icon: &str, extra_class: &str, tip: &str) -> gtk::Button {
+fn make_btn(shell: &Shell, icon: &str, extra_class: &str, tip: &str) -> gtk::Button {
     let b = gtk::Button::from_icon_name(icon);
     b.add_css_class("scroll-arrow");
     b.add_css_class(extra_class);
     b.add_css_class("flat");
-    b.set_tooltip_text(Some(tip));
-    b.update_property(&[gtk::accessible::Property::Label(tip)]);
+    crate::features::asx_tooltips::wire_control(shell, &b, tip, tip);
     b.set_focus_on_click(true);
-    // Hidden until first scroll report (opacity via CSS; not clickable).
-    b.remove_css_class("visible");
-    b.set_can_target(false);
+    b.set_can_target(true);
+    b.set_sensitive(true);
     b
 }
 
-fn set_visible_class(btn: &gtk::Button, on: bool) {
+fn set_strip_visible(ui: &ArrowStrip, on: bool) {
     if on {
-        btn.add_css_class("visible");
-        btn.set_can_target(true);
+        ui.strip.add_css_class("visible");
+        ui.strip.set_can_target(true);
+        for b in [&ui.home, &ui.page_up, &ui.page_down, &ui.end] {
+            b.set_can_target(true);
+        }
     } else {
-        btn.remove_css_class("visible");
-        btn.set_can_target(false);
+        ui.strip.remove_css_class("visible");
+        ui.strip.set_can_target(false);
+        for b in [&ui.home, &ui.page_up, &ui.page_down, &ui.end] {
+            b.set_can_target(false);
+        }
     }
 }
 
-fn wire_click(shell: &Shell, tab: &TabId, btn: &gtk::Button, direction: i32) {
-    let click = gtk::GestureClick::new();
-    click.set_button(1);
+fn wire_scroll(shell: &Shell, tab: &TabId, btn: &gtk::Button, kind: ScrollKind) {
     let weak = shell.downgrade();
     let tid = tab.clone();
-    click.connect_released(move |_g, n_presses, _x, _y| {
+    btn.connect_clicked(move |_| {
         let Some(s) = weak.upgrade() else { return };
         let Some(page) = s.slot(&tid).map(|slot| slot.page.clone()) else {
             return;
         };
-        let js = if n_presses >= 2 {
-            if direction < 0 {
-                "window.scrollTo({top:0,behavior:'smooth'})"
-            } else {
-                "window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'})"
-            }
-        } else if direction < 0 {
-            "window.scrollBy({top:-(window.innerHeight*0.9),behavior:'smooth'})"
-        } else {
-            "window.scrollBy({top:(window.innerHeight*0.9),behavior:'smooth'})"
-        };
+        let js = scroll_js(kind);
         glib::spawn_future_local(async move {
             let _ = PageView::eval(&page, js, &World::Page).await;
         });
     });
-    btn.add_controller(click);
+}
+
+fn scroll_js(kind: ScrollKind) -> &'static str {
+    match kind {
+        ScrollKind::Home => "window.scrollTo({top:0,left:0,behavior:'instant'})",
+        ScrollKind::End => {
+            "var d=document.documentElement;window.scrollTo({top:d.scrollHeight,left:0,behavior:'instant'})"
+        }
+        ScrollKind::PageUp => {
+            "window.scrollBy({top:-(window.innerHeight*0.9),left:0,behavior:'instant'})"
+        }
+        ScrollKind::PageDown => {
+            "window.scrollBy({top:(window.innerHeight*0.9),left:0,behavior:'instant'})"
+        }
+    }
 }

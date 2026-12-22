@@ -346,6 +346,51 @@ pub fn game_installed(id: &str) -> bool {
     dir.is_dir() && (dir.join("manifest.json").is_file() || dir.join("pack.json").is_file())
 }
 
+/// True when a face `games/` (or share) pack has `{id}.html` or manifest `file`.
+fn flat_pack_html_present(id: &str) -> bool {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let roots = [
+        home.join(".local/share/asx-satellite/games"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../games"),
+        PathBuf::from(dirs_data_copper()).join("games"),
+        home.join(".local/share/copper/games"),
+    ];
+    for root in roots {
+        let direct = root.join(format!("{id}.html"));
+        if direct.is_file() {
+            return true;
+        }
+        let Ok(raw) = fs::read_to_string(root.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<JsonValue>(&raw) else {
+            continue;
+        };
+        if let Some(arr) = v.get("games").and_then(|g| g.as_array()) {
+            for g in arr {
+                if g.get("id").and_then(|x| x.as_str()) != Some(id) {
+                    continue;
+                }
+                if let Some(file) = g.get("file").and_then(|x| x.as_str()) {
+                    if root.join(file).is_file() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn dirs_data_copper() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(|p| PathBuf::from(p).join("copper"))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/copper"))
+        })
+        .unwrap_or_else(|| PathBuf::from("/tmp/copper"))
+}
+
 pub fn resolve_game_pack_dir(id: &str) -> Option<PathBuf> {
     let dir = games_install_root().join(id);
     if dir.is_dir() {
@@ -631,6 +676,127 @@ pub fn install_all_games_async(shell: &crate::shell::Shell) {
             Ok(Err(e)) => shell.toast(&format!("Install all failed: {e}")),
             Err(_) => shell.toast("Install all failed"),
         }
+    });
+}
+
+/// Catalog games that cannot be played yet (no `.asx` unpack and no flat HTML).
+pub fn missing_catalog_game_ids() -> Result<Vec<(String, String)>, String> {
+    let catalog = poll_catalog_blocking(false)?;
+    let mut missing = Vec::new();
+    for (id, meta) in &catalog.satellite.games {
+        if game_installed(id) || installed_game_html(id).is_some() {
+            continue;
+        }
+        // Flat pack HTML elsewhere still counts as present.
+        if flat_pack_html_present(id) {
+            continue;
+        }
+        let label = if meta.name.is_empty() {
+            id.clone()
+        } else {
+            meta.name.clone()
+        };
+        missing.push((id.clone(), label));
+    }
+    missing.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+    Ok(missing)
+}
+
+/// On Games page open: check catalog, download each missing `.asx` with progress.
+pub fn heal_games_async(shell: &crate::shell::Shell) {
+    let weak = shell.downgrade();
+    glib::spawn_future_local(async move {
+        let listed = gio::spawn_blocking(missing_catalog_game_ids).await;
+        let Some(shell) = weak.upgrade() else {
+            return;
+        };
+        let missing = match listed {
+            Ok(Ok(m)) => m,
+            Ok(Err(e)) => {
+                shell.toast(&format!("Games check failed: {e}"));
+                push_games_progress(&shell, 0, 0, &format!("Check failed: {e}"), true);
+                return;
+            }
+            Err(_) => {
+                shell.toast("Games check failed");
+                return;
+            }
+        };
+        let total = missing.len();
+        if total == 0 {
+            push_games_progress(&shell, 0, 0, "All catalog games present", true);
+            return;
+        }
+        push_games_progress(
+            &shell,
+            0,
+            total,
+            &format!("Downloading… {} missing", total),
+            false,
+        );
+        let mut ok = 0usize;
+        for (i, (id, name)) in missing.into_iter().enumerate() {
+            let label = format!("Downloading… {name}");
+            push_games_progress(&shell, i, total, &label, false);
+            shell.toast(&label);
+            let id2 = id.clone();
+            let result = gio::spawn_blocking(move || install_game_blocking(&id2)).await;
+            match result {
+                Ok(Ok(())) => ok += 1,
+                Ok(Err(e)) => shell.toast(&format!("Download failed ({name}): {e}")),
+                Err(_) => shell.toast(&format!("Download failed ({name})")),
+            }
+            push_games_progress(&shell, i + 1, total, &label, false);
+        }
+        push_games_progress(
+            &shell,
+            total,
+            total,
+            &format!("Downloaded {ok}/{total}"),
+            true,
+        );
+        shell.toast(&format!("Games heal: {ok}/{total} downloaded"));
+        if let Some(tab) = shell.active_id() {
+            shell.reload(&tab);
+        }
+    });
+}
+
+fn push_games_progress(
+    shell: &crate::shell::Shell,
+    cur: usize,
+    total: usize,
+    label: &str,
+    done: bool,
+) {
+    let Some(tab) = shell.active_id() else {
+        return;
+    };
+    let Some(page) = shell.page(&tab) else {
+        return;
+    };
+    let label_js = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".into());
+    let js = format!(
+        r#"(function(){{
+  var box=document.getElementById('games-dl');
+  var lab=document.getElementById('games-dl-label');
+  var bar=document.getElementById('games-dl-bar');
+  if(!box||!lab||!bar) return;
+  box.hidden=false;
+  lab.textContent={label};
+  bar.max={total};
+  bar.value={cur};
+  if({done}) {{ setTimeout(function(){{ box.hidden=true; }}, 1200); }}
+}})()"#,
+        label = label_js,
+        cur = cur,
+        total = total.max(1),
+        done = if done { "true" } else { "false" },
+    );
+    let page = page.clone();
+    glib::spawn_future_local(async move {
+        use copper_engine::{PageView, World};
+        let _ = page.eval(&js, &World::Page).await;
     });
 }
 

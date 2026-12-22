@@ -2,8 +2,23 @@
 <style>body{margin:0;background:#0a3;color:#fff;font-family:system-ui;text-align:center;padding:1rem}
 .hand{display:flex;flex-wrap:wrap;gap:.25rem;justify-content:center;margin:.5rem}
 .card{width:2.6rem;height:3.6rem;background:#fff;color:#111;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;cursor:pointer;font-size:.8rem}
-.card.red{color:#c00}.trick{min-height:4rem;margin:1rem}.meta{opacity:.9}a{color:#fff}</style></head><body>
-<p><a href="asx://games">← Games</a></p><h1>Hearts (lite)</h1>
+.card.red{color:#c00}.trick{min-height:4rem;margin:1rem}.meta{opacity:.9}a{color:#fff}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><h1>Hearts (lite)</h1>
 <p id="s" class="meta">Avoid hearts &amp; Q♠. Click a legal card.</p>
 <div class="trick" id="trick"></div>
 <div class="hand" id="hand"></div>

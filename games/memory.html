@@ -2,8 +2,23 @@
 <style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}
 #b{display:inline-grid;grid-template-columns:repeat(4,4.2rem);gap:.4rem;margin:1rem}
 .c{width:4.2rem;height:4.2rem;font-size:1.4rem;background:#1c1f28;border:1px solid #2a2f3a;border-radius:8px;color:#e8e6e1;cursor:pointer}
-.c.on{background:#2a3344}a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><h1>Memory</h1><p id="s">Find pairs</p><div id="b"></div>
+.c.on{background:#2a3344}a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><h1>Memory</h1><p id="s">Find pairs</p><div id="b"></div>
 <script>
 const sym=['★','◆','●','▲','■','♣','♠','♥'];let deck=[...sym,...sym].sort(()=>Math.random()-0.5),open=[],done=new Set(),lock=false,moves=0;
 const el=document.getElementById('b'),s=document.getElementById('s');

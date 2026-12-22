@@ -80,22 +80,21 @@ pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), DndError> {
         // Log the drop
         log_file_drop(file_path)?;
 
-        match crate::features::fms::fms_ingest(file_path).await {
-            Ok(payload) => {
+        let root = crate::features::fms::default_fms_root().map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?;
+        match crate::features::fms::fms_ingest(&root, &file_path.to_string_lossy(), None, "file_drop").await {
+            Ok(status) if status == "accepted" => {
                 debug!(
                     path = %file_path.display(),
-                    sha256 = %payload.sha256,
-                    size = payload.size_bytes,
                     "FMS ingest complete"
                 );
             }
+            Ok(status) if status == "rejected_duplicate" => {
+                debug!(path = %file_path.display(), "FMS duplicate rejected");
+            }
+            Ok(_) => {}
             Err(e) => {
-                warn!(
-                    path = %file_path.display(),
-                    error = %e,
-                    "FMS ingest failed"
-                );
-                return Err(DndError::IoError(std::io::Error::other(e.to_string())));
+                warn!(path = %file_path.display(), error = %e, "FMS ingest failed");
+                return Err(DndError::IoError(std::io::Error::other(e)));
             }
         }
     }

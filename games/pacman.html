@@ -1,6 +1,21 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Pac-Man</title>
-<style>body{margin:0;background:#000;color:#ff0;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#111}a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><div id="s">Score: 0 — arrows</div><canvas id="c" width="320" height="320"></canvas>
+<style>body{margin:0;background:#000;color:#ff0;font-family:system-ui;text-align:center}canvas{margin:1rem;background:#111}a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><div id="s">Score: 0 — arrows</div><canvas id="c" width="320" height="320"></canvas>
 <script>
 const C=document.getElementById('c'),X=C.getContext('2d'),N=16,S=20;
 const wall=new Set();for(let i=0;i<N;i++){wall.add(i);wall.add(i+N*15);wall.add(i*N);wall.add(i*N+15)}

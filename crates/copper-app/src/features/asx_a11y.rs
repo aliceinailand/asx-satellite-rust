@@ -196,6 +196,52 @@ pub struct StripChrome {
     pub show_font: bool,
 }
 
+fn default_strip_layout() -> Vec<String> {
+    default_strip_button_order()
+}
+
+/// Canonical header-strip controls (id, label).
+pub fn strip_button_catalog() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("aa", "Aa — Accessibility Options"),
+        ("print", "Print active tab"),
+        ("view_source", "View Source (</>)"),
+        ("reader", "Reading Mode"),
+        ("zoom_out", "Zoom out"),
+        ("zoom_reset", "Actual size (100%)"),
+        ("zoom_in", "Zoom in"),
+        ("audio", "Read to Me (audio)"),
+        ("stop", "Stop audio"),
+        ("cvd", "Color vision filter"),
+        ("contrast", "Dark / high contrast"),
+        ("motion", "Reduce motion"),
+        ("font", "Dyslexia font"),
+        ("scroll_strip", "Page scroll strip"),
+        ("tooltips", "Tooltips"),
+    ]
+}
+
+pub fn default_strip_button_order() -> Vec<String> {
+    [
+        "aa",
+        "print",
+        "view_source",
+        "reader",
+        "zoom_out",
+        "zoom_reset",
+        "zoom_in",
+        "audio",
+        "stop",
+        "cvd",
+        "contrast",
+        "motion",
+        "font",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect()
+}
+
 impl Default for StripChrome {
     fn default() -> Self {
         Self {
@@ -247,6 +293,9 @@ pub struct A11yState {
     pub announce_tab_changes: bool,
     /// Header strip icon visibility (Aa | tools). Persist in accessibility.json.
     pub strip: StripChrome,
+    /// Display order of strip button ids (subset = hidden). Settings key `a11y.strip_layout`.
+    #[serde(default = "default_strip_layout")]
+    pub strip_layout: Vec<String>,
 }
 
 impl Default for A11yState {
@@ -273,6 +322,7 @@ impl Default for A11yState {
             focus_not_obscured: false,
             announce_tab_changes: false,
             strip: StripChrome::default(),
+            strip_layout: default_strip_layout(),
         }
     }
 }
@@ -481,6 +531,8 @@ fn bundled_font_face_css() -> String {
 struct StripWidgets {
     row: glib::WeakRef<gtk::Box>,
     aa: glib::WeakRef<gtk::Widget>,
+    print: glib::WeakRef<gtk::Widget>,
+    view_source: glib::WeakRef<gtk::Widget>,
     reader: glib::WeakRef<gtk::Widget>,
     zoom_out: glib::WeakRef<gtk::Widget>,
     zoom_reset: glib::WeakRef<gtk::Widget>,
@@ -491,6 +543,8 @@ struct StripWidgets {
     contrast: glib::WeakRef<gtk::Widget>,
     motion: glib::WeakRef<gtk::Widget>,
     font: glib::WeakRef<gtk::Widget>,
+    scroll_strip: glib::WeakRef<gtk::Widget>,
+    tooltips: glib::WeakRef<gtk::Widget>,
 }
 
 thread_local! {
@@ -528,6 +582,172 @@ fn save_disk(state: &A11yState) {
             let _ = std::fs::rename(tmp, path);
         }
     }
+}
+
+fn mirror_strip_layout_to_settings(shell: &Shell, layout: &[String]) {
+    use copper_core::settings::keys;
+    if let Ok(json) = serde_json::to_value(layout) {
+        shell.update_settings(|st| st.set(keys::A11Y_STRIP_LAYOUT, json));
+    }
+}
+
+fn strip_label(id: &str) -> String {
+    strip_button_catalog()
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, l)| (*l).to_string())
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn widget_for_strip_id(refs: &StripWidgets, id: &str) -> Option<gtk::Widget> {
+    let w = match id {
+        "aa" => refs.aa.upgrade(),
+        "print" => refs.print.upgrade(),
+        "view_source" => refs.view_source.upgrade(),
+        "reader" => refs.reader.upgrade(),
+        "zoom_out" => refs.zoom_out.upgrade(),
+        "zoom_reset" => refs.zoom_reset.upgrade(),
+        "zoom_in" => refs.zoom_in.upgrade(),
+        "audio" => refs.audio.upgrade(),
+        "stop" => refs.stop.upgrade(),
+        "cvd" => refs.cvd.upgrade(),
+        "contrast" => refs.contrast.upgrade(),
+        "motion" => refs.motion.upgrade(),
+        "font" => refs.font.upgrade(),
+        "scroll_strip" => refs.scroll_strip.upgrade(),
+        "tooltips" => refs.tooltips.upgrade(),
+        _ => None,
+    };
+    w
+}
+
+fn strip_id_visible(id: &str, strip: &StripChrome) -> bool {
+    match id {
+        "aa" => strip.show_aa,
+        "print" | "view_source" => true,
+        "reader" => strip.show_aa,
+        "zoom_out" | "zoom_reset" | "zoom_in" => strip.show_zoom,
+        "audio" => strip.show_audio,
+        "stop" => strip.show_stop,
+        "cvd" => strip.show_cvd,
+        "contrast" => strip.show_contrast,
+        "motion" => strip.show_motion,
+        "font" => strip.show_font,
+        "scroll_strip" | "tooltips" => true,
+        _ => false,
+    }
+}
+
+fn reorder_strip_row(refs: &StripWidgets, layout: &[String], strip: &StripChrome) {
+    let Some(row) = refs.row.upgrade() else {
+        return;
+    };
+    while let Some(child) = row.first_child() {
+        row.remove(&child);
+    }
+    for id in layout {
+        if !strip_id_visible(id, strip) {
+            continue;
+        }
+        let Some(w) = widget_for_strip_id(refs, id) else {
+            continue;
+        };
+        if id == "stop" && !asx_tts::is_playing() {
+            w.set_visible(false);
+        }
+        row.append(&w);
+    }
+}
+
+/// HTML Customize section for Settings › Accessibility Construct.
+pub fn strip_customize_construct_html(shell: &Shell) -> String {
+    let layout = with_state(|s| s.strip_layout.clone());
+    let mut rows = String::new();
+    for (i, id) in layout.iter().enumerate() {
+        let label = strip_label(id);
+        let up_dis = if i == 0 { " disabled" } else { "" };
+        rows.push_str(&format!(
+            r#"<li class="strip-layout-row" data-id="{id}">
+  <span><strong>{label}</strong> <code class="mono">{id}</code></span>
+  <span class="actions">
+    <button type="button"{up_dis} onclick="asx('stripLayout',{{op:'up',id:'{id}'}})">↑</button>
+    <button type="button" onclick="asx('stripLayout',{{op:'down',id:'{id}'}})">↓</button>
+    <button type="button" onclick="asx('stripLayout',{{op:'remove',id:'{id}'}})">Remove</button>
+  </span>
+</li>"#,
+            id = crate::features::asx_chrome::html_escape_attr_public(id),
+            label = crate::features::asx_chrome::html_escape_lite_public(&label),
+            up_dis = up_dis,
+        ));
+    }
+    let mut add_opts = String::new();
+    for (id, label) in strip_button_catalog() {
+        if layout.iter().any(|x| x == id) {
+            continue;
+        }
+        add_opts.push_str(&format!(
+            r#"<option value="{id}">{label}</option>"#,
+            id = crate::features::asx_chrome::html_escape_attr_public(id),
+            label = crate::features::asx_chrome::html_escape_lite_public(label),
+        ));
+    }
+    let audit = r#"<p class="mono">On strip today (when enabled): Aa, Reading, Zoom−/100%/+, Audio, Stop, CVD, Contrast, Motion, Dyslexia font. <strong>Not on strip until you Add:</strong> Page scroll strip toggle, Tooltips toggle (were Settings-only).</p>"#;
+    format!(
+        r#"{audit}
+<ol class="strip-layout-list">{rows}</ol>
+<div class="actions">
+  <select id="strip-add-select">{add_opts}</select>
+  <button type="button" class="primary" onclick="var s=document.getElementById('strip-add-select');if(s&&s.value)asx('stripLayout',{{op:'add',id:s.value}})">Add to strip</button>
+</div>
+<p class="mono">Persisted as <code>a11y.strip_layout</code> (JSON array) + <code>accessibility.json</code>. Applies live.</p>"#
+    )
+}
+
+pub fn strip_layout_message(shell: &Shell, body: &serde_json::Value) -> bool {
+    let op = body.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if id.is_empty() && op != "reset" {
+        return true;
+    }
+    update_state(
+        |st| {
+            if st.strip_layout.is_empty() {
+                st.strip_layout = default_strip_button_order();
+            }
+            let layout = &mut st.strip_layout;
+            match op {
+                "up" => {
+                    if let Some(i) = layout.iter().position(|x| x == id) {
+                        if i > 0 {
+                            layout.swap(i, i - 1);
+                        }
+                    }
+                }
+                "down" => {
+                    if let Some(i) = layout.iter().position(|x| x == id) {
+                        if i + 1 < layout.len() {
+                            layout.swap(i, i + 1);
+                        }
+                    }
+                }
+                "remove" => layout.retain(|x| x != id),
+                "add" => {
+                    if strip_button_catalog().iter().any(|(i, _)| *i == id)
+                        && !layout.iter().any(|x| x == id)
+                    {
+                        layout.push(id.to_string());
+                    }
+                }
+                "reset" => *layout = default_strip_button_order(),
+                _ => {}
+            }
+        },
+        shell,
+    );
+    let layout = with_state(|s| s.strip_layout.clone());
+    mirror_strip_layout_to_settings(shell, &layout);
+    shell.toast("Aa strip updated");
+    true
 }
 
 /// Accessibility "Block autoplay" — YouTube Shorts policy must Deny when on.
@@ -586,6 +806,24 @@ pub fn refresh_strip_chrome(shell: &Shell) {
         set(&refs.contrast, strip.show_contrast);
         set(&refs.motion, strip.show_motion);
         set(&refs.font, strip.show_font);
+        let layout = with_state(|s| {
+            let mut layout = if s.strip_layout.is_empty() {
+                default_strip_button_order()
+            } else {
+                s.strip_layout.clone()
+            };
+            ensure_page_tool_strip_ids(&mut layout);
+            layout
+        });
+        set(
+            &refs.scroll_strip,
+            layout.iter().any(|x| x == "scroll_strip"),
+        );
+        set(
+            &refs.tooltips,
+            layout.iter().any(|x| x == "tooltips"),
+        );
+        reorder_strip_row(refs, &layout, &strip);
     });
 }
 
@@ -1598,6 +1836,7 @@ fn strip_toggle_button(icon: &str, tip: &str) -> gtk::Button {
 /// Layout: `Aa Reading | Zoom− 100% Zoom+ Audio Stop CVD ◐ motion font`
 /// Aa opens Accessibility Options. Reading Mode is the next icon (was hamburger).
 pub fn a11y_strip(shell: &Shell) -> gtk::Box {
+    use copper_core::settings::keys;
     install_css();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     row.add_css_class("a11y-strip");
@@ -1627,7 +1866,23 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         });
     }
 
-    // Reading Mode — next to Aa (moved off hamburger).
+    // Print — immediately right of Aa (moved off foot).
+    let print_btn = strip_toggle_button("printer-symbolic", "Print active tab (Ctrl+P)");
+    print_btn.add_css_class("a11y-aa");
+    print_btn.set_action_name(Some("win.print"));
+
+    // View Source (</>) on the header strip. Save Page lives on Nav.
+    let view_source_btn = gtk::Button::with_label("</>");
+    view_source_btn.add_css_class("flat-icon");
+    view_source_btn.add_css_class("a11y-strip-btn");
+    view_source_btn.add_css_class("a11y-aa");
+    view_source_btn.set_tooltip_text(Some("View Source (Ctrl+U)"));
+    view_source_btn.update_property(&[gtk::accessible::Property::Label("View Source")]);
+    view_source_btn.set_valign(gtk::Align::Center);
+    view_source_btn.set_focus_on_click(false);
+    view_source_btn.set_action_name(Some("win.view-source"));
+
+    // Reading Mode — after page tools (moved off hamburger).
     let reader_btn = strip_toggle_button("view-reader-symbolic", "Reading Mode (Ctrl+Alt+R)");
     reader_btn.add_css_class("a11y-aa");
     reader_btn.set_action_name(Some("win.reader"));
@@ -1701,26 +1956,53 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         });
     }
 
-    for w in [
-        aa.upcast_ref::<gtk::Widget>(),
-        reader_btn.upcast_ref(),
-        zoom_out.upcast_ref(),
-        zoom_reset.upcast_ref(),
-        zoom_in.upcast_ref(),
-        audio.upcast_ref(),
-        stop.upcast_ref(),
-        cvd.upcast_ref(),
-        contrast.upcast_ref(),
-        motion.upcast_ref(),
-        font.upcast_ref(),
-    ] {
-        row.append(w);
+    let scroll_strip_btn = strip_toggle_button(
+        "go-down-symbolic",
+        "Toggle page scroll strip (right edge)",
+    );
+    {
+        let weak = shell.downgrade();
+        scroll_strip_btn.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else {
+                return;
+            };
+            let on = !s.settings().bool_or(keys::A11Y_PAGE_SCROLL_STRIP, true);
+            s.update_settings(|st| st.set(keys::A11Y_PAGE_SCROLL_STRIP, on));
+            crate::features::asx_scroll_arrows::apply_global_preference(&s);
+            s.toast(if on { "Scroll strip on" } else { "Scroll strip off" });
+        });
     }
+
+    let tooltips_btn = strip_toggle_button(
+        "dialog-information-symbolic",
+        "Toggle tooltips",
+    );
+    {
+        let weak = shell.downgrade();
+        tooltips_btn.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else {
+                return;
+            };
+            let on = !s.settings().bool_or(keys::UI_TOOLTIPS, true);
+            s.update_settings(|st| st.set(keys::UI_TOOLTIPS, on));
+            crate::features::asx_tooltips::apply_preference(&s);
+            s.toast(if on { "Tooltips on" } else { "Tooltips off" });
+        });
+    }
+
+    crate::features::asx_tooltips::wire_control(
+        shell,
+        &aa,
+        "Accessibility Options",
+        "Accessibility Options (Ctrl+Shift+A · Ctrl+Super+A)",
+    );
 
     STRIP.with(|slot| {
         *slot.borrow_mut() = Some(StripWidgets {
             row: row.downgrade(),
             aa: aa.upcast::<gtk::Widget>().downgrade(),
+            print: print_btn.upcast::<gtk::Widget>().downgrade(),
+            view_source: view_source_btn.upcast::<gtk::Widget>().downgrade(),
             reader: reader_btn.upcast::<gtk::Widget>().downgrade(),
             zoom_out: zoom_out.upcast::<gtk::Widget>().downgrade(),
             zoom_reset: zoom_reset.upcast::<gtk::Widget>().downgrade(),
@@ -1731,17 +2013,59 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
             contrast: contrast.upcast::<gtk::Widget>().downgrade(),
             motion: motion.upcast::<gtk::Widget>().downgrade(),
             font: font.upcast::<gtk::Widget>().downgrade(),
+            scroll_strip: scroll_strip_btn.upcast::<gtk::Widget>().downgrade(),
+            tooltips: tooltips_btn.upcast::<gtk::Widget>().downgrade(),
         });
     });
     refresh_strip_chrome(shell);
     row
 }
 
+/// Keep Print / </> in the strip when an older layout is loaded.
+fn ensure_page_tool_strip_ids(layout: &mut Vec<String>) {
+    const TOOLS: [&str; 2] = ["print", "view_source"];
+    let after = layout.iter().position(|x| x == "aa").map(|i| i + 1).unwrap_or(0);
+    let mut at = after;
+    for id in TOOLS {
+        if layout.iter().any(|x| x == id) {
+            continue;
+        }
+        layout.insert(at, id.to_string());
+        at += 1;
+    }
+    layout.retain(|id| id != "save_page");
+}
+
 pub fn register(shell: &Shell) {
+    use copper_core::settings::keys;
     install_css();
     apply_large_touch_targets(shell);
     let loaded = load_disk();
     STATE.with(|s| *s.borrow_mut() = loaded);
+    if let Some(arr) = shell
+        .settings()
+        .get(keys::A11Y_STRIP_LAYOUT)
+        .and_then(|v| v.as_array())
+    {
+        let layout: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !layout.is_empty() {
+            STATE.with(|s| {
+                let mut st = s.borrow_mut();
+                st.strip_layout = layout;
+                ensure_page_tool_strip_ids(&mut st.strip_layout);
+            });
+        }
+    }
+    let layout = with_state(|s| {
+        let mut layout = s.strip_layout.clone();
+        ensure_page_tool_strip_ids(&mut layout);
+        layout
+    });
+    STATE.with(|s| s.borrow_mut().strip_layout = layout.clone());
+    mirror_strip_layout_to_settings(shell, &layout);
     refresh_buttons();
     refresh_strip_chrome(shell);
     // Ctrl+Shift+A; Ctrl+Super+A (Windows); Ctrl+Meta+A (Command on macOS /

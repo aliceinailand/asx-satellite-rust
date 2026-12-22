@@ -8,21 +8,35 @@ use gtk4::prelude::*;
 use std::cell::Cell;
 
 const CSS: &str = r#"
-.copper-panel { background-color: @copper_ground; color: @copper_ink; box-shadow: inset 1px 0 alpha(@copper_ink, .09); }
+/* Match Construct / chrome night — never paper #fff (GTK light defaults
+   were painting Search All Tabs / Construct white beside a dark stage). */
+.copper-panel {
+  background-color: #19191B;
+  color: #F2F2EF;
+  box-shadow: inset 1px 0 rgba(242, 242, 239, 0.09);
+}
+.copper-panels {
+  background-color: #19191B;
+  color: #F2F2EF;
+}
 .copper-panel .panel-head { min-height: 46px; padding: 0 8px 0 16px; }
 .copper-panel .panel-title { font-size: 15px; font-weight: 600; }
 .copper-panel .panel-subtitle { font-size: 12px; opacity: .6; }
 .copper-panel button.flat-icon {
   min-width: 26px; min-height: 26px; padding: 0; border-radius: 7px;
-  background: transparent; box-shadow: none; color: alpha(@copper_ink, .62);
+  background: transparent; box-shadow: none; color: rgba(242, 242, 239, 0.62);
   transition: background-color 100ms ease-out, opacity 100ms ease-out;
 }
-.copper-panel button.flat-icon:hover { background-color: alpha(@copper_ink, .07); color: @copper_ink; }
+.copper-panel button.flat-icon:hover { background-color: rgba(242, 242, 239, 0.07); color: #F2F2EF; }
 .copper-panel entry.panel-search {
   margin: 0 12px 6px 12px; min-height: 32px; border-radius: 9px; padding: 0 8px;
-  background-color: alpha(@copper_ink, .055); box-shadow: none; border: none; outline: none;
+  background-color: rgba(242, 242, 239, 0.055); color: #F2F2EF;
+  box-shadow: none; border: none; outline: none;
 }
-.copper-panel entry.panel-search:focus-within { background-color: alpha(@copper_ink, .075); box-shadow: inset 0 0 0 1px alpha(@copper_ink, .12); }
+.copper-panel entry.panel-search:focus-within {
+  background-color: rgba(242, 242, 239, 0.075);
+  box-shadow: inset 0 0 0 1px rgba(242, 242, 239, 0.12);
+}
 .copper-panel .panel-caption { font-size: 12px; font-weight: 600; opacity: .55; margin: 14px 16px 4px 16px; }
 .copper-panel list { background: transparent; }
 .copper-panel row.panel-row {

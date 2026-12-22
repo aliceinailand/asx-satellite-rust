@@ -4,8 +4,23 @@ body{margin:0;background:#1a1208;color:#f5e6c8;font-family:system-ui,sans-serif;
 a{color:#d4a574}canvas{background:#2a1f12;margin:.5rem;border:2px solid #5c4030;image-rendering:pixelated}
 #hud{font-size:.9rem;margin:.4rem}#modes button{margin:.15rem;padding:.35rem .7rem;background:#3d2b1a;color:#f5e6c8;border:1px solid #8b6914;cursor:pointer;border-radius:4px}
 #modes button.on{background:#8b6914;color:#1a1208;font-weight:700}
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
 </style></head><body>
-<p><a href="asx://games">← Games</a></p>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p>
 <div id="modes">
 <button data-m="0" class="on">Standard</button>
 <button data-m="1">Blowaway</button>

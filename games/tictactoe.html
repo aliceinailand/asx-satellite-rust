@@ -1,8 +1,23 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Tic-Tac-Toe</title>
 <style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}#b{display:inline-grid;grid-template-columns:repeat(3,5rem);gap:.35rem;margin:1rem}
 .cell{width:5rem;height:5rem;font-size:2rem;background:#1c1f28;border:1px solid #2a2f3a;color:#e8e6e1;cursor:pointer;border-radius:8px}
-a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><h1>Tic-Tac-Toe</h1><p id="s">X to move</p><div id="b"></div>
+a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><h1>Tic-Tac-Toe</h1><p id="s">X to move</p><div id="b"></div>
 <script>
 let b=Array(9).fill(''),t='X',over=false;const el=document.getElementById('b'),s=document.getElementById('s');
 const W=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];

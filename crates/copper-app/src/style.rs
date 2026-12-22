@@ -164,6 +164,7 @@ window.copper { background: transparent; }
 .copper-column.sidebar-collapsed .title,
 .copper-column.sidebar-collapsed .close,
 .copper-column.sidebar-collapsed .foot-uptime,
+.copper-column.sidebar-collapsed .container-uptime,
 .copper-column.sidebar-collapsed .clear-seam,
 .copper-column.sidebar-collapsed .hairline,
 .copper-column.sidebar-collapsed .count,
@@ -280,29 +281,55 @@ window.copper { background: transparent; }
   margin: 0;
 }
 
-/* Page scroll arrows (a11y): fixed corner targets over the webview. */
-.scroll-arrow {
-  min-width: 36px;
-  min-height: 36px;
-  padding: 6px;
-  border-radius: 99px;
-  background: alpha(@copper_ground, 0.88);
+/* Page scroll strip (a11y): always dark ASX night chrome — not theme paper/white. */
+.scroll-control-strip {
+  min-width: 40px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  background: rgba(25, 25, 27, 0.92);
+  border: 1px solid #39393C;
+  color: #F2F2EF;
   opacity: 0;
   transition: opacity 200ms ease-out, background-color 150ms ease-out;
 }
-.scroll-arrow.visible {
+.scroll-control-strip.visible {
   opacity: 1;
 }
+.scroll-control-strip:hover {
+  background: #19191B;
+}
+.scroll-control-strip.user-disabled {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+.scroll-arrow {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 4px;
+  border-radius: 99px;
+  background: transparent;
+  box-shadow: none;
+  color: #F2F2EF;
+}
 .scroll-arrow:hover {
-  background: @copper_ground;
+  background: rgba(242, 242, 239, 0.1);
+}
+.scroll-arrow:disabled {
+  opacity: 0.35;
 }
 .scroll-arrow image {
+  -gtk-icon-size: 22px;
+}
+.scroll-arrow-home image,
+.scroll-arrow-end image {
   -gtk-icon-size: 24px;
 }
+.no-animations .scroll-control-strip,
 .no-animations .scroll-arrow {
   transition-duration: 0ms !important;
 }
 @media (prefers-reduced-motion: reduce) {
+  .scroll-control-strip,
   .scroll-arrow { transition: none; }
 }
 
@@ -313,7 +340,8 @@ window.copper { background: transparent; }
 }
 .nav button:disabled { opacity: .35; }
 .nav .nav-uptime, .copper-topbar .nav .nav-uptime,
-.column-foot .nav-uptime, .column-foot .foot-uptime {
+.column-foot .nav-uptime, .column-foot .foot-uptime,
+.space-head .container-uptime, .top-space .container-uptime {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-family: monospace;
@@ -375,7 +403,8 @@ window.copper { background: transparent; }
 
 .new-tab-row { min-height: 34px; }
 .new-tab-row .new-container-cell,
-.new-tab-row .new-tab-cell {
+.new-tab-row .new-tab-cell,
+.new-tab-row .new-file-cell {
   min-height: 34px; padding: 0 6px 0 8px; border-radius: 9px;
   transition: background-color 120ms ease-out;
 }
@@ -385,7 +414,8 @@ window.copper { background: transparent; }
   flex-direction: column;
 }
 .copper-column.sidebar-collapsed .new-container-cell,
-.copper-column.sidebar-collapsed .new-tab-cell {
+.copper-column.sidebar-collapsed .new-tab-cell,
+.copper-column.sidebar-collapsed .new-file-cell {
   padding: 0;
   justify-content: center;
 }

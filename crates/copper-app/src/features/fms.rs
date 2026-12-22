@@ -14,7 +14,11 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 use tokio::fs;
 use tokio::io::AsyncReadExt;
 
@@ -26,6 +30,10 @@ pub struct FmsPayload {
     pub size_bytes: u64,
     pub mime: String,
     pub added_at: String,  // RFC3339 ISO-8601
+    /// Container (space) that first sealed this file in Satellite. Optional for
+    /// legacy seals; denotations list under that container's Files section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
 }
 
 /// Errors during FMS operations.
@@ -47,7 +55,42 @@ pub enum FmsError {
     SerializationError(#[from] serde_json::Error),
 }
 
-const MAX_FILE_SIZE: u64 = 500 * 1024 * 1024;  // 500 MB
+const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+
+struct IngestLock(PathBuf);
+
+impl IngestLock {
+    fn acquire(path: PathBuf) -> Result<Self, FmsError> {
+        let started = Instant::now();
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    writeln!(file, "{}", std::process::id())?;
+                    file.sync_all()?;
+                    return Ok(Self(path));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if started.elapsed() >= Duration::from_secs(30) {
+                        return Err(FmsError::IoError(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "timed out waiting for FMS ingest lock",
+                        )));
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => return Err(FmsError::IoError(error)),
+            }
+        }
+    }
+}
+
+impl Drop for IngestLock {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0) {
+            tracing::warn!(path = %self.0.display(), %error, "failed to remove FMS ingest lock");
+        }
+    }
+}
 
 /// Ingest a file into FMS.
 ///
@@ -60,7 +103,23 @@ const MAX_FILE_SIZE: u64 = 500 * 1024 * 1024;  // 500 MB
 ///
 /// # Returns
 /// Ok(FmsPayload) on success, Err(FmsError) on failure.
-pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
+pub async fn fms_ingest_at(
+    root: &Path,
+    path: &Path,
+    chat_id: Option<&str>,
+    context: &str,
+) -> Result<FmsPayload, FmsError> {
+    fms_ingest_at_for_space(root, path, chat_id, context, None).await
+}
+
+/// Ingest with an optional Satellite container (`space_id`) for denotation lists.
+pub async fn fms_ingest_at_for_space(
+    root: &Path,
+    path: &Path,
+    chat_id: Option<&str>,
+    context: &str,
+    space_id: Option<&str>,
+) -> Result<FmsPayload, FmsError> {
     // Validate path
     if !path.exists() {
         return Err(FmsError::FileNotFound(path.to_path_buf()));
@@ -90,9 +149,34 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
     let added_at = rfc3339_now();
 
     // Create FMS directory structure
-    let fms_dir = get_fms_dir()?;
+    let fms_dir = root.to_path_buf();
+    fs::create_dir_all(&fms_dir).await?;
     let hash_dir = fms_dir.join(&sha256);
     fs::create_dir_all(&hash_dir).await?;
+    let lock_path = fms_dir.join(format!(".{sha256}.lock"));
+    let _lock = tokio::task::spawn_blocking(move || IngestLock::acquire(lock_path))
+        .await
+        .map_err(|error| FmsError::FileUnreadable(format!("FMS lock task failed: {error}")))??;
+
+    let seal_path = hash_dir.join("seal.json");
+    if seal_path.exists() {
+        let activity_path = hash_dir.join("activity.jsonl");
+        let duplicate_entry = serde_json::json!({
+            "at": rfc3339_now(),
+            "disposition": "rejected_duplicate",
+            "chat_id": chat_id,
+            "size_bytes": size_bytes,
+            "mime": &mime,
+            "context": context,
+        });
+        let mut activity_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&activity_path)?;
+        activity_file.write_all(format!("{}\n", duplicate_entry).as_bytes())?;
+        activity_file.sync_all()?;
+        return Err(FmsError::FileUnreadable(format!("Duplicate content already sealed: {sha256}")));
+    }
 
     // For PDFs: extract text via unpdf and seal quality honesty alongside metadata.
     let mut seal = serde_json::json!({
@@ -102,6 +186,9 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
         "mime": &mime,
         "added_at": &added_at,
     });
+    if let Some(sid) = space_id {
+        seal["space_id"] = serde_json::json!(sid);
+    }
 
     if mime == "application/pdf" {
         match extract_pdf_report(&fs::read(path).await?) {
@@ -131,17 +218,29 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
     }
 
     // Write seal.json
-    let seal_path = hash_dir.join("seal.json");
-    fs::write(&seal_path, serde_json::to_string_pretty(&seal)?).await?;
+    let seal_tmp_path = hash_dir.join(".seal.json.tmp");
+    {
+        let mut temp = OpenOptions::new().write(true).create_new(true).open(&seal_tmp_path)?;
+        temp.write_all(serde_json::to_string_pretty(&seal)?.as_bytes())?;
+        temp.sync_all()?;
+    }
+    std::fs::rename(&seal_tmp_path, &seal_path)?;
 
     // Append to activity.jsonl
-    let activity_path = fms_dir.join("activity.jsonl");
-    let activity_entry = serde_json::json!({
-        "ts": &added_at,
-        "action": "file_added",
+    let activity_path = hash_dir.join("activity.jsonl");
+    let mut activity_entry = serde_json::json!({
+        "at": &added_at,
+        "disposition": "accepted",
         "sha256": &sha256,
         "path": path.to_string_lossy(),
+        "size_bytes": size_bytes,
+        "mime": &mime,
+        "chat_id": chat_id,
+        "context": context,
     });
+    if let Some(sid) = space_id {
+        activity_entry["space_id"] = serde_json::json!(sid);
+    }
     let mut content = if activity_path.exists() {
         fs::read_to_string(&activity_path).await?
     } else {
@@ -152,7 +251,9 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
     }
     content.push_str(&activity_entry.to_string());
     content.push('\n');
-    fs::write(&activity_path, content).await?;
+    let mut activity_file = OpenOptions::new().create(true).append(true).open(&activity_path)?;
+    activity_file.write_all(content.as_bytes())?;
+    activity_file.sync_all()?;
 
     Ok(FmsPayload {
         path: path.to_path_buf(),
@@ -160,8 +261,81 @@ pub async fn fms_ingest(path: &Path) -> Result<FmsPayload, FmsError> {
         size_bytes,
         mime,
         added_at,
+        space_id: space_id.map(str::to_string),
     })
 }
+
+/// Public status API with an injectable FMS root.
+pub async fn fms_ingest(root: &Path, path: &str, chat_id: Option<&str>, context: &str) -> Result<String, String> {
+    fms_ingest_for_space(root, path, chat_id, context, None).await
+}
+
+pub async fn fms_ingest_for_space(
+    root: &Path,
+    path: &str,
+    chat_id: Option<&str>,
+    context: &str,
+    space_id: Option<&str>,
+) -> Result<String, String> {
+    match fms_ingest_at_for_space(root, Path::new(path), chat_id, context, space_id).await {
+        Ok(_) => Ok("accepted".into()),
+        Err(error) if error.to_string().contains("Duplicate content") => Ok("rejected_duplicate".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub fn default_fms_root() -> Result<PathBuf, FmsError> { get_fms_dir() }
+
+/// One sealed file denotation for Container Files UI.
+#[derive(Clone, Debug)]
+pub struct SealDenotation {
+    pub display_name: String,
+    pub sha256: String,
+    pub short_hash: String,
+    pub mime: String,
+}
+
+/// Sync list of seals tagged for `space_id` (plus unscoped legacy seals when
+/// `include_unscoped` — used only for the active container until migration).
+pub fn list_seal_denotations_for_space(space_id: &str, include_unscoped: bool) -> Vec<SealDenotation> {
+    let Ok(fms_dir) = get_fms_dir() else {
+        return Vec::new();
+    };
+    let index_path = fms_dir.join("index.json");
+    let index: HashMap<String, FmsPayload> = if index_path.exists() {
+        std::fs::read_to_string(&index_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let mut out: Vec<SealDenotation> = index
+        .into_values()
+        .filter(|p| match &p.space_id {
+            Some(sid) => sid == space_id,
+            None => include_unscoped,
+        })
+        .map(|p| {
+            let display_name = p
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("sealed-file")
+                .to_string();
+            let short_hash = p.sha256.chars().take(8).collect();
+            SealDenotation {
+                display_name,
+                sha256: p.sha256,
+                short_hash,
+                mime: p.mime,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    out
+}
+
 
 /// Load the FMS index from disk.
 ///
@@ -177,35 +351,43 @@ pub async fn fms_load_index() -> Result<HashMap<String, FmsPayload>, FmsError> {
     }
 
     // Rebuild from activity.jsonl
-    fms_index_rebuild().await
+    fms_index_rebuild_at(&fms_dir).await
 }
 
 /// Rebuild the FMS index from activity.jsonl (source of truth).
 pub async fn fms_index_rebuild() -> Result<HashMap<String, FmsPayload>, FmsError> {
     let fms_dir = get_fms_dir()?;
-    let activity_path = fms_dir.join("activity.jsonl");
+    fms_index_rebuild_at(&fms_dir).await
+}
+
+pub async fn fms_index_rebuild_at(fms_dir: &Path) -> Result<HashMap<String, FmsPayload>, FmsError> {
 
     let mut index = HashMap::new();
 
-    if !activity_path.exists() {
-        return Ok(index);
-    }
-
-    let content = fs::read_to_string(&activity_path).await?;
-    for line in content.lines() {
+    let mut directories = fs::read_dir(fms_dir).await?;
+    while let Some(directory) = directories.next_entry().await? {
+      if !directory.file_type().await?.is_dir() { continue; }
+      let activity_path = directory.path().join("activity.jsonl");
+      if !activity_path.exists() { continue; }
+      let content = fs::read_to_string(&activity_path).await?;
+      for line in content.lines() {
         if line.is_empty() {
             continue;
         }
 
         if let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) {
-            if entry.get("action").and_then(|v| v.as_str()) == Some("file_added") {
+            if entry.get("disposition").and_then(|v| v.as_str()) == Some("accepted") || entry.get("action").and_then(|v| v.as_str()) == Some("file_added") {
                 if let (Some(sha256), Some(path), Some(size), Some(mime), Some(added_at)) = (
                     entry.get("sha256").and_then(|v| v.as_str()),
                     entry.get("path").and_then(|v| v.as_str()),
                     entry.get("size_bytes").and_then(|v| v.as_u64()),
                     entry.get("mime").and_then(|v| v.as_str()),
-                    entry.get("ts").and_then(|v| v.as_str()),
+                    entry.get("at").or_else(|| entry.get("ts")).and_then(|v| v.as_str()),
                 ) {
+                    let space_id = entry
+                        .get("space_id")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
                     index.insert(
                         sha256.to_string(),
                         FmsPayload {
@@ -214,11 +396,13 @@ pub async fn fms_index_rebuild() -> Result<HashMap<String, FmsPayload>, FmsError
                             size_bytes: size,
                             mime: mime.to_string(),
                             added_at: added_at.to_string(),
+                            space_id,
                         },
                     );
                 }
             }
         }
+      }
     }
 
     // Write rebuilt index.json
@@ -255,6 +439,8 @@ async fn sha256_file(path: &Path) -> Result<String, FmsError> {
     }
     Ok(hex::encode(hasher.finalize()))
 }
+
+pub async fn hash_for_path(path: &Path) -> Result<String, FmsError> { sha256_file(path).await }
 
 /// SHA-256 of in-memory bytes (tests + small helpers).
 fn sha256_bytes(data: &[u8]) -> String {
@@ -408,7 +594,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_fms_ingest_nonexistent() {
-        let result = fms_ingest(Path::new("/nonexistent/file.txt")).await;
+        let root = tempfile::tempdir().unwrap();
+        let result = fms_ingest_at(root.path(), Path::new("/nonexistent/file.txt"), None, "test").await;
         assert!(result.is_err());
         match result.unwrap_err() {
             FmsError::FileNotFound(_) => {}
@@ -422,7 +609,8 @@ mod tests {
         file.write_all(b"test content").expect("write to file");
         let path = file.path().to_path_buf();
 
-        let result = fms_ingest(&path).await;
+        let root = tempfile::tempdir().unwrap();
+        let result = fms_ingest_at(root.path(), &path, None, "test").await;
         assert!(result.is_ok());
         let payload = result.unwrap();
         assert_eq!(payload.size_bytes, 12);
@@ -439,8 +627,9 @@ mod tests {
         file2.write_all(b"content 2").expect("write to file");
         let path2 = file2.path().to_path_buf();
 
-        let result1 = fms_ingest(&path1).await.expect("ingest file 1");
-        let result2 = fms_ingest(&path2).await.expect("ingest file 2");
+        let root = tempfile::tempdir().unwrap();
+        let result1 = fms_ingest_at(root.path(), &path1, None, "test").await.expect("ingest file 1");
+        let result2 = fms_ingest_at(root.path(), &path2, None, "test").await.expect("ingest file 2");
 
         assert_ne!(result1.sha256, result2.sha256);
         assert_eq!(result1.sha256.len(), 64);
@@ -453,17 +642,23 @@ mod tests {
         file.write_all(b"same content").expect("write to file");
         let path = file.path().to_path_buf();
 
-        let result1 = fms_ingest(&path).await.expect("ingest");
-        let result2 = fms_ingest(&path).await.expect("ingest again");
-
-        // Same content → same SHA256
-        assert_eq!(result1.sha256, result2.sha256);
+        let root = tempfile::tempdir().unwrap();
+        let result1 = fms_ingest_at(root.path(), &path, None, "test").await.expect("ingest");
+        let result2 = fms_ingest_at(root.path(), &path, Some("chat-12"), "test").await;
+        assert!(result2.unwrap_err().to_string().contains("Duplicate"));
+        let events = fs::read_to_string(root.path().join(&result1.sha256).join("activity.jsonl")).await.unwrap();
+        assert_eq!(events.lines().count(), 2);
+        assert!(events.lines().nth(0).unwrap().contains("accepted"));
+        assert!(events.lines().nth(1).unwrap().contains("rejected_duplicate"));
+        assert!(events.lines().nth(1).unwrap().contains("chat-12"));
+        assert!(!root.path().join(format!(".{}.lock", result1.sha256)).exists());
     }
 
     #[tokio::test]
     async fn test_fms_index_rebuild() {
         // Create a minimal activity.jsonl and rebuild index
-        let result = fms_index_rebuild().await;
+        let root = tempfile::tempdir().unwrap();
+        let result = fms_index_rebuild_at(root.path()).await;
         assert!(result.is_ok());
         // Index may be empty if activity.jsonl doesn't exist
         let index = result.unwrap();

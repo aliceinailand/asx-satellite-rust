@@ -3,8 +3,23 @@
 body{margin:0;background:#0d1f14;color:#e8ffe8;font-family:system-ui,sans-serif;text-align:center}
 a{color:#8f8}canvas{background:#1a3d2a;margin:1rem;border:2px solid #2e6b45}
 #s{margin:.4rem}
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
 </style></head><body>
-<p><a href="asx://games">← Games</a></p>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p>
 <div id="s">You 0 — CPU 0 · mouse / ← → · first to 11</div>
 <canvas id="c" width="480" height="640"></canvas>
 <script>

@@ -16,7 +16,9 @@ mod submit;
 mod ui;
 
 pub use scrub::{scrub_report_strings, scrub_text};
-pub use store::{Mode, delete_all_reports, list_pending_reports, mode, set_mode};
+pub use store::{
+    Mode, delete_all_reports, list_pending_reports, mode, reports_dir, set_mode,
+};
 pub use submit::{can_submit, repo_bugreports_path, repo_root};
 
 use store::{Report, write_report};

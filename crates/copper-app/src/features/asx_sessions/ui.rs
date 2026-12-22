@@ -199,10 +199,9 @@ pub fn load_session_at(shell: &Shell, session: &NamedSession, target: LoadTarget
         to_open.push(tab);
     }
 
-    // Speculative warm-up: DIY DNS for session hosts + top visit_stats.
-    {
-        let urls: Vec<String> = to_open.iter().map(|t| t.url.clone()).collect();
-        crate::features::asx_speculative::warm_dns_for_urls(shell, &urls);
+    // Optional DNS Warm (default on): first / active tab only — not every URL.
+    if let Some(first) = to_open.first() {
+        crate::features::asx_speculative::warm_dns_for_urls(shell, &[first.url.clone()]);
     }
 
     if to_open.is_empty() {

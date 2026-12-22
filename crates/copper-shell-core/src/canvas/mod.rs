@@ -118,8 +118,12 @@ pub fn stable_color(seed: &str) -> String {
     PRESENCE[(hash % PRESENCE.len() as u32) as usize].to_string()
 }
 
-/// `copper://canvas/<id>`.
+/// `copper://canvas` for the default board; `copper://canvas/<id>` otherwise.
+/// Do not put "personal" / "shared" in the address bar.
 pub fn url_for(id: &str) -> String {
+    if id.eq_ignore_ascii_case(copper_core::canvas::PERSONAL_CANVAS_ID) {
+        return "copper://canvas".into();
+    }
     let safe: String = url::form_urlencoded::byte_serialize(id.as_bytes())
         .collect::<String>()
         .replace('+', "%20");
@@ -589,7 +593,100 @@ fn serve<P: Platform>(shell: &Shell<P>, tab: &TabId, uri: &str) -> scheme::Answe
         return Err(format!("no canvas {id}"));
     }
     host::CanvasHost::attach(shell, tab, &id);
-    Ok((CANVAS_HTML.as_bytes().to_vec(), "text/html"))
+    Ok((with_asx_canvas_chrome(CANVAS_HTML).into_bytes(), "text/html"))
+}
+
+/// Tools-facing chrome on every board: Back to Tools Index + Save.
+/// Also soft-hides "Personal"/"Shared" labels in the SPA chrome.
+fn with_asx_canvas_chrome(html: &str) -> String {
+    const CHROME: &str = r#"
+<style id="asx-canvas-tools-chrome-css">
+#asx-canvas-tools-chrome{
+  position:fixed;z-index:2147483000;top:0;left:0;right:0;
+  display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;
+  padding:.45rem .75rem;min-height:44px;
+  background:#1c1f28;border-bottom:1px solid #2a2e3a;
+  font:600 .9rem/1.2 "IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+  color:#e8e6e1;box-sizing:border-box;
+}
+#asx-canvas-tools-chrome a.asx-back{
+  display:inline-block;padding:.45rem .9rem;border-radius:8px;
+  border:1px solid #c4a35a;background:#12141a;color:#e8e6e1;
+  text-decoration:none;font-weight:600;
+}
+#asx-canvas-tools-chrome a.asx-back:hover{filter:brightness(1.12)}
+#asx-canvas-tools-chrome button.asx-save{
+  appearance:none;cursor:pointer;padding:.45rem .9rem;border-radius:8px;
+  border:1px solid #2a2e3a;background:#12141a;color:#e8e6e1;font:inherit;font-weight:600;
+}
+#asx-canvas-tools-chrome button.asx-save:hover{border-color:#c4a35a}
+#asx-canvas-tools-chrome .asx-label{opacity:.75;font-weight:500;margin-left:.25rem}
+html.asx-canvas-chrome,html.asx-canvas-chrome body{padding-top:48px !important}
+</style>
+<div id="asx-canvas-tools-chrome" role="navigation" aria-label="Canvas tools">
+  <a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a>
+  <button type="button" class="asx-save" id="asx-canvas-save">Save</button>
+  <span class="asx-label">Canvas</span>
+</div>
+<script id="asx-canvas-tools-chrome-js">
+(function(){
+  try{document.documentElement.classList.add('asx-canvas-chrome');}catch(e){}
+  function download(name, blob){
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=name;
+    a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);}, 1500);
+  }
+  async function saveBoard(){
+    var c=window.copperCanvas;
+    try{
+      if(c && typeof c.exportState==='function'){
+        var state=await c.exportState();
+        var json=typeof state==='string'?state:JSON.stringify(state,null,2);
+        download('canvas.json', new Blob([json],{type:'application/json'}));
+      }
+    }catch(e){}
+    try{
+      var best=null, area=0;
+      document.querySelectorAll('canvas').forEach(function(el){
+        var a=(el.width||0)*(el.height||0);
+        if(a>area){area=a;best=el;}
+      });
+      if(best && area>0){
+        best.toBlob(function(blob){
+          if(blob) download('canvas.png', blob);
+        }, 'image/png');
+      }
+    }catch(e){}
+  }
+  var btn=document.getElementById('asx-canvas-save');
+  if(btn) btn.addEventListener('click', function(){ saveBoard(); });
+  // Soft-hide visible Personal/Shared labels in SPA chrome (name is "Canvas" now).
+  function scrubLabels(){
+    var re=/^\s*(personal|shared)\s*$/i;
+    document.querySelectorAll('button,span,div,a,label,h1,h2,h3').forEach(function(el){
+      if(el.closest && el.closest('#asx-canvas-tools-chrome')) return;
+      var t=(el.childNodes.length===1 && el.firstChild && el.firstChild.nodeType===3)
+        ? (el.textContent||'').trim() : '';
+      if(re.test(t)){ el.style.display='none'; }
+    });
+  }
+  scrubLabels();
+  setTimeout(scrubLabels, 800);
+  setTimeout(scrubLabels, 2500);
+})();
+</script>
+"#;
+    if let Some(i) = html.rfind("</body>") {
+        let mut out = String::with_capacity(html.len() + CHROME.len());
+        out.push_str(&html[..i]);
+        out.push_str(CHROME);
+        out.push_str(&html[i..]);
+        out
+    } else {
+        format!("{html}{CHROME}")
+    }
 }
 
 /// Open the canvas a join link names (Mac `CanvasJoinFlow.join`). `in_tab`:
@@ -720,6 +817,10 @@ mod tests {
         assert_eq!(id_from_url("copper://canvas/join/tok?cloud=x"), None);
         assert_eq!(id_from_url("https://canvas/x"), None);
         assert_eq!(url_for("a b"), "copper://canvas/a%20b");
+        assert_eq!(
+            url_for(copper_core::canvas::PERSONAL_CANVAS_ID),
+            "copper://canvas"
+        );
         assert_eq!(id_from_url(&url_for("x/y")).as_deref(), Some("x/y"));
     }
 

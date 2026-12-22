@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Sticky Notes — ASX Satellite</title>
+<style>
+:root { --bg:#12141a; --fg:#e8e6e1; --muted:#9a968c; --line:#2a2e3a; --accent:#c4a35a; }
+@media (prefers-color-scheme: light) { :root { --bg:#f4f1ea; --fg:#1a1a1a; --muted:#5c584f; --line:#d9d4c8; --accent:#8a6d2b; } }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; min-height:100vh; }
+main { max-width:56rem; margin:0 auto; padding:1.25rem 1rem 2.5rem; }
+a { color:var(--accent); }
+h1 { font-size:1.35rem; margin:0 0 .25rem; }
+.lead { color:var(--muted); margin:0 0 1rem; font-size:.9rem; }
+.toolbar { display:flex; gap:.5rem; margin-bottom:1rem; flex-wrap:wrap; }
+.toolbar button {
+  appearance:none; border:1px solid var(--line); background:#1c1f28; color:var(--fg);
+  border-radius:6px; padding:.45rem .8rem; font:inherit; cursor:pointer;
+}
+.toolbar button.primary { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 22%, #1c1f28); }
+.board { display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-start; min-height:50vh; }
+.note {
+  width:200px; height:150px; border-radius:4px; padding:.65rem; box-shadow:0 6px 18px rgba(0,0,0,.35);
+  position:relative; display:flex; flex-direction:column; color:#1a1a1a;
+  cursor:grab; user-select:none;
+}
+.note:active { cursor:grabbing; }
+.note .body {
+  flex:1; overflow:auto; outline:none; font-size:.9rem; line-height:1.35;
+  user-select:text; cursor:text;
+}
+.note .meta { display:flex; justify-content:space-between; font-size:.7rem; opacity:.7; margin-top:.25rem; }
+.menu {
+  position:fixed; z-index:20; background:#1c1f28; border:1px solid var(--line); border-radius:8px;
+  padding:.35rem; display:none; min-width:9rem; box-shadow:0 8px 24px rgba(0,0,0,.4);
+}
+.menu button {
+  display:block; width:100%; text-align:left; appearance:none; border:0; background:transparent;
+  color:var(--fg); padding:.4rem .55rem; border-radius:4px; font:inherit; cursor:pointer;
+}
+.menu button:hover { background:color-mix(in srgb, var(--accent) 25%, transparent); }
+.swatches { display:flex; gap:4px; padding:.35rem; }
+.swatch { width:18px; height:18px; border-radius:50%; border:1px solid #0003; cursor:pointer; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<main>
+  <p><a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+  <h1>Sticky Notes</h1>
+  <p class="lead">Local notes — auto-save, max 50. Drag to reorder.</p>
+  <div class="toolbar">
+    <button type="button" class="primary" id="add" aria-label="Add note">+</button>
+    <button type="button" id="save" title="Download notes as JSON">Save</button>
+    <button type="button" id="clear">Clear all</button>
+    <span class="lead" id="count" style="margin:0;align-self:center"></span>
+  </div>
+  <div class="board" id="board" aria-label="Sticky notes board"></div>
+</main>
+<div class="menu" id="menu" role="menu">
+  <div class="swatches" id="swatches"></div>
+  <button type="button" id="del">Delete</button>
+</div>
+<script>
+const KEY = 'asx_sticky_notes_v1';
+const COLORS = ['#f6e58d','#badc58','#7ed6df','#ff9ff3','#f5f6fa'];
+const MAX = 50;
+let notes = [];
+let menuTarget = null;
+let saveTimer = null;
+let dragId = null;
+
+try { notes = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) { notes = []; }
+if (!Array.isArray(notes)) notes = [];
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(notes)), 500);
+}
+function rot(id) { return ((id.charCodeAt(0) % 5) - 2); }
+
+function render() {
+  const board = document.getElementById('board');
+  board.innerHTML = '';
+  document.getElementById('count').textContent = notes.length + ' / ' + MAX;
+  notes.forEach(n => {
+    const el = document.createElement('article');
+    el.className = 'note';
+    el.style.background = n.color || COLORS[0];
+    el.style.transform = 'rotate(' + rot(n.id) + 'deg)';
+    el.draggable = true;
+    el.dataset.id = n.id;
+    el.innerHTML = '<div class="body" contenteditable="true" spellcheck="true"></div><div class="meta"><span>drag</span><span>⋯</span></div>';
+    el.querySelector('.body').textContent = n.text || '';
+    el.querySelector('.body').oninput = (e) => {
+      n.text = e.target.textContent;
+      save();
+    };
+    el.querySelector('.body').onclick = (e) => e.stopPropagation();
+    el.oncontextmenu = (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, n.id); };
+    el.ondragstart = () => { dragId = n.id; };
+    el.ondragover = (e) => e.preventDefault();
+    el.ondrop = (e) => {
+      e.preventDefault();
+      if (!dragId || dragId === n.id) return;
+      const from = notes.findIndex(x => x.id === dragId);
+      const to = notes.findIndex(x => x.id === n.id);
+      if (from < 0 || to < 0) return;
+      const [item] = notes.splice(from, 1);
+      notes.splice(to, 0, item);
+      save(); render();
+    };
+    board.appendChild(el);
+  });
+}
+
+function openMenu(x, y, id) {
+  menuTarget = id;
+  const menu = document.getElementById('menu');
+  menu.style.display = 'block';
+  menu.style.left = x + 'px';
+  menu.style.top = y + 'px';
+  const sw = document.getElementById('swatches');
+  sw.innerHTML = '';
+  COLORS.forEach(c => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'swatch'; b.style.background = c; b.setAttribute('aria-label','Color '+c);
+    b.onclick = () => {
+      const n = notes.find(x => x.id === menuTarget);
+      if (n) { n.color = c; save(); render(); }
+      menu.style.display = 'none';
+    };
+    sw.appendChild(b);
+  });
+}
+
+document.getElementById('add').onclick = () => {
+  if (notes.length >= MAX) { alert('Max ' + MAX + ' notes'); return; }
+  notes.unshift({
+    id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2,6),
+    text: '',
+    color: COLORS[Math.floor(Math.random()*COLORS.length)]
+  });
+  save(); render();
+};
+document.getElementById('save').onclick = () => {
+  const blob = new Blob([JSON.stringify({ version: 1, notes }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'sticky-notes.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+document.getElementById('clear').onclick = () => {
+  if (!notes.length) return;
+  if (!confirm('Clear all sticky notes?')) return;
+  notes = []; save(); render();
+};
+document.getElementById('del').onclick = () => {
+  notes = notes.filter(x => x.id !== menuTarget);
+  document.getElementById('menu').style.display = 'none';
+  save(); render();
+};
+document.addEventListener('click', () => { document.getElementById('menu').style.display = 'none'; });
+render();
+</script>
+</body>
+</html>

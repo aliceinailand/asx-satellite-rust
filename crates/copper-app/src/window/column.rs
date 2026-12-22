@@ -162,20 +162,23 @@ impl Column {
         nav.widget.set_hexpand(true);
         top.append(&nav.widget);
         top.set_hexpand(true);
-        // Spacer pushes collapse to the far right of the menu area.
+        // Collapse lives on the foot (right of Dashboard) when expanded.
+        // Spacer kept for layout helpers; hidden in expanded chrome.
         let collapse_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        collapse_spacer.set_hexpand(true);
+        collapse_spacer.set_hexpand(false);
+        collapse_spacer.set_visible(false);
         collapse_spacer.add_css_class("column-collapse-spacer");
         top.append(&collapse_spacer);
         let collapse = gtk::Button::from_icon_name("sidebar-show-symbolic");
         collapse.add_css_class("flat");
         collapse.add_css_class("column-collapse");
+        collapse.add_css_class("foot-button");
         collapse.set_valign(gtk::Align::Center);
         collapse.set_halign(gtk::Align::End);
         collapse.set_tooltip_text(Some("Collapse sidebar (Ctrl+Shift+B)"));
         collapse.update_property(&[gtk::accessible::Property::Label("Collapse sidebar")]);
         collapse.set_action_name(Some("win.toggle-sidebar-collapse"));
-        top.append(&collapse);
+        // Not appended to top — foot owns it when expanded; top when collapsed strip.
         let handle = gtk::WindowHandle::new();
         handle.set_child(Some(&top));
         let head_chrome: gtk::Widget = handle.clone().upcast();
@@ -307,12 +310,10 @@ impl Column {
         let tabs_pane: gtk::Widget = body_handle.clone().upcast();
         widget.append(&body_handle);
 
-        // Foot: scorpion | notch | HH:MM:SS | VPN | chips | Search |
-        // door | reopen | restart | dashboard.
-        // Password / Incognito / Container Note → Edit Container (not foot).
-        // Container overflow menu retired — New Container stays on chips (+);
-        // VPS → asx://settings/vps.
-        // Aa / Audio / Stop live only on the header strip (left of address).
+        // Foot: scorpion | VPN | chips | door | reopen | quick_links |
+        // dashboard | restart | collapse. Search sits on the container header.
+        // Save Page lives on Nav. Password / Incognito / Container Note →
+        // Edit Container (not foot). Print / </> stay on the header Aa strip.
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         foot.add_css_class("column-foot");
 
@@ -320,12 +321,6 @@ impl Column {
         let name = shell.browser().current_space().name.clone();
         crate::features::asx_connectivity::set_container_name(&name);
         foot.append(&active_ind);
-        // First notch (gap) so the timer sits two notches right of the scorpion.
-        let notch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        notch.set_size_request(16, 1);
-        notch.set_hexpand(false);
-        foot.append(&notch);
-        foot.append(&super::session_uptime_label());
         let vpn_badge = gtk::Button::new();
         vpn_badge.add_css_class("vpn-provider-badge");
         vpn_badge.add_css_class("foot-button");
@@ -339,7 +334,7 @@ impl Column {
             if let Some(s) = weak_vpn.upgrade() {
                 s.open(
                     "asx://settings/vps",
-                    copper_shell_core::shell::OpenTab::default(),
+                    crate::features::asx_chrome::user_open_tab(&s),
                 );
             }
         });
@@ -349,16 +344,6 @@ impl Column {
         chips.set_hexpand(true);
         chips.set_valign(gtk::Align::Center);
         foot.append(&chips);
-        if crate::features::asx_safety::feature_on(
-            shell,
-            copper_core::settings::keys::FEATURE_SEARCH_ALL_TABS,
-        ) {
-            foot.append(&crate::features::asx_workspace::action_icon(
-                "system-search-symbolic",
-                "Search",
-                "win.search-all-tabs",
-            ));
-        }
         foot.append(&crate::features::door(shell));
         let reopen = gtk::Button::from_icon_name("edit-undo-symbolic");
         reopen.add_css_class("foot-button");
@@ -374,7 +359,7 @@ impl Column {
         );
         crate::window::apply_actionable(&reopen, can_reopen, show_disabled);
         foot.append(&reopen);
-        // Hamburger retired — Restart + Dashboard (same as topbar end).
+        // Hamburger retired — Restart + Quick Links + Dashboard + Collapse.
         // Unique icons: Restart ≠ Reload (view-refresh); Dashboard ≠ Home (go-home).
         let restart = gtk::Button::from_icon_name("system-reboot-symbolic");
         restart.add_css_class("foot-button");
@@ -383,15 +368,35 @@ impl Column {
         restart.set_tooltip_text(Some("Restart ASX Satellite (keeps session)"));
         restart.update_property(&[gtk::accessible::Property::Label("Restart")]);
         restart.set_action_name(Some("win.restart"));
+        // Quick Links — left of Dashboard (Construct directory of asx:// routes).
+        // insert-link ≠ Dashboard grid, ≠ Star/favorite.
+        let quick_links = gtk::Button::from_icon_name("insert-link-symbolic");
+        quick_links.add_css_class("foot-button");
+        quick_links.add_css_class("flat");
+        quick_links.set_valign(gtk::Align::Center);
+        quick_links.set_tooltip_text(Some("Quick Links — asx://quick-links"));
+        quick_links.update_property(&[gtk::accessible::Property::Label("Quick Links")]);
+        let weak_ql = shell.downgrade();
+        quick_links.connect_clicked(move |_| {
+            if let Some(s) = weak_ql.upgrade() {
+                s.open(
+                    "asx://quick-links",
+                    crate::features::asx_chrome::user_open_tab(&s),
+                );
+            }
+        });
         let dashboard = gtk::Button::from_icon_name("view-grid-symbolic");
         dashboard.add_css_class("foot-button");
         dashboard.add_css_class("flat");
         dashboard.set_valign(gtk::Align::Center);
-        dashboard.set_tooltip_text(Some("Dashboard — asx://overview"));
+        dashboard.set_tooltip_text(Some("Dashboard — asx://dashboard"));
         dashboard.update_property(&[gtk::accessible::Property::Label("Dashboard")]);
-        dashboard.set_action_name(Some("win.home"));
-        foot.append(&restart);
+        dashboard.set_action_name(Some("win.dashboard"));
+        foot.append(&quick_links);
         foot.append(&dashboard);
+        // Restart immediately left of Collapse sidebar.
+        foot.append(&restart);
+        foot.append(&collapse);
         let foot_handle = gtk::WindowHandle::new();
         foot_handle.set_child(Some(&foot));
         let foot_chrome: gtk::Widget = foot_handle.clone().upcast();
@@ -480,18 +485,24 @@ impl Column {
         let show_wc = !self.window_controls.is_empty();
         self.window_controls.set_visible(show_wc);
         self.window_controls_sep.set_visible(show_wc);
-        self.collapse_spacer.set_visible(true);
-        self.collapse_spacer.set_hexpand(true);
+        self.collapse_spacer.set_visible(false);
+        self.collapse_spacer.set_hexpand(false);
         self.nav.widget.set_margin_start(0);
         self.nav.widget.set_halign(gtk::Align::Start);
         self.nav.widget.set_hexpand(true);
         self.foot.set_halign(gtk::Align::Fill);
         self.chips.set_hexpand(true);
-        // Collapse control on the far right of the top bar.
-        self.top_bar
-            .reorder_child_after(&self.collapse_spacer, Some(&self.nav.widget));
-        self.top_bar
-            .reorder_child_after(&self.collapse_btn, Some(&self.collapse_spacer));
+        // Collapse on foot, right of Dashboard (reparent off the top strip).
+        if let Some(parent) = self.collapse_btn.parent() {
+            if parent != self.foot {
+                if let Some(boxp) = parent.downcast_ref::<gtk::Box>() {
+                    boxp.remove(&self.collapse_btn);
+                }
+                self.foot.append(&self.collapse_btn);
+            }
+        } else {
+            self.foot.append(&self.collapse_btn);
+        }
         self.collapse_btn.set_halign(gtk::Align::End);
         self.collapse_btn
             .set_visible(self.collapse_allowed.get() || self.collapsed.get());
@@ -518,9 +529,20 @@ impl Column {
         self.nav.widget.set_hexpand(false);
         self.foot.set_halign(gtk::Align::Start);
         self.chips.set_hexpand(false);
-        // Expand control at top of the strip.
-        self.top_bar
-            .reorder_child_after(&self.collapse_btn, Option::<&gtk::Widget>::None);
+        // Expand control at top of the collapsed icon strip.
+        if let Some(parent) = self.collapse_btn.parent() {
+            if parent != self.top_bar {
+                if let Some(boxp) = parent.downcast_ref::<gtk::Box>() {
+                    boxp.remove(&self.collapse_btn);
+                }
+                self.top_bar.prepend(&self.collapse_btn);
+            } else {
+                self.top_bar
+                    .reorder_child_after(&self.collapse_btn, Option::<&gtk::Widget>::None);
+            }
+        } else {
+            self.top_bar.prepend(&self.collapse_btn);
+        }
         self.collapse_btn.set_halign(gtk::Align::Start);
         self.collapse_btn.set_visible(self.collapse_allowed.get() || self.collapsed.get());
     }
@@ -609,6 +631,7 @@ impl Column {
                 || w.has_css_class("count")
                 || w.has_css_class("name")
                 || w.has_css_class("foot-uptime")
+                || w.has_css_class("container-uptime")
             {
                 w.set_visible(!compact);
             }
@@ -857,18 +880,35 @@ impl Column {
     /// The space header and the chips.
     pub fn rebuild_space(&self, shell: &Shell) {
         clear(&self.head);
+        let space = shell.browser().current_space().clone();
         let head_row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         let header = crate::spaces::ui::header(shell);
         header.set_hexpand(true);
         head_row.append(&header);
+        // Search — right of Container (Edit Container) label, left of Open stats.
+        if crate::features::asx_safety::feature_on(
+            shell,
+            copper_core::settings::keys::FEATURE_SEARCH_ALL_TABS,
+        ) {
+            let search = crate::features::asx_workspace::action_icon(
+                "system-search-symbolic",
+                "Search",
+                "win.search-all-tabs",
+            );
+            search.set_valign(gtk::Align::Center);
+            head_row.append(&search);
+        }
         let info = crate::features::asx_session_stats::info_button(shell);
         info.set_valign(gtk::Align::Center);
         head_row.append(&info);
         self.head.append(&head_row);
+        // FMS denotations: Files section under the container home — not a badge
+        // on the container name (CONTAINER_MODEL + AREAD/FMS seal members).
+        self.head
+            .append(&crate::features::fms_ui::container_files_section(&space.id));
         clear(&self.chips);
         self.chips.append(&crate::spaces::ui::chips(shell));
         self.sync_space_chips_orientation(self.collapsed.get());
-        let space = shell.browser().current_space().clone();
         let name = space.name.clone();
         crate::features::asx_connectivity::set_container_name(&name);
         crate::features::asx_connectivity::refresh_vpn_badge(shell);
@@ -1518,9 +1558,8 @@ fn pin_letter(t: &TabView) -> String {
     }
 }
 
-/// Split row: **New Container** | **New Tab** (only two spelled-out labels
-/// in the column). Between Saved and Today. Foot `+` retired — File Manager
-/// will own that strip later.
+/// Split row: **New Container** | **New Tab** | **New File** — one row.
+/// Between Saved and Today. New File is a stub for the FMS phase.
 fn new_tab_row(shell: &Shell) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     root.add_css_class("new-tab-row");
@@ -1610,8 +1649,27 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     });
     tab.add_controller(t_keys);
 
+    // New File — right of New Tab. Stub until FMS New File lands.
+    let file = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
+    file.add_css_class("copper-row");
+    file.add_css_class("new-file-cell");
+    file.set_hexpand(true);
+    let file_icon = gtk::Image::from_icon_name("mail-attachment-symbolic");
+    file_icon.set_pixel_size(14);
+    file_icon.set_size_request(16, 16);
+    file.append(&file_icon);
+    let f_label = gtk::Label::new(Some("New File"));
+    f_label.add_css_class("title");
+    f_label.set_hexpand(true);
+    f_label.set_xalign(0.0);
+    f_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    file.append(&f_label);
+    file.set_tooltip_text(Some("New File"));
+    file.update_property(&[gtk::accessible::Property::Label("New File")]);
+
     root.append(&container);
     root.append(&tab);
+    root.append(&file);
     // A tab dropped on this strip lands through the column's own target:
     // upper half ends Saved, lower half starts Today.
     root

@@ -177,7 +177,7 @@ fn short_title(key: &str) -> &str {
         keys::FEATURE_HIBERNATION => "Startup Hibernation",
         keys::FEATURE_CLEAR_URLS => "Clear Tracking URLs",
         keys::FEATURE_FULL_PAGE_SHOT => "Screenshot",
-        keys::FEATURE_SPECULATIVE_WARMUP => "Speculative Warm-Up",
+        keys::FEATURE_SPECULATIVE_WARMUP => "DNS Warm (Optional)",
         keys::FEATURE_DARK_READER => "Dark Reader",
         keys::FEATURE_NEWTAB => "New Tab Page",
         keys::FEATURE_HOME_BUTTON => "Home Button",

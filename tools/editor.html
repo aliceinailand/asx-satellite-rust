@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Rich Text Editor — ASX Satellite</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.snow.css" rel="stylesheet"/>
+<style>
+:root { --bg:#12141a; --fg:#e8e6e1; --muted:#9a968c; --card:#1c1f28; --line:#2a2e3a; --accent:#c4a35a; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; }
+.top { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; padding:.65rem .85rem; border-bottom:1px solid var(--line); background:var(--card); }
+.top a { color:var(--accent); }
+.top button {
+  appearance:none; border:1px solid var(--line); background:var(--bg); color:var(--fg);
+  border-radius:6px; padding:.35rem .65rem; font:inherit; cursor:pointer;
+}
+.top button.primary { border-color:var(--accent); }
+.shell { max-width:800px; margin:1rem auto 3rem; padding:0 1rem; }
+.paper { background:#fff; color:#111; border-radius:4px; min-height:70vh; box-shadow:0 8px 28px rgba(0,0,0,.35); }
+#editor { min-height:70vh; }
+.ql-toolbar.ql-snow { border-color:var(--line); background:var(--card); position:sticky; top:0; z-index:5; }
+.ql-container.ql-snow { border-color:#ddd; font-size:16px; }
+.status {
+  position:fixed; bottom:0; left:0; right:0; background:var(--card); border-top:1px solid var(--line);
+  padding:.4rem .85rem; font-size:.8rem; color:var(--muted); display:flex; justify-content:space-between;
+}
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a>
+  <strong>Rich Text Editor</strong>
+  <button type="button" class="primary" id="save">SAVE</button>
+  <button type="button" id="load-btn">LOAD</button>
+  <input type="file" id="load" accept=".html,text/html" hidden/>
+  <button type="button" id="pdf">EXPORT PDF</button>
+  <button type="button" id="md">EXPORT MD</button>
+  <button type="button" id="review">REVIEW</button>
+</div>
+<div class="shell"><div class="paper"><div id="editor"></div></div></div>
+<div class="status"><span id="words">0 words</span><span id="lint">Hedges: — · [Ex. N]: —</span></div>
+<script>
+window.addEventListener('error', function(e) {
+  if (e.target && (e.target.tagName === 'SCRIPT' || e.target.tagName === 'LINK')) {
+    var src = e.target.src || e.target.href || '';
+    if (src.includes('cdnjs')) {
+      var local = src.replace('https://cdnjs.cloudflare.com/ajax/libs', '/local/lib');
+      if (e.target.tagName === 'SCRIPT') {
+        var fb = document.createElement('script'); fb.src = local; e.target.parentNode.replaceChild(fb, e.target);
+      }
+    }
+  }
+}, true);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.2/quill.js"></script>
+<script>
+const KEY = 'asx_editor_v1';
+const quill = new Quill('#editor', {
+  theme: 'snow',
+  modules: {
+    toolbar: [
+      [{ header: [1, 2, 3, false] }],
+      ['bold', 'italic', 'underline', 'strike'],
+      [{ list: 'ordered' }, { list: 'bullet' }, 'blockquote', 'code-block'],
+      ['link', 'image'],
+      [{ align: [] }],
+      [{ color: [] }, { background: [] }],
+      ['clean']
+    ]
+  }
+});
+
+function wordCount() {
+  const t = quill.getText().trim();
+  const n = t ? t.split(/\s+/).length : 0;
+  document.getElementById('words').textContent = n + ' words';
+  const hedges = (t.match(/\b(may|might|could|would|should|appears?|seems?|possibly|allegedly)\b/gi) || []).length;
+  const ex = (t.match(/\[Ex\.\s*\d+\]/gi) || []).length;
+  document.getElementById('lint').textContent = 'Hedges: ' + hedges + ' · [Ex. N]: ' + ex;
+}
+function persist() { localStorage.setItem(KEY, quill.root.innerHTML); wordCount(); }
+
+const saved = localStorage.getItem(KEY);
+if (saved) quill.root.innerHTML = saved;
+quill.on('text-change', () => { clearTimeout(window._es); window._es = setTimeout(persist, 10000); wordCount(); });
+wordCount();
+
+document.getElementById('save').onclick = () => {
+  const blob = new Blob([`<!DOCTYPE html><html><body>${quill.root.innerHTML}</body></html>`], {type:'text/html'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'document.html'; a.click();
+};
+document.getElementById('load-btn').onclick = () => document.getElementById('load').click();
+document.getElementById('load').onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const html = String(r.result);
+    const m = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+    quill.root.innerHTML = m ? m[1] : html;
+    persist();
+  };
+  r.readAsText(f);
+};
+document.getElementById('pdf').onclick = () => window.print();
+document.getElementById('md').onclick = () => {
+  let md = quill.root.innerHTML
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '# $1\n\n')
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '## $1\n\n')
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '### $1\n\n')
+    .replace(/<strong>([\s\S]*?)<\/strong>|<b>([\s\S]*?)<\/b>/gi, '**$1$2**')
+    .replace(/<em>([\s\S]*?)<\/em>|<i>([\s\S]*?)<\/i>/gi, '*$1$2*')
+    .replace(/<li>([\s\S]*?)<\/li>/gi, '- $1\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const blob = new Blob([md], {type:'text/markdown'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'document.md'; a.click();
+};
+document.getElementById('review').onclick = () => {
+  try { sessionStorage.setItem('asx_review_draft', quill.getText()); } catch (_) {}
+  location.href = 'asx://tools/scorpion-review';
+};
+</script>
+</body>
+</html>

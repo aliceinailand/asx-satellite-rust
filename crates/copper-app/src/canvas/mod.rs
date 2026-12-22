@@ -22,20 +22,20 @@ pub fn register(shell: &Shell) {
         })
         .shortcut("Ctrl+Shift+E"),
     );
-    register_action(shell, "personal-canvas", &["<Control><Shift>o"], personal);
+    register_action(shell, "personal-canvas", &["<Control><Shift>o"], open_canvas);
     register_command(
         shell,
         Command::new(
             "personal-canvas",
-            "Personal Canvas",
+            "Canvas",
             "document-edit-symbolic",
-            personal,
+            open_canvas,
         )
         .shortcut("Ctrl+Shift+O"),
     );
 }
 
-/// Ctrl+Shift+O (Mac ⇧⌘O): your Personal canvas.
-fn personal(s: &Shell) {
+/// Ctrl+Shift+O: the default canvas board (`copper://canvas`).
+fn open_canvas(s: &Shell) {
     show(s, copper_core::canvas::PERSONAL_CANVAS_ID, true);
 }

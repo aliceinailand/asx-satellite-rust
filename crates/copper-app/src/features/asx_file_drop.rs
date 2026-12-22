@@ -15,6 +15,7 @@ use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
+use glib::object::IsA;
 use std::path::Path;
 use std::sync::Once;
 
@@ -36,6 +37,35 @@ fn workaround_needed() -> bool {
     maj > 2 || (maj == 2 && min >= 50)
 }
 
+/// File drop on a GTK widget (window chrome, tab strip, content stage).
+pub fn attach_file_drop_target(
+    widget: &impl IsA<gtk::Widget>,
+    shell: &Shell,
+    phase: gtk::PropagationPhase,
+) {
+    let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    drop.set_propagation_phase(phase);
+    let weak = shell.downgrade();
+    drop.connect_drop(move |_, value, _, _| {
+        let (Some(shell), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else {
+            return false;
+        };
+        handle_file_list(&shell, &files)
+    });
+    widget.add_controller(drop);
+}
+
+fn handle_file_list(shell: &Shell, files: &gdk::FileList) -> bool {
+    let mut handled = false;
+    for file in files.files() {
+        if let Some(path) = file.path() {
+            open_dropped_file(shell, &path);
+            handled = true;
+        }
+    }
+    handled
+}
+
 pub fn register(shell: &Shell) {
     LOGGED.call_once(|| {
         let (maj, min, mic) = webkit_version();
@@ -50,23 +80,22 @@ pub fn register(shell: &Shell) {
         }
     });
 
-    let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-    drop.set_propagation_phase(gtk::PropagationPhase::Bubble);
-    let weak = shell.downgrade();
-    drop.connect_drop(move |_, value, _, _| {
-        let (Some(shell), Ok(files)) = (weak.upgrade(), value.get::<gdk::FileList>()) else {
-            return false;
-        };
-        let mut handled = false;
-        for file in files.files() {
-            if let Some(path) = file.path() {
-                open_dropped_file(&shell, &path);
-                handled = true;
-            }
-        }
-        handled
-    });
-    shell.window().add_controller(drop);
+    attach_file_drop_target(shell.window().upcast_ref::<gtk::Widget>(), shell, gtk::PropagationPhase::Bubble);
+    attach_file_drop_target(
+        shell.ui().stage.widget.upcast_ref::<gtk::Widget>(),
+        shell,
+        gtk::PropagationPhase::Capture,
+    );
+    attach_file_drop_target(
+        shell.ui().topbar.widget.upcast_ref::<gtk::Widget>(),
+        shell,
+        gtk::PropagationPhase::Capture,
+    );
+    attach_file_drop_target(
+        shell.ui().column.widget.upcast_ref::<gtk::Widget>(),
+        shell,
+        gtk::PropagationPhase::Capture,
+    );
 }
 
 fn open_dropped_file(shell: &Shell, path: &Path) {
@@ -285,13 +314,32 @@ fn maybe_fms_ingest(shell: &Shell, path: &Path) {
         .unwrap_or("file")
         .to_string();
     let path = path.to_path_buf();
+    let space_id = shell.browser().current_space_id().to_string();
     let weak = shell.downgrade();
     glib::spawn_future_local(async move {
-        match crate::features::fms::fms_ingest(&path).await {
-            Ok(_) => {
+        let root = match crate::features::fms::default_fms_root() { Ok(root) => root, Err(e) => { tracing::warn!("FMS root unavailable: {e}"); return; } };
+        match crate::features::fms::fms_ingest_for_space(
+            &root,
+            &path.to_string_lossy(),
+            None,
+            "drag_drop",
+            Some(&space_id),
+        )
+        .await
+        {
+            Ok(status) if status == "accepted" => {
                 if let Some(s) = weak.upgrade() {
                     s.toast(&format!("Added to FMS: {filename}"));
+                    s.ui().refresh(&s, &crate::window::Refresh::spaces());
                 }
+            }
+            Ok(status) if status == "rejected_duplicate" => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast("Duplicate rejected: already in FMS");
+                }
+            }
+            Ok(other) => {
+                tracing::debug!("FileDrop: FMS ingest status={other}");
             }
             Err(e) => {
                 eprintln!("FileDrop: FMS ingest failed: {e}");

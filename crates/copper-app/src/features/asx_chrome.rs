@@ -1,12 +1,16 @@
 //! Internal `asx://` chrome pages — type in the address bar:
-//! `asx://overview` (Home), `asx://settings` (+ `/fixes`), `asx://games`,
-//! `asx://about` (+ `/changelog|/help|/features|/version|/welcome|/privacy|/terms`),
-//! `asx://stats` (includes Hardware). Aliases: `asx://fixes` → settings/fixes,
-//! `asx://vps` → settings/vps, `asx://hardware` → stats, bare hosts for About
-//! subsections still resolve.
+//! `asx://stats` (Session · Hardware; Home / Alt+Home),
+//! `asx://settings` (all preference toggles), `asx://games`, `asx://tools`,
+//! `asx://about` (+ `/changelog|/help|/version|/welcome|/privacy|/terms`).
+//! Alias: `asx://calculator` → built-in calculator tool page.
+//! Aliases: `asx://home` / `asx://overview` → stats. `asx://dashboard` is its own page.
+//! `asx://fixes` → settings/fixes, `asx://features` / `asx://flags` → settings/features,
+//! `asx://vps` → settings/vps,
+//! `asx://hardware` → stats/hardware.
+//! `asx://quick-links` — directory of asx:// routes (Open + Copy).
 //!
 //! Also accepts bare `asx:fixes` (normalized to `asx://fixes`).
-//! Nav Home / Alt+Home opens `asx://overview`.
+//! Nav Home / Alt+Home opens `asx://stats`.
 
 use crate::features::asx_safety;
 use crate::features::asx_session_stats::{self, ContainerStats};
@@ -33,6 +37,34 @@ thread_local! {
 
 pub fn register(shell: &Shell) {
     install_scheme(shell);
+}
+
+/// How chrome should open a user-facing tab (Quick Links, Settings, Stats).
+/// Settings → Tabs → “Give tabs focus upon open” (default on).
+pub fn user_open_tab(shell: &Shell) -> OpenTab {
+    OpenTab {
+        foreground: shell.settings().focus_tabs_on_open(),
+        ..Default::default()
+    }
+}
+
+/// Open an `asx://` Construct as a real page.
+///
+/// - Already on that URL → stay.
+/// - Another tab is active → new tab; focus follows `tabs.focus_on_open`.
+/// - No tabs → open the page as the first tab.
+pub fn show_asx_in_active(shell: &Shell, url: &str) {
+    if let Some(id) = shell.active_id() {
+        let same = shell
+            .browser()
+            .tab(&id)
+            .map(|t| t.url == url)
+            .unwrap_or(false);
+        if same {
+            return;
+        }
+    }
+    shell.open(url, user_open_tab(shell));
 }
 
 pub fn dress(_shell: &Shell, _id: &TabId, page: &WebKitPage) {
@@ -75,7 +107,18 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             shell.open("asx://settings/fixes", OpenTab::default());
         }
         "openFlags" | "openFeatures" => {
-            shell.open("asx://about/features", OpenTab::default());
+            shell.open("asx://settings/features", OpenTab::default());
+        }
+        "statsCopy" | "statsExport" | "exportSessionStats" | "clearSessionStats" => {
+            let _ = crate::features::asx_session_stats::chrome_message(shell, op, body);
+            return;
+        }
+        "stripLayout" => {
+            let _ = crate::features::asx_a11y::strip_layout_message(shell, body);
+            if let Some(id) = shell.active_id() {
+                shell.reload(&id);
+            }
+            return;
         }
         "constructSearch" => {
             let q = body.get("q").and_then(|v| v.as_str()).unwrap_or("");
@@ -91,6 +134,42 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
         }
         "installAllGames" => {
             crate::features::asx_resources::install_all_games_async(shell);
+        }
+        "healGames" => {
+            crate::features::asx_resources::heal_games_async(shell);
+        }
+        "clearToolsCache" => {
+            ask_clear_tools_cache(shell);
+        }
+        "scorpionReview" => {
+            let verdict = body.get("verdict").and_then(|v| v.as_str()).unwrap_or("INCOMPLETE");
+            let tier1 = body
+                .get("tier1_hedge_hits")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32;
+            let epistemic = body
+                .get("epistemic_modal_hits")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32;
+            let findings = body
+                .get("findings_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32;
+            let exhibits = body
+                .get("exhibit_anchors")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32;
+            let sha = body
+                .get("input_sha256")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let detail = body.get("detail").cloned();
+            match crate::features::asx_scorpion_review::append_run(
+                verdict, tier1, epistemic, findings, exhibits, sha, detail,
+            ) {
+                Ok(id) => shell.toast(&format!("Alison Scorpion Review logged entry #{id}")),
+                Err(e) => shell.toast(&format!("Review ledger: {e}")),
+            }
         }
         "manageResources" => {
             let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("");
@@ -216,29 +295,41 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         .unwrap_or_default();
     let shell = copper_shell_core::shell::current::<Gtk>().ok_or("no window")?;
     let html = match host.as_str() {
-        // Home aliases — one Construct hub (menus → chrome pages over time).
-        "overview" | "home" | "dashboard" | "" => page_overview(&shell),
-        // Fixes lives under Settings Construct (alias kept).
+        // Home → Stats (Overview removed). Old overview/home bookmarks land here.
+        "overview" | "home" | "" => page_stats_family(&shell, ""),
+        // Dashboard — foot / topbar grid icon. Distinct from Stats.
+        "dashboard" => page_dashboard(&shell),
         "fixes" => crate::features::asx_settings_chrome::page(&shell, "fixes"),
+        "features" => crate::features::asx_settings_chrome::page(&shell, "features"),
         // VPS / VPN — one Settings page (alias asx://vps → settings/vps).
         "vps" | "vpn" => crate::features::asx_settings_chrome::page(&shell, "vps"),
-        // About family (+ bare aliases for old bookmarks).
+        // About family (+ bare aliases for old bookmarks). Features moved to Stats.
         "about" => page_about_family(&shell, &path),
-        // asx://flags → feature catalog; asx://flags/experimental → Stay Awake etc.
-        "flags" => page_flags(&shell, &path),
-        "features" => page_about_family(&shell, "features"),
+        // asx://flags → Settings › Features; asx://flags/experimental stays experimental lane.
+        "flags" => {
+            if path.is_empty() || path == "features" {
+                crate::features::asx_settings_chrome::page(&shell, "features")
+            } else {
+                page_flags(&shell, &path)
+            }
+        }
         "help" => page_about_family(&shell, "help"),
         "welcome" => page_about_family(&shell, "welcome"),
         "changelog" => page_about_family(&shell, "changelog"),
         "version" => page_about_family(&shell, "version"),
-        // chrome://settings / brave://settings style — hub + /page path.
+        // chrome://settings / brave://settings style — hub + /page path (all toggles).
         "settings" => crate::features::asx_settings_chrome::page(&shell, &path),
         "games" => page_games(&path),
-        // Hardware folded into Stats (alias kept).
-        "stats" | "hardware" => page_stats(&shell),
+        "tools" => page_tools(&path),
+        "calculator" => page_tools_calculator(),
+        // Quick Links — foot button left of Dashboard; directory of asx:// routes.
+        "quick-links" | "quicklinks" | "links" => page_quick_links(&shell),
+        // Stats: Session · Hardware (Features / Fixes → Settings).
+        "stats" => page_stats_family(&shell, &path),
+        "hardware" => page_stats_family(&shell, "hardware"),
         other => {
             return Err(format!(
-                "nothing at asx://{other} — try overview (home/dashboard), settings[/page], settings/fixes, settings/vps (alias vps), games, about[/subsection], stats, features, flags[/experimental], changelog, help, welcome, version"
+                "nothing at asx://{other} — try dashboard, quick-links, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version"
             ));
         }
     };
@@ -290,6 +381,7 @@ html, body {
   font: 15px/1.5 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
 }
 main { max-width: 720px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+main.tools-main { max-width: 1100px; }
 h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 0.35rem; }
 h2 { font-size: 1.05rem; margin: 2rem 0 0.75rem; color: var(--accent); font-weight: 600; }
 .lead { color: var(--muted); margin: 0 0 1.5rem; }
@@ -305,8 +397,38 @@ nav.links a:hover { border-color: var(--accent); }
   border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 0.75rem;
 }
 .card h3 { margin: 0 0 0.35rem; font-size: 1rem; }
-.card p { margin: 0; color: var(--muted); font-size: 0.92rem; }
-.card .actions { margin-top: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.card h2 { margin: 0 0 0.35rem; font-size: 1.15rem; }
+.card p { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.92rem; }
+.card .actions { margin-top: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.card .actions button.icon-only {
+  padding: 0.45rem 0.5rem; min-width: 2.25rem; line-height: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.game-block pre.game-ascii {
+  margin: 0.65rem 0; padding: 0.65rem 0.75rem;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  white-space: pre; line-height: 1.2; font-size: 0.8rem; overflow: auto;
+  color: var(--fg); max-height: 14rem;
+}
+a.btn.primary {
+  display: inline-block; background: var(--accent); color: #12141a;
+  border-color: var(--accent); font-weight: 600; text-decoration: none;
+}
+a.btn.asx-back {
+  display: inline-block; margin: 0 0 0.85rem; padding: 0.5rem 0.95rem;
+  background: var(--card); border: 1px solid var(--accent); color: var(--fg);
+  border-radius: 8px; font-weight: 600; text-decoration: none;
+}
+a.btn.asx-back:hover { filter: brightness(1.1); border-color: var(--accent); }
+.games-dl {
+  margin: 0 0 1rem; padding: 0.75rem 0.9rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+}
+.games-dl-label { font-size: 0.92rem; margin: 0 0 0.45rem; color: var(--fg); }
+.games-dl progress {
+  width: 100%; height: 0.55rem; border-radius: 999px; overflow: hidden;
+  accent-color: var(--accent);
+}
 button, .btn {
   appearance: none; border: 1px solid var(--line); background: var(--bg);
   color: var(--fg); border-radius: 6px; padding: 0.4rem 0.85rem;
@@ -365,6 +487,9 @@ table.stats td.num { font-variant-numeric: tabular-nums; font-family: ui-monospa
 .bar-row .track { flex: 1; height: 0.55rem; background: var(--line); border-radius: 999px; overflow: hidden; }
 .bar-row .fill { height: 100%; background: var(--accent); border-radius: 999px; }
 .bar-row .n { flex: 0 0 3rem; text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; font-size: 0.85rem; color: var(--muted); }
+.stats-chart { display: block; max-width: 100%; margin: 0.5rem 0 0.25rem; color: var(--fg); }
+table.stats tr.domain-cap td { color: var(--muted); font-size: 0.78rem; padding-top: 0.75rem; border-bottom: none; }
+.stats-container-panel h3.sec { margin-top: 1.25rem; }
 h2.sec { font-size: 0.95rem; letter-spacing: 0.02em; margin: 1.35rem 0 0.55rem; color: var(--muted); font-weight: 600; text-transform: uppercase; }
 article.post {
   background: var(--card); border: 1px solid var(--line);
@@ -384,45 +509,141 @@ article.post .body p { margin: 0.45rem 0 0; }
   padding: 0.3rem 0.65rem; font-size: 0.82rem; background: var(--card);
 }
 .jump a:hover { border-color: var(--accent); }
-.about-sub {
+.about-sub, .stats-sub {
   display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem;
 }
-.about-sub a {
+.about-sub a, .stats-sub a {
   color: var(--fg); text-decoration: none;
   border: 1px solid var(--line); border-radius: 6px;
   padding: 0.3rem 0.65rem; font-size: 0.82rem; background: var(--card);
 }
-.about-sub a:hover { border-color: var(--accent); }
-.about-sub a[aria-current="page"] { border-color: var(--accent); }
+.about-sub a:hover, .stats-sub a:hover { border-color: var(--accent); }
+.about-sub a[aria-current="page"], .stats-sub a[aria-current="page"] { border-color: var(--accent); }
 .search-live {
   width: 100%; max-width: 28rem; margin: 0 0 0.85rem;
   padding: 0.55rem 0.75rem; border-radius: 8px;
   border: 1px solid var(--line); background: var(--card); color: var(--fg);
   font: inherit;
 }
-.card[hidden] { display: none !important; }
+.card[hidden], .settings-row[hidden], .tools-card[hidden] { display: none !important; }
+a.settings-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem;
+  margin: 0.45rem 0; padding: 0.85rem 1rem; text-decoration: none; color: inherit;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+}
+a.settings-row:hover { border-color: var(--accent); }
+a.settings-row .settings-row-meta { opacity: 0.75; margin-top: 0.25rem; font-size: 0.85rem; }
+a.settings-row .settings-row-chevron { opacity: 0.55; font-size: 1.25rem; line-height: 1; }
+.tools-card {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem;
+  margin: 0.45rem 0; padding: 0.85rem 1rem;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  color: inherit; text-decoration: none;
+}
+a.tools-card:hover { border-color: var(--accent); }
+.tools-card .tools-card-body { flex: 1; min-width: 0; text-align: left; }
+.tools-card .tools-card-title {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.65rem;
+  margin: 0 0 0.25rem; font-size: 1rem; font-weight: 600;
+}
+.tools-card .tools-card-desc { margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.4; }
+.tools-card .tools-card-actions { flex-shrink: 0; display: flex; align-items: center; gap: 0.4rem; }
+.tool-status {
+  display: inline-block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; padding: 0.15rem 0.45rem; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); background: var(--bg);
+}
+.tool-status.ready { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.tool-status.partial { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.tool-status.coming { color: var(--muted); }
+.tools-card .btn.disabled, .tools-card span.btn.disabled {
+  opacity: 0.45; cursor: default; pointer-events: none;
+}
+.tools-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
+  margin: 0 0 1.25rem;
+}
+@media (min-width: 600px) {
+  .tools-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) {
+  .tools-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.tool-tile {
+  display: flex; flex-direction: column; gap: 0.45rem;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 1rem 1.05rem;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.tool-tile:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  box-shadow: 0 8px 18px rgba(0,0,0,0.18);
+}
+.tool-tile .tool-icon { font-size: 1.65rem; line-height: 1; }
+.tool-tile .tool-title {
+  margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--fg);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+}
+.tool-tile .tool-desc {
+  margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.4;
+  flex: 1 1 auto; min-height: 2.5em;
+}
+.tool-tile .tool-meta {
+  margin: 0; color: var(--muted); font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.tool-tile .tool-cta {
+  display: block; width: 100%; text-align: center; margin-top: 0.35rem;
+  text-decoration: none;
+}
+.tool-tile .tool-cta.btn.primary { color: #12141a; }
+.tool-tile .tool-cta.btn.disabled,
+.tool-tile span.tool-cta.btn.disabled {
+  opacity: 0.5; cursor: default; pointer-events: none;
+}
+.tool-status.open {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+}
+.tools-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.75rem; margin: 0 0 1rem; padding: 0.85rem 1rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+}
+.tools-strip.alert { border-color: var(--warn); }
+.tools-strip .tools-strip-copy { flex: 1; min-width: 12rem; margin: 0; color: var(--muted); font-size: 0.9rem; }
+.tools-strip .tools-strip-copy strong { color: var(--fg); }
+label.settings-toggle {
+  display: flex; gap: 1rem; align-items: flex-start;
+  margin: 0.45rem 0; padding: 0.75rem 1rem; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+}
+label.settings-toggle input[type="checkbox"] {
+  margin-top: 0.35rem; width: 1.15rem; height: 1.15rem; flex-shrink: 0;
+}
 </style>
 "#
 }
 
 fn nav_html(active: &str) -> String {
-    // Top chrome only — About / Games / Overview / Settings / Stats (ABC).
-    // Fixes → Settings; Hardware → Stats; Welcome/Changelog/Help/Features/Version → About.
+    // Top chrome only — About / Games / Settings / Stats (ABC). Overview removed.
+    // Features / Fixes / Hardware → Stats; Welcome/Changelog/Help/Version → About.
     let mut items = vec![
         ("about", "About"),
         ("games", "Games"),
-        ("overview", "Overview"),
         ("settings", "Settings"),
         ("stats", "Stats"),
+        ("tools", "Tools"),
     ];
     items.sort_by(|a, b| a.1.cmp(b.1));
     let active_norm = match active {
-        "home" | "dashboard" | "" => "overview",
-        "hardware" => "stats",
-        "fixes" => "settings",
-        "flags" | "features" | "changelog" | "help" | "welcome" | "version" | "alison" => {
-            "about"
+        "home" | "overview" | "" | "hardware" | "fixes" | "features" | "flags" => {
+            "stats"
         }
+        "changelog" | "help" | "welcome" | "version" | "alison" | "privacy" | "terms" => "about",
         other => other,
     };
     let links: String = items
@@ -439,13 +660,13 @@ fn nav_html(active: &str) -> String {
     format!("<nav class=\"links\">{links}</nav>")
 }
 
-/// About subsection strip: Alison Scorpion | Changelog | Help | Features | Version | Welcome | Privacy | Terms
+/// About subsection strip: Alison Scorpion | Changelog | Help | Version | Welcome | Privacy | Terms
+/// (Features moved under Stats.)
 fn about_subnav(active: &str) -> String {
     let items = [
         ("", "Alison Scorpion"),
         ("changelog", "Changelog"),
         ("help", "Help"),
-        ("features", "Features"),
         ("version", "Version"),
         ("welcome", "Welcome"),
         ("privacy", "Privacy"),
@@ -453,7 +674,6 @@ fn about_subnav(active: &str) -> String {
     ];
     let active_norm = match active {
         "alison" | "alison-scorpion" | "about" => "",
-        "flags" => "features",
         "privacy-policy" => "privacy",
         "terms-of-use" | "tos" => "terms",
         other => other,
@@ -477,6 +697,37 @@ fn about_subnav(active: &str) -> String {
     format!("<nav class=\"about-sub\" aria-label=\"About\">{links}</nav>")
 }
 
+/// Stats subsection strip: Session | Hardware
+fn stats_subnav(active: &str) -> String {
+    let items = [("", "Session"), ("hardware", "Hardware")];
+    let active_norm = match active {
+        "session" | "stats" => "",
+        other => other,
+    };
+    let links: String = items
+        .iter()
+        .map(|(path, label)| {
+            let href = if path.is_empty() {
+                "asx://stats".to_string()
+            } else {
+                format!("asx://stats/{path}")
+            };
+            let cur = if *path == active_norm {
+                " aria-current=\"page\""
+            } else {
+                ""
+            };
+            format!("<a href=\"{href}\"{cur}>{label}</a>")
+        })
+        .collect();
+    format!("<nav class=\"stats-sub\" aria-label=\"Stats\">{links}</nav>")
+}
+
+fn page_shell_stats(title: &str, sub: &str, body: &str) -> String {
+    let wrapped = format!("{}{}", stats_subnav(sub), body);
+    page_shell(title, "stats", &wrapped)
+}
+
 pub(crate) fn page_shell_public(title: &str, host: &str, body: &str) -> String {
     page_shell(title, host, body)
 }
@@ -486,10 +737,11 @@ pub(crate) fn page_features_body_public(shell: &Shell) -> String {
     page_features_body(shell)
 }
 
-/// Fixes body only (Settings Construct embeds this).
 pub(crate) fn page_fixes_body_public(shell: &Shell) -> String {
     page_fixes_body(shell)
 }
+
+/// Fixes body only (Settings Construct embeds this).
 
 pub(crate) fn html_escape_lite_public(s: &str) -> String {
     html_escape_lite(s)
@@ -508,6 +760,7 @@ fn page_shell_about(title: &str, about_active: &str, body: &str) -> String {
 }
 
 fn page_shell_ex(title: &str, host: &str, subnav: &str, body: &str) -> String {
+    let main_class = if host == "tools" { "tools-main" } else { "" };
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -518,7 +771,7 @@ fn page_shell_ex(title: &str, host: &str, subnav: &str, body: &str) -> String {
 {css}
 </head>
 <body>
-<main>
+<main class="{main_class}">
 {nav}
 {subnav}
 {body}
@@ -532,16 +785,56 @@ fn page_shell_ex(title: &str, host: &str, subnav: &str, body: &str) -> String {
         subnav = subnav,
         body = body,
         js = shell_js(),
+        main_class = main_class,
     )
 }
 
 fn page_fixes_body(shell: &Shell) -> String {
     let ver = env!("CARGO_PKG_VERSION");
     let _ = shell;
+    let face_events = crate::features::asx_face_events::recent_html(12);
+    let crash_note = {
+        let dir = crate::features::asx_crash_report::reports_dir();
+        let newest = std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| x == "json")
+            })
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                let modified = meta.modified().ok()?;
+                Some((modified, e.file_name().to_string_lossy().into_owned()))
+            })
+            .max_by_key(|(t, _)| *t);
+        match newest {
+            Some((_, name)) => format!(
+                "Newest Rust panic JSON: <code>{}</code> under <code>{}</code>.",
+                html_escape_lite(&name),
+                html_escape_lite(&dir.display().to_string())
+            ),
+            None => format!(
+                "No Rust panic JSON under <code>{}</code> yet.",
+                html_escape_lite(&dir.display().to_string())
+            ),
+        }
+    };
     format!(
         r#"
 <h1>Fixes</h1>
 <p class="lead">Common Satellite problems and what to do. Face <code>{ver}</code>. Settings submenu — actions below open the same confirms as Settings → Privacy.</p>
+
+<div class="card">
+  <h3>Live face events (web process / memory)</h3>
+  <p>YouTube closes are often <strong>WebKit / NVIDIA SIGSEGV</strong>, not Rust <code>panic!</code> — so the old crash-report dialog stays stale. Face events below update when a web process dies or is hard-killed.</p>
+  <p class="mono">{crash_note}</p>
+</div>
+{face_events}
 
 <div class="card">
   <h3>Site keeps signing me out / Google login loops (TextNow)</h3>
@@ -586,7 +879,7 @@ fn page_fixes_body(shell: &Shell) -> String {
 
 <h2>Quick links</h2>
 <ul class="plain">
-  <li><a href="asx://about/features"><code>asx://about/features</code></a> — all feature toggles</li>
+  <li><a href="asx://settings/features"><code>asx://settings/features</code></a> — all feature toggles</li>
   <li><a href="asx://settings"><code>asx://settings</code></a> — Construct Settings hub</li>
   <li><a href="asx://stats"><code>asx://stats</code></a> — local session + hardware</li>
   <li><a href="asx://about/version"><code>asx://about/version</code></a> — face / WebKit / binary</li>
@@ -654,7 +947,7 @@ fn page_features_body(shell: &Shell) -> String {
     format!(
         r#"
 <h1>Features</h1>
-<p class="lead">Every product feature toggle (same catalog as Settings → Features). <strong>{on_count}</strong> on / <strong>{off}</strong> off · <strong>{total}</strong> total across {group_count} groups. Alias: <code>asx://flags</code> · About › Features.</p>
+<p class="lead">Every product feature toggle (Settings → Features). <strong>{on_count}</strong> on / <strong>{off}</strong> off · <strong>{total}</strong> total across {group_count} groups. Alias: <code>asx://flags</code>.</p>
 <p class="mono">Experimental: <a href="asx://flags/experimental"><code>asx://flags/experimental</code></a> (Stay Awake).</p>
 <div class="stat-grid">
   <div class="stat"><span class="n">{total}</span><span class="l">Features</span></div>
@@ -735,7 +1028,7 @@ function asxResourceRow(button,action) {{
 fn page_flags(shell: &Shell, path: &str) -> String {
     let sub = path.trim().trim_matches('/');
     match sub {
-        "" | "features" => page_about_family(shell, "features"),
+        "" | "features" => crate::features::asx_settings_chrome::page(shell, "features"),
         "experimental" | "exp" => page_shell(
             "Experimental flags",
             "flags",
@@ -777,13 +1070,13 @@ fn page_games(path: &str) -> String {
 fn games_roots() -> Vec<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let data = copper_mcp::local_profiles::profile_data_root(None);
+    // Prefer complete ASX / checkout packs before legacy copper/games (often stale).
     vec![
+        home.join(".local/share/asx-satellite/games"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../games"),
         data.join("addons").join("pkg").join("games"),
         PathBuf::from(dirs_data()).join("games"),
-        home.join(".local/share/asx-satellite/games"),
         home.join(".local/share/copper/games"),
-        // Dev / pack checkout next to the face repo.
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../games"),
     ]
 }
 
@@ -794,17 +1087,26 @@ pub(crate) fn resolve_game_id_public(raw: &str) -> String {
 fn resolve_game_id(raw: &str) -> String {
     match raw {
         "2048" => "g2048".into(),
-        "t-rex" | "trex" | "dinosaur" => "dino".into(),
+        "t-rex" | "trex" | "dinosaur" | "block-runner" | "blockrunner" => "dino".into(),
         "space-invaders" | "spaceinvaders" => "invaders".into(),
         "tic-tac-toe" | "ttt" => "tictactoe".into(),
         "breakout" | "brick" => "breakout".into(),
         "connect-four" | "connectfour" | "c4" => "connect4".into(),
         "lights-out" | "lights" => "lightsout".into(),
+        "rr" | "roulette" | "russian-roulette" => "russian_roulette".into(),
         other => other.to_string(),
     }
 }
 
-fn find_games_pack() -> Option<(PathBuf, JsonValue)> {
+/// Heal incomplete packs: copy missing HTML (+ manifest) into the ASX share root
+/// from any other known root (checkout / copper / addons). Prefer complete trees.
+fn ensure_games_pack_complete() {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let dest = home.join(".local/share/asx-satellite/games");
+    let _ = std::fs::create_dir_all(&dest);
+
+    // Best manifest = most game entries among roots that have one.
+    let mut best: Option<(PathBuf, JsonValue, usize)> = None;
     for root in games_roots() {
         let manifest = root.join("manifest.json");
         let Ok(raw) = std::fs::read_to_string(&manifest) else {
@@ -813,11 +1115,88 @@ fn find_games_pack() -> Option<(PathBuf, JsonValue)> {
         let Ok(v) = serde_json::from_str::<JsonValue>(&raw) else {
             continue;
         };
-        if v.get("games").and_then(|g| g.as_array()).is_some() {
-            return Some((root, v));
+        let n = v
+            .get("games")
+            .and_then(|g| g.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        if n == 0 {
+            continue;
+        }
+        if best.as_ref().map(|(_, _, bn)| n > *bn).unwrap_or(true) {
+            best = Some((root, v, n));
         }
     }
-    None
+    let Some((_src_root, v, _)) = best else {
+        return;
+    };
+    let dest_manifest = dest.join("manifest.json");
+    if let Ok(body) = serde_json::to_string_pretty(&v) {
+        let _ = std::fs::write(&dest_manifest, body);
+    }
+    let Some(arr) = v.get("games").and_then(|g| g.as_array()) else {
+        return;
+    };
+    for g in arr {
+        let file = match g.get("file").and_then(|x| x.as_str()) {
+            Some(f) if !f.is_empty() => f,
+            _ => continue,
+        };
+        let dest_file = dest.join(file);
+        if dest_file.is_file() {
+            continue;
+        }
+        // Search every root for this HTML and copy the first hit.
+        for root in games_roots() {
+            let src = root.join(file);
+            if src.is_file() && src != dest_file {
+                if let Some(parent) = dest_file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::copy(&src, &dest_file).is_ok() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn find_games_pack() -> Option<(PathBuf, JsonValue)> {
+    ensure_games_pack_complete();
+    // Prefer the pack with the most *present* HTML files (avoids stale copper/? sizes).
+    let mut best: Option<(PathBuf, JsonValue, usize)> = None;
+    for root in games_roots() {
+        let manifest = root.join("manifest.json");
+        let Ok(raw) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<JsonValue>(&raw) else {
+            continue;
+        };
+        let Some(arr) = v.get("games").and_then(|g| g.as_array()) else {
+            continue;
+        };
+        let present = arr
+            .iter()
+            .filter(|g| {
+                g.get("file")
+                    .and_then(|x| x.as_str())
+                    .map(|f| root.join(f).is_file())
+                    .unwrap_or(false)
+            })
+            .count();
+        if present == 0 {
+            continue;
+        }
+        if best
+            .as_ref()
+            .map(|(_, _, bp)| present > *bp)
+            .unwrap_or(true)
+        {
+            best = Some((root, v, present));
+        }
+    }
+    best.map(|(r, v, _)| (r, v))
 }
 
 fn page_game_play(raw_id: &str) -> String {
@@ -832,7 +1211,7 @@ fn page_game_play(raw_id: &str) -> String {
                 "games",
                 &format!(
                     r#"
-<p><a href="asx://games">← Games</a></p>
+<p><a class="btn asx-back" href="asx://games" role="button">Back to Games Index</a></p>
 <h1>Unreadable</h1>
 <p class="lead">Could not read <code>{path}</code>.</p>
 "#,
@@ -847,7 +1226,7 @@ fn page_game_play(raw_id: &str) -> String {
             "games",
             &format!(
                 r#"
-<p><a href="asx://games">← Games</a></p>
+<p><a class="btn asx-back" href="asx://games" role="button">Back to Games Index</a></p>
 <h1>Missing pack</h1>
 <p class="lead">No games pack on disk for <code>{id}</code>.</p>
 "#,
@@ -868,7 +1247,7 @@ fn page_game_play(raw_id: &str) -> String {
             "games",
             &format!(
                 r#"
-<p><a href="asx://games">← Games</a></p>
+<p><a class="btn asx-back" href="asx://games" role="button">Back to Games Index</a></p>
 <h1>Unknown game</h1>
 <p class="lead">No game <code>{id}</code>. Try <a href="asx://games">asx://games</a>.</p>
 "#,
@@ -888,7 +1267,7 @@ fn page_game_play(raw_id: &str) -> String {
             "games",
             &format!(
                 r#"
-<p><a href="asx://games">← Games</a></p>
+<p><a class="btn asx-back" href="asx://games" role="button">Back to Games Index</a></p>
 <h1>Unreadable</h1>
 <p class="lead">Could not read <code>{path}</code>.</p>
 "#,
@@ -898,227 +1277,929 @@ fn page_game_play(raw_id: &str) -> String {
     }
 }
 
-struct ResourcesGamesView {
-    install_all_bar: String,
-    jump: String,
-    rows: String,
+/// One Game Block: name, size, ASCII preview, description, Play — not a bare hyperlink row.
+fn game_block_html(
+    id: &str,
+    name: &str,
+    desc: &str,
+    preview: &str,
+    size_label: &str,
+) -> (String, String) {
+    let href = format!("asx://games/{id}");
+    let needle = format!("{name} {id} {desc}").to_ascii_lowercase();
+    let jump = format!(
+        r##"<a href="#game-{id}">{name}</a>"##,
+        id = html_escape_attr(id),
+        name = html_escape_lite(name),
+    );
+    let block = format!(
+        r##"<div class="card game-card game-block" id="game-{id}" data-search="{needle}">
+  <h2>{name}</h2>
+  <p class="mono">Size: {size}</p>
+  <pre class="mono game-ascii" aria-hidden="true">{preview}</pre>
+  <p>Description: {desc}</p>
+  <p class="actions"><a class="btn primary" href="{href}">Play</a></p>
+</div>"##,
+        id = html_escape_attr(id),
+        name = html_escape_lite(name),
+        size = html_escape_lite(size_label),
+        preview = html_escape_lite(preview),
+        desc = html_escape_lite(desc),
+        href = html_escape_attr(&href),
+        needle = html_escape_attr(&needle),
+    );
+    (jump, block)
 }
 
-fn resources_games_catalog_html() -> Option<ResourcesGamesView> {
-    let index = crate::features::asx_resources::cached_index()?;
-    let mut entries: Vec<_> = index.satellite.games.iter().collect();
-    if entries.is_empty() {
-        return None;
+fn format_game_file_size(path: &std::path::Path) -> String {
+    if let Ok(bytes) = std::fs::metadata(path).map(|m| m.len()) {
+        return crate::features::asx_resources::format_pack_size(bytes);
     }
-    entries.sort_by(|a, b| a.1.name.to_ascii_lowercase().cmp(&b.1.name.to_ascii_lowercase()));
-    let total_bytes = crate::features::asx_resources::catalog_games_total_bytes(&index);
-    let total_label = crate::features::asx_resources::format_pack_size(total_bytes);
-    let install_all_bar = format!(
-        r#"<div class="card" style="margin-bottom:0.75rem">
-  <p class="actions" style="margin:0">
-    <button type="button" class="primary" onclick="asx('installAllGames',{{}})">Install All Games</button>
-    <span class="mono" style="margin-left:0.5rem">Total size: {total}</span>
-  </p>
-  <p class="lead" style="margin:0.5rem 0 0;font-size:0.9rem">Nothing pre-installed — pick Install or install the full catalog. Sizes are <code>.asx</code> download weights from ASX Resources.</p>
-</div>"#,
-        total = html_escape_lite(&total_label),
-    );
+    // Stale pack root: look up the same filename in other known roots.
+    if let Some(name) = path.file_name() {
+        for root in games_roots() {
+            let alt = root.join(name);
+            if alt == path {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::metadata(&alt).map(|m| m.len()) {
+                return crate::features::asx_resources::format_pack_size(bytes);
+            }
+        }
+    }
+    "missing".into()
+}
+
+fn page_games_index_from_pack(root: PathBuf, v: JsonValue) -> String {
+    let mut arr = v
+        .get("games")
+        .and_then(|g| g.as_array())
+        .cloned()
+        .unwrap_or_default();
+    arr.sort_by(|a, b| {
+        let an = a
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let bn = b
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        an.cmp(&bn)
+    });
     let mut games_html = String::new();
     let mut jump = String::new();
-    for (id, meta) in entries {
-        let name = if meta.name.is_empty() {
-            id.as_str()
-        } else {
-            meta.name.as_str()
-        };
-        let desc = if meta.description.is_empty() {
-            "Offline waiting-room game."
-        } else {
-            meta.description.as_str()
-        };
-        let size = crate::features::asx_resources::format_pack_size(meta.bytes);
-        let installed = crate::features::asx_resources::game_installed(id);
-        let href = format!("asx://games/{id}");
-        let needle = format!("{name} {id} {desc}").to_ascii_lowercase();
-        jump.push_str(&format!(
-            r##"<a href="#game-{id}">{name}</a>"##,
-            id = html_escape_attr(id),
-            name = html_escape_lite(name),
-        ));
-        let actions = if installed {
-            format!(
-                r#"<a class="btn primary" href="{href}">Play</a>
-    <button type="button" onclick="asx('uninstallGame',{{id:'{id}'}})">Uninstall</button>"#,
-                href = html_escape_attr(&href),
-                id = html_escape_attr(id),
-            )
-        } else {
-            format!(
-                r#"<button type="button" class="primary" onclick="asx('installGame',{{id:'{id}'}})">Install</button>"#,
-                id = html_escape_attr(id),
-            )
-        };
-        games_html.push_str(&format!(
-            r##"<div class="card game-card" id="game-{id}" data-search="{needle}">
-  <h2>{name}</h2>
-  <p>{desc}</p>
-  <p class="mono">Total size: {size}</p>
-  <p class="actions">{actions}</p>
-</div>"##,
-            id = html_escape_attr(id),
-            name = html_escape_lite(name),
-            desc = html_escape_lite(desc),
-            size = html_escape_lite(&size),
-            needle = html_escape_attr(&needle),
-            actions = actions,
-        ));
+    let mut total: u64 = 0;
+    for g in &arr {
+        let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("game");
+        let name = g.get("name").and_then(|x| x.as_str()).unwrap_or(id);
+        let desc = g
+            .get("description")
+            .and_then(|x| x.as_str())
+            .unwrap_or("Offline waiting-room game.");
+        let preview = g
+            .get("preview")
+            .and_then(|x| x.as_str())
+            .unwrap_or("····");
+        let file = g.get("file").and_then(|x| x.as_str()).unwrap_or("");
+        let path = root.join(file);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            total = total.saturating_add(meta.len());
+        }
+        let size = format_game_file_size(&path);
+        let (j, block) = game_block_html(id, name, desc, preview, &size);
+        jump.push_str(&j);
+        games_html.push_str(&block);
     }
-    Some(ResourcesGamesView {
-        install_all_bar,
-        jump,
-        rows: games_html,
-    })
+    let total_label = crate::features::asx_resources::format_pack_size(total);
+    let root_s = root.display().to_string();
+    let body = games_index_body_with_filter(
+        &format!(
+            r#"<p class="lead">Every game ships as a small HTML block — no Install step. Pack total <strong>{total}</strong> under <code>{root}</code>. Use the filter below to narrow this list.</p>"#,
+            total = html_escape_lite(&total_label),
+            root = html_escape_lite(&root_s),
+        ),
+        &jump,
+        &games_html,
+    );
+    page_shell("Games", "games", &body)
 }
 
 fn page_games_index() -> String {
-    let mut games_html = String::new();
-    let mut jump = String::new();
-    let mut found_root: Option<PathBuf> = None;
-    let mut from_resources = false;
-    let mut resources_bar = String::new();
-    if let Some(view) = resources_games_catalog_html() {
-        resources_bar = view.install_all_bar;
-        jump = view.jump;
-        games_html = view.rows;
-        from_resources = true;
-    } else if let Some((root, v)) = find_games_pack() {
-        found_root = Some(root);
-        let mut arr = v
-            .get("games")
-            .and_then(|g| g.as_array())
-            .cloned()
-            .unwrap_or_default();
-        arr.sort_by(|a, b| {
-            let an = a
-                .get("name")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let bn = b
-                .get("name")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            an.cmp(&bn)
-        });
-        for g in &arr {
-            let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("game");
-            let name = g.get("name").and_then(|x| x.as_str()).unwrap_or(id);
-            let desc = g
-                .get("description")
-                .and_then(|x| x.as_str())
-                .unwrap_or("");
-            let preview = g
-                .get("preview")
-                .and_then(|x| x.as_str())
-                .unwrap_or("····");
-            let href = format!("asx://games/{id}");
-            let needle = format!("{name} {id} {desc}").to_ascii_lowercase();
-            jump.push_str(&format!(
-                r##"<a href="#game-{id}">{name}</a>"##,
-                id = html_escape_attr(id),
-                name = html_escape_lite(name),
-            ));
-            games_html.push_str(&format!(
-                r##"<div class="card game-card" id="game-{id}" data-search="{needle}">
-  <h2>{name}</h2>
-  <p>{desc}</p>
-  <pre class="mono" style="white-space:pre;line-height:1.15;font-size:0.75rem;overflow:auto;max-height:12rem">{preview}</pre>
-  <p class="mono"><code>{href}</code></p>
-  <p><a class="btn" href="{href}">PLAY</a></p>
-</div>"##,
-                id = html_escape_attr(id),
-                name = html_escape_lite(name),
-                desc = html_escape_lite(desc),
-                preview = html_escape_lite(preview),
-                href = html_escape_attr(&href),
-                needle = html_escape_attr(&needle),
-            ));
+    // Prefer on-disk pack with ASCII Game Blocks. Remote catalog Install rows
+    // looked like hyperlink lists and hid the visual pattern Alice wants.
+    if let Some((root, v)) = find_games_pack() {
+        return page_games_index_from_pack(root, v);
+    }
+    let body = r#"
+<h1>Games</h1>
+<p class="lead">No local games pack found. Expected <code>manifest.json</code> + HTML under <code>~/.local/share/asx-satellite/addons/pkg/games/</code> or the face <code>games/</code> checkout.</p>
+<div class="card">
+  <p class="mono">Type <code>asx://games</code> after the pack is present.</p>
+</div>
+"#;
+    page_shell("Games", "games", body)
+}
+
+/// Soft/hard tools cache ceiling (1 GiB). Clear tools cache before more growth.
+const TOOLS_CACHE_LIMIT_BYTES: u64 = 1_073_741_824;
+
+/// Product tools catalog — `asx://tools`; calculator at `asx://tools/calculator` (alias `asx://calculator`).
+fn page_tools(path: &str) -> String {
+    let id = path.trim().trim_matches('/');
+    match id {
+        "" => page_tools_index(),
+        "calculator" => page_tools_calculator(),
+        "scorpion-review" => page_tools_scorpion_review(),
+        "timer" => page_tools_pack("timer.html", "Timer"),
+        "calendar" => page_tools_pack("calendar.html", "Calendar"),
+        "sticky-notes" => page_tools_pack("sticky-notes.html", "Sticky Notes"),
+        "alarm" => page_tools_pack("alarm.html", "Alarm Clock"),
+        "mindmap" | "mind-map" => page_tools_pack("mindmap.html", "Mind Map"),
+        "paint" => page_tools_pack("paint.html", "Paint"),
+        "editor" => page_tools_pack("editor.html", "Rich Text Editor"),
+        "viewer" | "document-viewer" => page_tools_pack("viewer.html", "Document Viewer"),
+        other => page_shell(
+            "Tools",
+            "tools",
+            &format!(
+                r#"
+<p><a class="btn asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>Coming</h1>
+<p class="lead">No tool route for <code>{other}</code> yet. See the <a href="asx://tools">tools index</a>.</p>
+"#,
+                other = html_escape_lite(other),
+            ),
+        ),
+    }
+}
+
+fn tools_pack_roots() -> Vec<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    vec![
+        home.join(".local/share/asx-satellite/tools"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools"),
+    ]
+}
+
+/// Heal / refresh tools pack: copy checkout HTML into the ASX share root when
+/// missing or when the checkout copy is newer / different size (games-pack pattern).
+fn ensure_tools_pack_complete() {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let dest = home.join(".local/share/asx-satellite/tools");
+    let _ = std::fs::create_dir_all(&dest);
+    // Pack-only tool HTML files (not Construct-embedded pages).
+    const PACK_FILES: &[&str] = &[
+        "timer.html",
+        "calendar.html",
+        "sticky-notes.html",
+        "alarm.html",
+        "mindmap.html",
+        "paint.html",
+        "editor.html",
+        "viewer.html",
+    ];
+    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools");
+    for file in PACK_FILES {
+        let dest_file = dest.join(file);
+        let checkout_file = checkout.join(file);
+        if checkout_file.is_file() {
+            let need_copy = match (std::fs::metadata(&checkout_file), std::fs::metadata(&dest_file))
+            {
+                (Ok(src), Ok(dst)) => {
+                    src.len() != dst.len()
+                        || src
+                            .modified()
+                            .ok()
+                            .zip(dst.modified().ok())
+                            .map(|(a, b)| a > b)
+                            .unwrap_or(true)
+                }
+                (Ok(_), Err(_)) => true,
+                _ => false,
+            };
+            if need_copy {
+                let _ = std::fs::copy(&checkout_file, &dest_file);
+            }
+            continue;
+        }
+        if dest_file.is_file() {
+            continue;
+        }
+        for root in tools_pack_roots() {
+            let src = root.join(file);
+            if src.is_file() && src != dest_file && std::fs::copy(&src, &dest_file).is_ok() {
+                break;
+            }
         }
     }
-    let body = if games_html.is_empty() {
-        format!(
-            r#"
-<h1>Games</h1>
-<p class="lead">Offline / waiting-room games from <a href="https://github.com/aliceinailand/asx-resources">ASX Resources</a>.</p>
-<div class="card">
-  <p>Catalog: root <code>catalog.json</code> → <code>satellite/games/{{id}}.asx</code>. Installs unpack to <code>~/.local/share/asx-satellite/addons/pkg/games/{{id}}/</code> (zip root <code>manifest.json</code> + entry HTML). Registry: <code>~/.local/share/asx-satellite/installed.json</code>.</p>
-  <p class="mono">Type <code>asx://games</code> or <code>asx://games/snake</code>.</p>
-  <p><button type="button" class="primary" onclick="asx('refreshResourcesIndex',{{}})">Refresh catalog</button></p>
-</div>
-"#
-        )
-    } else if from_resources {
-        games_index_body_with_filter(
-            &jump,
-            &games_html,
-            &format!(
-                r#"{bar}
-<p class="lead">Catalog from <a href="https://github.com/aliceinailand/asx-resources">ASX Resources</a> <code>catalog.json</code>. Installs unpack to <code>addons/pkg/games/{{id}}/</code>.</p>
-<div class="actions" style="margin:0 0 0.75rem">
-  <button type="button" onclick="asx('refreshResourcesIndex',{{}})">Refresh catalog</button>
-  <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('games-filter').value}})">Search in Construct →</button>
-</div>"#,
-                bar = resources_bar,
+}
+
+fn resolve_tools_pack_file(file: &str) -> Option<PathBuf> {
+    ensure_tools_pack_complete();
+    for root in tools_pack_roots() {
+        let path = root.join(file);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn page_tools_pack(file: &str, title: &str) -> String {
+    match resolve_tools_pack_file(file) {
+        Some(path) => match std::fs::read_to_string(&path) {
+            Ok(html) => html,
+            Err(_) => page_shell(
+                title,
+                "tools",
+                &format!(
+                    r#"
+<p><a class="btn asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>Unreadable</h1>
+<p class="lead">Could not read <code>{path}</code>.</p>
+"#,
+                    path = html_escape_lite(&path.display().to_string()),
+                ),
             ),
+        },
+        None => page_shell(
+            title,
+            "tools",
+            &format!(
+                r#"
+<p><a class="btn asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>Missing pack</h1>
+<p class="lead">No <code>{file}</code> under <code>~/.local/share/asx-satellite/tools/</code>. Relaunch after pack heal.</p>
+"#,
+                file = html_escape_lite(file),
+            ),
+        ),
+    }
+}
+
+fn asx_share_root() -> PathBuf {
+    copper_mcp::local_profiles::profile_data_root(None)
+}
+
+/// Paths this tool owns under the ASX share root (pack HTML, ledger, cache, tmp).
+fn tool_owned_paths(id: &str) -> Vec<PathBuf> {
+    let root = asx_share_root();
+    let tools = root.join("tools");
+    match id {
+        "calculator" => vec![], // Construct HTML lives in the face ELF
+        "scorpion-review" => vec![root.join("scorpion-review"), tools.join("scorpion-review")],
+        "canvas" => vec![tools.join("canvas")], // board Yjs under copper/ is not tools-cache
+        "pdf-suite" | "document-viewer" => {
+            vec![root.join("pdf"), tools.join("pdf")]
+        }
+        other => vec![tools.join(other)],
+    }
+}
+
+fn dir_size_bytes(path: &std::path::Path) -> u64 {
+    if !path.exists() {
+        return 0;
+    }
+    if path.is_file() {
+        return std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    }
+    let mut total = 0u64;
+    let Ok(walker) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in walker.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total = total.saturating_add(dir_size_bytes(&p));
+        } else if let Ok(meta) = entry.metadata() {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+fn tool_disk_bytes(id: &str) -> u64 {
+    tool_owned_paths(id)
+        .iter()
+        .map(|p| dir_size_bytes(p))
+        .fold(0u64, u64::saturating_add)
+}
+
+fn tool_disk_label(id: &str) -> String {
+    let n = tool_disk_bytes(id);
+    if n == 0 {
+        "—".into()
+    } else {
+        crate::features::asx_resources::format_pack_size(n)
+    }
+}
+
+/// Aggregate tools disk under share: `tools/` + `pdf/` + `scorpion-review/` (not games/FMS).
+fn tools_aggregate_disk_bytes() -> u64 {
+    let root = asx_share_root();
+    ["tools", "pdf", "scorpion-review"]
+        .iter()
+        .map(|name| dir_size_bytes(&root.join(name)))
+        .fold(0u64, u64::saturating_add)
+}
+
+fn tools_cache_clear_paths() -> Vec<PathBuf> {
+    let root = asx_share_root();
+    vec![
+        root.join("tools").join("cache"),
+        root.join("tools").join("tmp"),
+        root.join("pdf").join("cache"),
+        root.join("pdf").join("tmp"),
+        root.join("scorpion-review").join("cache"),
+        root.join("scorpion-review").join("tmp"),
+    ]
+}
+
+fn clear_tools_cache_dirs() -> u64 {
+    let mut removed = 0u64;
+    for path in tools_cache_clear_paths() {
+        if !path.exists() {
+            continue;
+        }
+        let before = dir_size_bytes(&path);
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::create_dir_all(&path);
+        removed = removed.saturating_add(before);
+    }
+    removed
+}
+
+fn ask_clear_tools_cache(shell: &Shell) {
+    crate::features::settings::confirm(
+        shell,
+        "Clear tools cache?",
+        "Deletes tool temp/cache folders under ~/.local/share/asx-satellite/tools|pdf|scorpion-review (cache/ and tmp/ only). Games pack, FMS library, profiles, and canvas boards stay.",
+        "Clear tools cache",
+        |s| {
+            let n = clear_tools_cache_dirs();
+            let label = crate::features::asx_resources::format_pack_size(n);
+            s.toast(&format!("Tools cache cleared ({label})"));
+            s.open("asx://tools", OpenTab::default());
+        },
+    );
+}
+
+/// One Tools card — emoji + title + muted desc + Open/Coming badge + size + full-width CTA.
+/// Open only when `href` is Some (route actually works today). No ASCII art.
+fn tool_tile_html(
+    id: &str,
+    icon: &str,
+    name: &str,
+    desc: &str,
+    size_label: &str,
+    href: Option<&str>,
+) -> String {
+    let needle = format!("{name} {id} {desc}").to_ascii_lowercase();
+    let open = href.is_some();
+    let badge = if open {
+        r##"<span class="tool-status open" aria-label="Status Open">Open</span>"##
+    } else {
+        r##"<span class="tool-status coming" aria-label="Status Coming">Coming</span>"##
+    };
+    let cta = if let Some(u) = href {
+        format!(
+            r##"<a class="btn primary tool-cta" href="{href}" aria-label="Open {name}">Open →</a>"##,
+            href = html_escape_attr(u),
+            name = html_escape_attr(name),
         )
     } else {
-        let root = found_root
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        games_index_body_with_filter(
-            &jump,
-            &games_html,
-            &format!(
-                r#"<p class="lead">Construct index from <code>{root}</code>. Jump links scroll the list; PLAY opens <code>asx://games/{{id}}</code>.</p>
-<div class="actions" style="margin:0 0 0.75rem">
-  <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('games-filter').value}})">Search in Construct →</button>
-</div>"#,
-                root = html_escape_lite(&root),
-            ),
+        format!(
+            r##"<span class="btn disabled tool-cta" aria-disabled="true" aria-label="{name} Coming Soon">Coming Soon</span>"##,
+            name = html_escape_attr(name),
         )
     };
-    page_shell("Games", "games", &body)
+    format!(
+        r##"<article class="tool-tile" id="tool-{id}" data-search="{needle}">
+  <div class="tool-icon" aria-hidden="true">{icon}</div>
+  <h2 class="tool-title">{name} {badge}</h2>
+  <p class="tool-desc">{desc}</p>
+  <p class="tool-meta">Size: {size}</p>
+  {cta}
+</article>"##,
+        id = html_escape_attr(id),
+        icon = html_escape_lite(icon),
+        name = html_escape_lite(name),
+        badge = badge,
+        desc = html_escape_lite(desc),
+        size = html_escape_lite(size_label),
+        needle = html_escape_attr(&needle),
+        cta = cta,
+    )
+}
+
+fn page_tools_index() -> String {
+    // Card grid (Games/Settings chrome). Roulette stays on Games only.
+    // Open = route works today; Coming = not implemented yet.
+    ensure_tools_pack_complete();
+    struct ToolEnt {
+        id: &'static str,
+        icon: &'static str,
+        name: &'static str,
+        desc: &'static str,
+        href: Option<&'static str>,
+    }
+    let tools: &[ToolEnt] = &[
+        ToolEnt {
+            id: "calculator",
+            icon: "🧮",
+            name: "Calculator",
+            desc: "Offline basic + scientific keys. Alias asx://calculator.",
+            href: Some("asx://tools/calculator"),
+        },
+        ToolEnt {
+            id: "scorpion-review",
+            icon: "🦂",
+            name: "Alison Scorpion Review",
+            desc: "Paste-and-lint: hedges, [Ex. N] anchors, chrono cues. Structural gates only — no LLM.",
+            href: Some("asx://tools/scorpion-review"),
+        },
+        ToolEnt {
+            id: "canvas",
+            icon: "🖼️",
+            name: "Canvas",
+            desc: "Whiteboard sketch (copper://canvas). Raster Paint is still coming.",
+            href: Some("copper://canvas"),
+        },
+        ToolEnt {
+            id: "pdf-suite",
+            icon: "📄",
+            name: "PDF Suite",
+            desc: "P1 organize pending — nine sub-routes (~111 tools). Not built this cut.",
+            href: None,
+        },
+        ToolEnt {
+            id: "document-viewer",
+            icon: "📑",
+            name: "Document viewer",
+            desc: "PDF.js viewer (CDN). View / zoom / thumbs / find. Pack-only.",
+            href: Some("asx://tools/viewer"),
+        },
+        ToolEnt {
+            id: "rich-text",
+            icon: "✍️",
+            name: "Rich text editor",
+            desc: "Quill editor (CDN). Save HTML / MD / print-PDF. Pack-only.",
+            href: Some("asx://tools/editor"),
+        },
+        ToolEnt {
+            id: "paint",
+            icon: "🎨",
+            name: "Paint",
+            desc: "Fabric.js canvas paint (CDN). Brush, shapes, undo, PNG/JSON. Pack-only.",
+            href: Some("asx://tools/paint"),
+        },
+        ToolEnt {
+            id: "deck",
+            icon: "📽️",
+            name: "DeckForge",
+            desc: "Presentation editor — needs pptx crate (Rust).",
+            href: None,
+        },
+        ToolEnt {
+            id: "calendar",
+            icon: "📅",
+            name: "Calendar",
+            desc: "Month grid + local events. Pack-only.",
+            href: Some("asx://tools/calendar"),
+        },
+        ToolEnt {
+            id: "sticky-notes",
+            icon: "🗒️",
+            name: "Sticky notes",
+            desc: "Local sticky cards (localStorage). Pack-only.",
+            href: Some("asx://tools/sticky-notes"),
+        },
+        ToolEnt {
+            id: "alarm",
+            icon: "⏰",
+            name: "Alarm clock",
+            desc: "Local alarms + Web Audio + notify. Pack-only.",
+            href: Some("asx://tools/alarm"),
+        },
+        ToolEnt {
+            id: "timer",
+            icon: "⏱",
+            name: "Timer",
+            desc: "Countdown + elapsed. Pack-only HTML; Web Audio beep; localStorage last countdown.",
+            href: Some("asx://tools/timer"),
+        },
+        ToolEnt {
+            id: "audio-recorder",
+            icon: "🎙️",
+            name: "Audio recorder",
+            desc: "Needs rodio/cpal (Rust).",
+            href: None,
+        },
+        ToolEnt {
+            id: "screen-recorder",
+            icon: "🖥️",
+            name: "Screen recorder",
+            desc: "Needs Wayland/X11 capture crate (Rust).",
+            href: None,
+        },
+        ToolEnt {
+            id: "lynx",
+            icon: "🌐",
+            name: "Lynx",
+            desc: "Needs second WebView (Rust).",
+            href: None,
+        },
+        ToolEnt {
+            id: "mind-map",
+            icon: "🧠",
+            name: "Mind map",
+            desc: "Markdown → D3 tree (CDN). Pack-only.",
+            href: Some("asx://tools/mindmap"),
+        },
+        ToolEnt {
+            id: "notebook",
+            icon: "📓",
+            name: "Notebook",
+            desc: "Needs gemini-rust + Smol Server (Rust).",
+            href: None,
+        },
+        ToolEnt {
+            id: "coder",
+            icon: "💻",
+            name: "Coder",
+            desc: "Needs portable-pty + LSP (Rust).",
+            href: None,
+        },
+    ];
+
+    let mut tiles = String::new();
+    let mut open_n = 0u32;
+    let mut coming_n = 0u32;
+    let mut total_bytes = 0u64;
+    for t in tools {
+        let bytes = tool_disk_bytes(t.id);
+        total_bytes = total_bytes.saturating_add(bytes);
+        let size = tool_disk_label(t.id);
+        if t.href.is_some() {
+            open_n += 1;
+        } else {
+            coming_n += 1;
+        }
+        tiles.push_str(&tool_tile_html(t.id, t.icon, t.name, t.desc, &size, t.href));
+    }
+
+    let aggregate = tools_aggregate_disk_bytes();
+    let total_label = if total_bytes == 0 {
+        "—".into()
+    } else {
+        crate::features::asx_resources::format_pack_size(total_bytes)
+    };
+    let agg_display = if aggregate == 0 {
+        "0 B".to_string()
+    } else {
+        crate::features::asx_resources::format_pack_size(aggregate)
+    };
+    let over_limit = aggregate >= TOOLS_CACHE_LIMIT_BYTES;
+    let strip = if over_limit {
+        format!(
+            r##"<div class="tools-strip alert" role="alert">
+  <p class="tools-strip-copy">Tools disk <strong>{used}</strong> of 1&nbsp;GB — cache full. Clear temp/cache under tools|pdf|scorpion-review (games/FMS untouched).</p>
+  <button type="button" class="primary" onclick="asx('clearToolsCache')" aria-label="Clear tools cache">Clear cache</button>
+</div>"##,
+            used = html_escape_lite(&agg_display),
+        )
+    } else {
+        format!(
+            r##"<div class="tools-strip">
+  <p class="tools-strip-copy">Tools disk <strong>{used}</strong> of 1&nbsp;GB · pack total <strong>{total}</strong> · Open {open} · Coming {coming}</p>
+  <button type="button" onclick="asx('clearToolsCache')" aria-label="Clear tools cache">Clear cache</button>
+</div>"##,
+            used = html_escape_lite(&agg_display),
+            total = html_escape_lite(&total_label),
+            open = open_n,
+            coming = coming_n,
+        )
+    };
+
+    let mut body = String::new();
+    body.push_str(
+        r##"
+<h1>Tools</h1>
+<p class="lead">Card grid matching Games/Settings chrome. <strong>Open</strong> means the route works today; <strong>Coming</strong> is not implemented yet. Russian Roulette stays on <a href="asx://games">asx://games</a>.</p>
+"##,
+    );
+    body.push_str(&strip);
+    body.push_str(
+        r##"
+<input class="search-live" id="tools-filter" type="search" placeholder="Live filter tools…" autocomplete="off" aria-label="Filter tools" />
+<div class="tools-grid" id="tools-grid">
+"##,
+    );
+    body.push_str(&tiles);
+    body.push_str(
+        r##"
+</div>
+<script>
+(function(){
+  var q=document.getElementById('tools-filter');
+  if(!q) return;
+  function apply(){
+    var n=(q.value||'').trim().toLowerCase();
+    document.querySelectorAll('.tool-tile').forEach(function(c){
+      var hay=c.getAttribute('data-search')||'';
+      c.hidden = n && hay.indexOf(n) < 0;
+    });
+  }
+  q.addEventListener('input', apply);
+})();
+</script>
+"##,
+    );
+    page_shell("Tools", "tools", &body)
+}
+
+fn page_tools_calculator() -> String {
+    let body = r#"
+<p><a class="btn asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>Calculator</h1>
+<p class="lead">Basic + scientific modes — offline HTML, zero extra crates.</p>
+<div class="card">
+  <p>
+    <label><input type="radio" name="mode" value="basic" checked> Basic</label>
+    &nbsp;
+    <label><input type="radio" name="mode" value="sci"> Scientific</label>
+  </p>
+  <input id="calc-in" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
+    style="width:100%;max-width:28rem;font-size:1.35rem;padding:0.5rem;margin:0.5rem 0" />
+  <div id="calc-keys"></div>
+  <p id="calc-out" class="mono" style="min-height:1.5rem;margin-top:0.75rem"></p>
+  <p style="margin-top:0.75rem">
+    <button type="button" class="btn" id="calc-save">Save tape</button>
+    <button type="button" class="btn" id="calc-clear-tape">Clear tape</button>
+  </p>
+  <pre id="calc-tape" class="mono" style="white-space:pre-wrap;margin-top:0.5rem;min-height:3rem;max-height:12rem;overflow:auto"></pre>
+</div>
+<script>
+(function(){
+  var inp=document.getElementById('calc-in');
+  var out=document.getElementById('calc-out');
+  var keys=document.getElementById('calc-keys');
+  var tapeEl=document.getElementById('calc-tape');
+  var TAPE_KEY='asx_calc_tape_v1';
+  var mode='basic';
+  var tape=[];
+  try{tape=JSON.parse(localStorage.getItem(TAPE_KEY)||'[]');}catch(e){tape=[];}
+  if(!Array.isArray(tape)) tape=[];
+  function showTape(){tapeEl.textContent=tape.length?tape.join('\\n'):'(empty tape)';}
+  function pushTape(line){
+    tape.push(line);
+    if(tape.length>200) tape=tape.slice(-200);
+    try{localStorage.setItem(TAPE_KEY,JSON.stringify(tape));}catch(e){}
+    showTape();
+  }
+  function render(){
+    var basic=['7','8','9','/','4','5','6','*','1','2','3','-','0','.','=','+','C','⌫'];
+    var sci=['sin','cos','tan','log','ln','√','^','π','e','(',')'].concat(basic);
+    var list=mode==='sci'?sci:basic;
+    keys.innerHTML='';
+    keys.style.display='grid';
+    keys.style.gridTemplateColumns='repeat(4, minmax(3rem, 1fr))';
+    keys.style.gap='0.35rem';
+  list.forEach(function(k){
+      var b=document.createElement('button');
+      b.type='button';
+      b.textContent=k;
+      b.className='btn';
+      b.style.padding='0.55rem';
+      b.onclick=function(){
+        if(k==='C'){inp.value='';out.textContent='';return;}
+        if(k==='⌫'){inp.value=inp.value.slice(0,-1);return;}
+        if(k==='='){try{
+          var exprRaw=inp.value;
+          var expr=exprRaw.replace(/π/g,'Math.PI').replace(/√/g,'Math.sqrt').replace(/\^/g,'**')
+            .replace(/sin/g,'Math.sin').replace(/cos/g,'Math.cos').replace(/tan/g,'Math.tan')
+            .replace(/log/g,'Math.log10').replace(/ln/g,'Math.log');
+          var v=Function('"use strict";return ('+expr+')')();
+          out.textContent=String(v);
+          pushTape(exprRaw+' = '+v);
+        }catch(e){out.textContent='Error';}
+        return;}
+        inp.value+=k;
+      };
+      keys.appendChild(b);
+    });
+  }
+  document.querySelectorAll('input[name=mode]').forEach(function(r){
+    r.onchange=function(){mode=r.value;render();};
+  });
+  document.getElementById('calc-save').onclick=function(){
+    var text=tape.length?tape.join('\\n'):'(empty)';
+    var blob=new Blob([text+'\\n'],{type:'text/plain'});
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='calculator-tape.txt';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  document.getElementById('calc-clear-tape').onclick=function(){
+    tape=[];
+    try{localStorage.removeItem(TAPE_KEY);}catch(e){}
+    showTape();
+  };
+  render();
+  showTape();
+})();
+</script>
+"#;
+    page_shell("Calculator", "tools", body)
+}
+
+fn page_tools_scorpion_review() -> String {
+    let body = r#"
+<p><a class="btn asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>Alison Scorpion Review</h1>
+<p class="lead">Deterministic legal drafting linter — CPU regex only, no LLM. Paste motion paragraphs or demand-letter text; output uses Scorpion voice (<strong>INCOMPLETE</strong> vs <strong>VERIFIED</strong> for these structural checks only).</p>
+<div class="card">
+  <label for="sr-in"><strong>Text</strong></label>
+  <textarea id="sr-in" rows="14" style="width:100%;max-width:48rem;font-family:inherit;padding:0.5rem"
+    placeholder="Paste draft text here…"></textarea>
+  <p style="margin-top:0.75rem">
+    <button type="button" class="btn" id="sr-run">Run review</button>
+    <button type="button" class="btn" id="sr-save-draft">Save draft</button>
+    <button type="button" class="btn" id="sr-save-report">Save report</button>
+    <button type="button" class="btn" id="sr-clear">Clear</button>
+  </p>
+  <pre id="sr-out" class="mono" style="white-space:pre-wrap;margin-top:1rem;min-height:6rem"></pre>
+</div>
+<p class="muted mono">Tier1 hedge lexicon · unclassifiable modals → epistemic (conservative) · exhibit <code>[Ex. N]</code> · chrono dates · boolean <code>INCOMPLETE</code>/<code>VERIFIED</code> only (Rule 1). Runs append to <code>~/.local/share/asx-satellite/scorpion-review/review-runs.jsonl</code> (O_APPEND+fsync). Ed25519 checkpoints: not shipped.</p>
+<script>
+(function(){
+  var TIER1=/\b(perhaps|maybe|possibly|might|could\b|appears?\s+to|seems?\s+to|may\s+have|allegedly|reportedly|approximately|arguably|it\s+is\s+believed|we\s+believe|in\s+our\s+view|suggests?\s+that|likely|presumably|ostensibly|purportedly|somewhat|i\s+think|i\s+believe|it\s+seems)\b/gi;
+  var EPISTEMIC=/\b(may|can|could|would|should|might)\b/gi;
+  var EXEMPT=/\[SV65H:EXEMPT[^\]]*\]|\/\/\s*scorpion:allow\b/gi;
+  var EXH=/(\[Ex\.\s*\d+\]|\bExhibit\s+\d+\b)/gi;
+  var DATE=/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/gi;
+  var CHRONO=/\b(on|before|after|during|when|dated|as\s+of)\b/i;
+  function sentences(t){
+    return t.split(/(?<=[.!?])\s+/).map(function(s){return s.trim();}).filter(Boolean);
+  }
+  function lineOf(text, idx){
+    return text.slice(0, idx).split(/\n/).length;
+  }
+  function sha256hex(s){
+    var enc=new TextEncoder().encode(s);
+    return crypto.subtle.digest('SHA-256',enc).then(function(buf){
+      return 'sha256:'+Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,'0')}).join('');
+    });
+  }
+  function run(){
+    var raw=(document.getElementById('sr-in').value||'').trim();
+    var out=document.getElementById('sr-out');
+    if(!raw){out.textContent='HOLD: empty input — paste record-backed draft text.';return;}
+    var findings=[];
+    var incomplete=false;
+    var m, tier1=[], epistemic=[];
+    TIER1.lastIndex=0;
+    while((m=TIER1.exec(raw))!==null){tier1.push({word:m[0], line:lineOf(raw,m.index)});}
+    EPISTEMIC.lastIndex=0;
+    while((m=EPISTEMIC.exec(raw))!==null){
+      if(TIER1.test(m[0])){TIER1.lastIndex=0;continue;}
+      TIER1.lastIndex=0;
+      epistemic.push({word:m[0], line:lineOf(raw,m.index)});
+    }
+    if(tier1.length){
+      incomplete=true;
+      tier1.forEach(function(h){
+        findings.push('TIER1_HEDGE line '+h.line+': “'+h.word+'” — record anchor or HOLD.');
+      });
+    }
+    if(epistemic.length){
+      incomplete=true;
+      epistemic.forEach(function(h){
+        findings.push('EPISTEMIC_MODAL line '+h.line+': “'+h.word+'” — conservative hedge flag (no silent suppress).');
+      });
+    }
+  var exemptHits=[];
+    EXEMPT.lastIndex=0;
+    while((m=EXEMPT.exec(raw))!==null){exemptHits.push(m[0]);}
+    if(exemptHits.length){
+      findings.push('EXEMPT_MARKER: '+exemptHits.length+' marker(s) present — auto ledger for exempt paths NOT shipped; do not treat as VERIFIED.');
+      incomplete=true;
+    }
+    var exhibits=[];
+    EXH.lastIndex=0;
+    while((m=EXH.exec(raw))!==null){exhibits.push(m[0]);}
+    var seenEx={};
+    exhibits=exhibits.filter(function(x){if(seenEx[x])return false;seenEx[x]=1;return true;});
+    sentences(raw).forEach(function(sent,i){
+      if(sent.length<28) return;
+      if(/^(WHEREAS|NOW,|IT IS|SECTION|ARTICLE|\d+\.)/i.test(sent)) return;
+      var hasEx=EXH.test(sent); EXH.lastIndex=0;
+      var looksFactual=/\b(is|was|were|did|denied|admitted|failed|violated|shall|must)\b/i.test(sent);
+      if(looksFactual && !hasEx){
+        incomplete=true;
+        findings.push('EXHIBIT line ~'+(i+1)+': factual sentence without [Ex. N] / Exhibit N — '+sent.slice(0,120)+(sent.length>120?'…':''));
+      }
+      if(CHRONO.test(sent)){
+        var hasDate=DATE.test(sent); DATE.lastIndex=0;
+        if(!hasDate){
+          incomplete=true;
+          findings.push('CHRONO line ~'+(i+1)+': temporal cue without calendar date — '+sent.slice(0,100)+(sent.length>100?'…':''));
+        }
+      }
+    });
+    var verdict=incomplete?'INCOMPLETE':'VERIFIED';
+    var recordLine=exhibits.length
+      ? 'THE RECORD SHOWS exhibit anchors: '+exhibits.join(', ')+'.'
+      : 'HOLD: no exhibit anchors detected in paste — SV65H needs RECORD support.';
+    if(!exhibits.length) incomplete=true;
+    if(incomplete) verdict='INCOMPLETE';
+    var block=[
+      'ALISON SCORPION REVIEW — deterministic linter (no LLM)',
+      'VERDICT: '+verdict+' (boolean gate; structural checks only)',
+      'STATUS: incomplete draft ≠ filed; divergent ≠ filed (Rule 1)',
+      '---',
+      recordLine,
+      '---',
+      findings.length ? 'FINDINGS:\n'+findings.join('\n') : 'FINDINGS: none on Tier1 / epistemic / exhibit / chrono rules.',
+      '---',
+      'Missing law, missing record, or failed match = 0.',
+      'Litigation success rates: UNMEASURED (no N≥20 case record in tree).'
+    ].join('\n');
+    out.textContent=block;
+    sha256hex(raw).then(function(hash){
+      try{asx('scorpionReview',{verdict:verdict,tier1_hedge_hits:tier1.length,epistemic_modal_hits:epistemic.length,findings_count:findings.length,exhibit_anchors:exhibits.length,input_sha256:hash,detail:{exempt_markers:exemptHits.length}});}catch(e){out.textContent=block+'\n---\nLEDGER: append failed ('+e+').';}
+    });
+  }
+  function downloadText(name, text){
+    var blob=new Blob([text||''],{type:'text/plain;charset=utf-8'});
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  document.getElementById('sr-run').onclick=run;
+  document.getElementById('sr-save-draft').onclick=function(){
+    var raw=document.getElementById('sr-in').value||'';
+    if(!raw.trim()){document.getElementById('sr-out').textContent='HOLD: empty draft — nothing to save.';return;}
+    downloadText('scorpion-review-draft.txt', raw);
+  };
+  document.getElementById('sr-save-report').onclick=function(){
+    var report=document.getElementById('sr-out').textContent||'';
+    var draft=document.getElementById('sr-in').value||'';
+    if(!report.trim()&&!draft.trim()){document.getElementById('sr-out').textContent='HOLD: run review or paste draft first.';return;}
+    var body=['=== DRAFT ===', draft, '', '=== REPORT ===', report||'(no report yet — click Run review)','']
+      .join('\\n');
+    downloadText('scorpion-review-report.txt', body);
+  };
+  document.getElementById('sr-clear').onclick=function(){
+    document.getElementById('sr-in').value='';
+    document.getElementById('sr-out').textContent='';
+  };
+})();
+</script>
+"#;
+    page_shell("Alison Scorpion Review", "tools", body)
 }
 
 fn games_index_body_with_filter(lead_and_actions: &str, jump: &str, games_html: &str) -> String {
     format!(
         r#"
 <h1>Games</h1>
+<div id="games-dl" class="games-dl" hidden>
+  <div class="games-dl-label" id="games-dl-label">Checking games…</div>
+  <progress id="games-dl-bar" max="1" value="0"></progress>
+</div>
 {lead}
 <input class="search-live" id="games-filter" type="search" placeholder="Live filter games…" autocomplete="off" />
 <h2 class="sec">Jump</h2>
 <nav class="jump" id="games-jump">{jump}</nav>
 {games}
-<p class="mono">Also: <a href="asx://overview">asx://overview</a> · <a href="asx://changelog">asx://changelog</a></p>
+<p class="mono"><a href="asx://games">asx://games</a></p>
 <script>
 (function(){{
   var q=document.getElementById('games-filter');
-  if(!q) return;
-  function apply(){{
-    var n=(q.value||'').trim().toLowerCase();
-    document.querySelectorAll('.game-card').forEach(function(c){{
-      var hay=c.getAttribute('data-search')||'';
-      c.hidden = n && hay.indexOf(n) < 0;
-    }});
-    document.querySelectorAll('#games-jump a').forEach(function(a){{
-      var id=(a.getAttribute('href')||'').replace(/^#/,'');
-      var card=document.getElementById(id);
-      a.style.display = (!card || card.hidden) ? 'none' : '';
-    }});
+  if(q){{
+    function apply(){{
+      var n=(q.value||'').trim().toLowerCase();
+      document.querySelectorAll('.game-card').forEach(function(c){{
+        var hay=c.getAttribute('data-search')||'';
+        c.hidden = n && hay.indexOf(n) < 0;
+      }});
+      document.querySelectorAll('#games-jump a').forEach(function(a){{
+        var id=(a.getAttribute('href')||'').replace(/^#/,'');
+        var card=document.getElementById(id);
+        a.style.display = (!card || card.hidden) ? 'none' : '';
+      }});
+    }}
+    q.addEventListener('input', apply);
   }}
-  q.addEventListener('input', apply);
+  // Verify every catalog game file; redownload missing from asx-resources.
+  try {{ asx('healGames',{{}}); }} catch (e) {{}}
 }})();
 </script>
 "#,
@@ -1128,24 +2209,188 @@ fn games_index_body_with_filter(lead_and_actions: &str, jump: &str, games_html: 
     )
 }
 
+/// Dashboard Construct — distinct from Stats (`asx://stats`).
+fn page_dashboard(_shell: &Shell) -> String {
+    page_dashboard_static()
+}
+
+fn page_dashboard_static() -> String {
+    let body = r#"
+<h1>Dashboard</h1>
+<p class="lead">Satellite Construct hub. Session and hardware live on <a href="asx://stats"><code>asx://stats</code></a>. Home / Alt+Home still open Stats.</p>
+<div class="card">
+  <ul class="plain">
+    <li><a href="asx://stats"><code>asx://stats</code></a> — Session · Hardware</li>
+    <li><a href="asx://quick-links"><code>asx://quick-links</code></a> — every <code>asx://</code> route</li>
+    <li><a href="asx://settings"><code>asx://settings</code></a> — preference toggles</li>
+    <li><a href="asx://tools"><code>asx://tools</code></a> — built-in utilities</li>
+    <li><a href="asx://games"><code>asx://games</code></a> — games pack</li>
+    <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
+  </ul>
+</div>
+"#;
+    page_shell("Dashboard", "dashboard", body)
+}
+
+/// Construct page: every known `asx://` route with Open + Copy (foot Quick Links).
+fn page_quick_links(shell: &Shell) -> String {
+    let mut rows = chrome_catalog(shell);
+    // Aliases first (not always in catalog as separate destinations).
+    let aliases: [(String, String, String); 7] = [
+        (
+            "Quick Links".into(),
+            "This page".into(),
+            "asx://quick-links".into(),
+        ),
+        (
+            "Home (alias)".into(),
+            "→ asx://stats".into(),
+            "asx://home".into(),
+        ),
+        (
+            "Overview (alias)".into(),
+            "→ asx://stats".into(),
+            "asx://overview".into(),
+        ),
+        (
+            "Calculator (alias)".into(),
+            "→ asx://tools/calculator".into(),
+            "asx://calculator".into(),
+        ),
+        (
+            "Flags (alias)".into(),
+            "→ asx://settings/features".into(),
+            "asx://flags".into(),
+        ),
+        (
+            "VPS (alias)".into(),
+            "→ asx://settings/vps".into(),
+            "asx://vps".into(),
+        ),
+        (
+            "Hardware (alias)".into(),
+            "→ asx://stats/hardware".into(),
+            "asx://hardware".into(),
+        ),
+    ];
+    for a in aliases.into_iter().rev() {
+        rows.insert(0, a);
+    }
+    // Deduplicate by URL (keep first).
+    let mut seen = std::collections::HashSet::<String>::new();
+    rows.retain(|(_, _, url)| {
+        if !url.starts_with("asx://") {
+            return false;
+        }
+        seen.insert(url.clone())
+    });
+    rows.sort_by(|a, b| {
+        a.2.to_ascii_lowercase()
+            .cmp(&b.2.to_ascii_lowercase())
+            .then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()))
+    });
+
+    let mut list = String::new();
+    for (title, detail, url) in &rows {
+        let t = html_escape_lite(title);
+        let d = html_escape_lite(detail);
+        let u = html_escape_lite(url);
+        let q_attr = html_escape_attr(&format!("{title} {detail} {url}"));
+        let u_attr = html_escape_attr(url);
+        list.push_str(&format!(
+            r#"<div class="card ql-row" data-q="{q_attr}">
+  <div class="ql-main">
+    <strong>{t}</strong>
+    <div class="mono"><code>{u}</code></div>
+    <p class="muted" style="margin:0.35rem 0 0">{d}</p>
+  </div>
+  <div class="ql-actions">
+    <a class="btn" href="{u_attr}">Open</a>
+    <button type="button" class="btn" data-copy="{u_attr}">Copy</button>
+  </div>
+</div>
+"#,
+            q_attr = q_attr,
+            t = t,
+            d = d,
+            u = u,
+            u_attr = u_attr,
+        ));
+    }
+    let n = rows.len();
+    let body = format!(
+        r#"
+<h1>Quick Links</h1>
+<p class="lead">Every <code>asx://</code> Construct route — Open in this tab, or Copy the address. Foot button: left of Dashboard.</p>
+<input class="search-live" id="ql-filter" type="search" placeholder="Filter links…" autocomplete="off" />
+<p class="muted mono" id="ql-count">{n} routes</p>
+<div id="ql-list">{list}</div>
+<script>
+(function(){{
+  var q=document.getElementById('ql-filter');
+  var list=document.getElementById('ql-list');
+  var count=document.getElementById('ql-count');
+  function apply(){{
+    var needle=(q.value||'').trim().toLowerCase();
+    var shown=0;
+    list.querySelectorAll('.ql-row').forEach(function(row){{
+      var hay=(row.getAttribute('data-q')||'').toLowerCase();
+      var ok=!needle||hay.indexOf(needle)>=0;
+      row.hidden=!ok;
+      if(ok) shown++;
+    }});
+    count.textContent=shown+' route'+(shown===1?'':'s');
+  }}
+  q.addEventListener('input', apply);
+  list.addEventListener('click', function(ev){{
+    var b=ev.target.closest('[data-copy]');
+    if(!b) return;
+    var url=b.getAttribute('data-copy')||'';
+    function done(ok){{
+      var prev=b.textContent;
+      b.textContent=ok?'Copied':'Copy failed';
+      setTimeout(function(){{ b.textContent=prev; }}, 1200);
+    }}
+    if(navigator.clipboard&&navigator.clipboard.writeText){{
+      navigator.clipboard.writeText(url).then(function(){{ done(true); }}).catch(function(){{ done(false); }});
+    }} else {{
+      try {{
+        var ta=document.createElement('textarea');
+        ta.value=url; document.body.appendChild(ta); ta.select();
+        done(document.execCommand('copy'));
+        document.body.removeChild(ta);
+      }} catch(e) {{ done(false); }}
+    }}
+  }});
+}})();
+</script>
+<style>
+.ql-row {{ display:flex; gap:1rem; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; }}
+.ql-main {{ flex:1; min-width:14rem; }}
+.ql-actions {{ display:flex; gap:0.45rem; flex-shrink:0; align-items:center; }}
+.ql-actions .btn {{ margin:0; }}
+.muted {{ color:var(--muted); font-size:0.9rem; }}
+</style>
+"#,
+        n = n,
+        list = list,
+    );
+    page_shell("Quick Links", "quick-links", &body)
+}
+
 /// Catalog rows for Construct live search (title, detail, url).
 pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
     let mut rows: Vec<(String, String, String)> = vec![
         (
-            "Overview".into(),
-            "Home hub".into(),
-            "asx://overview".into(),
+            "Quick Links".into(),
+            "Directory of asx:// routes".into(),
+            "asx://quick-links".into(),
         ),
-        ("Settings".into(), "Settings hub".into(), "asx://settings".into()),
+        ("Settings".into(), "All preference toggles".into(), "asx://settings".into()),
         (
             "Accounts".into(),
             "Local user accounts".into(),
             "asx://settings/accounts".into(),
-        ),
-        (
-            "Fixes".into(),
-            "Known traps (Settings)".into(),
-            "asx://settings/fixes".into(),
         ),
         (
             "VPS".into(),
@@ -1168,7 +2413,87 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "asx://settings/notifications".into(),
         ),
         ("Games".into(), "Games index".into(), "asx://games".into()),
+        (
+            "Tools".into(),
+            "Built-in utilities catalog".into(),
+            "asx://tools".into(),
+        ),
+        (
+            "Calculator".into(),
+            "Basic + scientific".into(),
+            "asx://tools/calculator".into(),
+        ),
+        (
+            "Alison Scorpion Review".into(),
+            "Hedge + exhibit + date linter".into(),
+            "asx://tools/scorpion-review".into(),
+        ),
+        (
+            "Timer".into(),
+            "Countdown + elapsed".into(),
+            "asx://tools/timer".into(),
+        ),
+        (
+            "Calendar".into(),
+            "Month grid + local events".into(),
+            "asx://tools/calendar".into(),
+        ),
+        (
+            "Sticky notes".into(),
+            "Local sticky cards".into(),
+            "asx://tools/sticky-notes".into(),
+        ),
+        (
+            "Alarm".into(),
+            "Local alarms".into(),
+            "asx://tools/alarm".into(),
+        ),
+        (
+            "Mind map".into(),
+            "Markdown → D3 tree".into(),
+            "asx://tools/mindmap".into(),
+        ),
+        (
+            "Paint".into(),
+            "Fabric.js canvas".into(),
+            "asx://tools/paint".into(),
+        ),
+        (
+            "Rich text editor".into(),
+            "Quill editor".into(),
+            "asx://tools/editor".into(),
+        ),
+        (
+            "Document viewer".into(),
+            "PDF.js viewer".into(),
+            "asx://tools/viewer".into(),
+        ),
+        (
+            "Dashboard".into(),
+            "Construct hub".into(),
+            "asx://dashboard".into(),
+        ),
         ("Stats".into(), "Session + hardware".into(), "asx://stats".into()),
+        (
+            "Settings › Features".into(),
+            "Feature toggles".into(),
+            "asx://settings/features".into(),
+        ),
+        (
+            "Settings › Fixes".into(),
+            "Known traps".into(),
+            "asx://settings/fixes".into(),
+        ),
+        (
+            "Settings › Accessibility".into(),
+            "Aa strip + scroll strip".into(),
+            "asx://settings/accessibility".into(),
+        ),
+        (
+            "Stats › Hardware".into(),
+            "Host facts".into(),
+            "asx://stats/hardware".into(),
+        ),
         (
             "About › Alison Scorpion".into(),
             "Brand about".into(),
@@ -1183,11 +2508,6 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "About › Help".into(),
             "Shortcuts".into(),
             "asx://about/help".into(),
-        ),
-        (
-            "About › Features".into(),
-            "Feature flags".into(),
-            "asx://about/features".into(),
         ),
         (
             "About › Version".into(),
@@ -1213,11 +2533,10 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
     let mut pages = shell.registry().borrow().settings_pages.clone();
     pages.sort_by(|a, b| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()));
     for p in pages {
-        let url = if p.id == "features" {
-            "asx://about/features".into()
-        } else {
-            format!("asx://settings/{}", p.id)
-        };
+        if p.id == "about" {
+            continue;
+        }
+        let url = format!("asx://settings/{}", p.id);
         rows.push((
             format!("Settings › {}", p.title),
             url.clone(),
@@ -1246,64 +2565,6 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
     rows
 }
 
-/// Home hub — full chrome rollup (everything on one page). Nav Home lands here.
-fn page_overview(shell: &Shell) -> String {
-    let ver = env!("CARGO_PKG_VERSION");
-    let webkit = webkit_version();
-    let data = dirs_data();
-    let welcomed = shell.settings().welcomed();
-    let spaces = shell.browser().spaces().count();
-    let tabs = shell.browser().all_tabs().count();
-    let body = format!(
-        r#"
-<h1>Overview</h1>
-<p class="lead">Alison Scorpion Satellite {ver} — local-first research browser. Record first. This is Home (<code>asx://overview</code> = <code>asx://home</code> = <code>asx://dashboard</code>).</p>
-
-<div class="stat-grid">
-  <div class="stat"><span class="n">{ver}</span><span class="l">Face</span></div>
-  <div class="stat"><span class="n">{spaces}</span><span class="l">Containers</span></div>
-  <div class="stat"><span class="n">{tabs}</span><span class="l">Open tabs</span></div>
-  <div class="stat"><span class="n">{webkit_short}</span><span class="l">WebKitGTK</span></div>
-</div>
-
-<div class="card">
-  <h3>Start here</h3>
-  <p>Open a container, pin your working set, use Star System for lasting pages. When something breaks in a live session, open Fixes before guessing.</p>
-  <div class="actions">
-    <button type="button" class="primary" onclick="asx('openFixes')">Open fixes</button>
-    <button type="button" onclick="asx('openFeatures')">Open features</button>
-    <a class="btn" href="asx://stats">Stats</a>
-    <a class="btn" href="asx://about/help">Help</a>
-  </div>
-</div>
-
-<div class="card">
-  <h3>This face</h3>
-  <p><strong>WebKitGTK</strong> {webkit}</p>
-  <p><strong>Welcomed</strong> {welcomed}</p>
-  <p class="mono" style="margin-top:0.75rem">Data: {data}</p>
-  <p class="mono">Cookies: {data}/profiles/default/cookies.sqlite</p>
-  <p class="mono">Binary: ~/.local/bin/asx-satellite</p>
-</div>
-
-<h2>Internal pages</h2>
-<ul class="plain">
-  <li><code>asx://overview</code> / <code>asx://home</code> / <code>asx://dashboard</code> — this page (Home)</li>
-  <li><code>asx://settings</code> — Settings Construct (+ <code>/fixes</code>)</li>
-  <li><code>asx://games</code> — Games Construct</li>
-  <li><code>asx://stats</code> — session stats + hardware</li>
-  <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Features · Version · Welcome</li>
-  <li><code>copper://canvas/…</code> — canvases</li>
-</ul>
-"#,
-        webkit_short = {
-            let w = webkit_version();
-            w.split_whitespace().next().unwrap_or(w.as_str()).to_string()
-        },
-    );
-    page_shell("Overview", "overview", &body)
-}
-
 /// About Construct — subsections under `asx://about[/…]`.
 fn page_about_family(shell: &Shell, path: &str) -> String {
     let sub = path.trim().trim_matches('/');
@@ -1311,9 +2572,7 @@ fn page_about_family(shell: &Shell, path: &str) -> String {
         "" | "alison" | "alison-scorpion" => page_about_alison(shell),
         "changelog" => page_changelog(),
         "help" => page_help(),
-        "features" | "flags" => {
-            page_shell_about("Features", "features", &page_features_body(shell))
-        }
+        "features" | "flags" => crate::features::asx_settings_chrome::page(shell, "features"),
         "version" => page_version(shell),
         "welcome" => page_welcome(shell),
         "privacy" | "privacy-policy" => page_privacy_policy(),
@@ -1322,7 +2581,7 @@ fn page_about_family(shell: &Shell, path: &str) -> String {
             let body = format!(
                 r#"
 <h1>Unknown About page</h1>
-<p class="lead">No subsection <code>{other}</code>. Try Alison Scorpion, Changelog, Help, Features, Version, Welcome, Privacy, or Terms.</p>
+<p class="lead">No subsection <code>{other}</code>. Try Alison Scorpion, Changelog, Help, Version, Welcome, Privacy, or Terms. Features lives under <a href="asx://settings/features">Settings › Features</a>.</p>
 "#,
                 other = html_escape_lite(other),
             );
@@ -1340,7 +2599,7 @@ fn page_about_alison(shell: &Shell) -> String {
     let body = format!(
         r#"
 <h1>Alison Scorpion</h1>
-<p class="lead"><strong>{app_name}</strong> is a browser for everyone. It's fast, light, and does what you need without making you configure it, install it, or fight it. Your tabs go where you want them. Your reading direction is correct. Your contrast is readable. Your motion is respected. Your hardware is enough. The games are there for the kids. The reading mode is there for when you just want the words. The high contrast is there for when the page isn't. It's all here. It's all built in. You don't need to find it, install it, or configure it. It's just there. That's the whole design. Home is <a href="asx://overview"><code>asx://overview</code></a>.</p>
+<p class="lead"><strong>{app_name}</strong> is a browser for everyone. It's fast, light, and does what you need without making you configure it, install it, or fight it. Your tabs go where you want them. Your reading direction is correct. Your contrast is readable. Your motion is respected. Your hardware is enough. The games are there for the kids. The reading mode is there for when you just want the words. The high contrast is there for when the page isn't. It's all here. It's all built in. You don't need to find it, install it, or configure it. It's just there. That's the whole design. Home is <a href="asx://stats"><code>asx://stats</code></a>.</p>
 <div class="card">
   <p><strong>Face version</strong> {ver}</p>
   <p><strong>WebKitGTK</strong> {webkit}</p>
@@ -1368,11 +2627,10 @@ fn page_about_alison(shell: &Shell) -> String {
 </div>
 <h2>Where things live</h2>
 <ul class="plain">
-  <li><code>asx://overview</code> — Home hub</li>
-  <li><code>asx://settings</code> — Settings Construct (+ Fixes)</li>
-  <li><code>asx://stats</code> — session stats + hardware</li>
+  <li><code>asx://stats</code> — Home (Session · Hardware + container telemetry)</li>
+  <li><code>asx://settings</code> — all preference toggles</li>
   <li><code>asx://games</code> — Games</li>
-  <li><code>asx://about/…</code> — this About strip (Changelog · Help · Features · Version · Welcome · Privacy · Terms)</li>
+  <li><code>asx://about/…</code> — this About strip (Changelog · Help · Version · Welcome · Privacy · Terms)</li>
   <li><code>asx://settings/accounts</code> — local user accounts (not cloud signup)</li>
   <li><code>copper://canvas/…</code> — canvases (engine scheme URL; product name is ASX)</li>
 </ul>
@@ -1487,13 +2745,26 @@ fn page_help() -> String {
 <p class="lead">Address-bar chrome and everyday shortcuts.</p>
 <h2>asx:// pages</h2>
 <ul class="plain">
-  <li><code>asx://overview</code> — Home hub (Alt+Home / Home button)</li>
+  <li><code>asx://dashboard</code> — Dashboard (foot / topbar grid icon)</li>
+  <li><code>asx://stats</code> — Home (Alt+Home): Session · Hardware · live container stats</li>
   <li><code>asx://settings/fixes</code> (alias <code>asx://fixes</code>) — live-session remedies</li>
+  <li><code>asx://settings/features</code> (alias <code>asx://features</code> / <code>asx://flags</code>) — feature toggles</li>
+  <li><code>asx://settings/accessibility</code> — Aa strip + scroll strip prefs</li>
   <li><code>asx://settings/vps</code> (alias <code>asx://vps</code>) — container VPS / VPN on one page</li>
-  <li><code>asx://about/features</code> — every feature toggle (alias <code>asx://flags</code>)</li>
-  <li><code>asx://settings</code> — Construct Settings + Zoom</li>
-  <li><code>asx://stats</code> — local session stats + hardware (not telemetry)</li>
-  <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Features · Version · Welcome · Privacy · Terms</li>
+  <li><code>asx://settings</code> — all preference toggles</li>
+  <li><code>asx://tools</code> — utilities card grid (Open vs Coming)</li>
+  <li><code>asx://tools/calculator</code> (alias <code>asx://calculator</code>) — built-in calculator</li>
+  <li><code>asx://tools/scorpion-review</code> — Alison Scorpion Review (paste-and-lint)</li>
+  <li><code>asx://tools/timer</code> — countdown + elapsed (pack-only)</li>
+  <li><code>asx://tools/calendar</code> — month grid (pack-only)</li>
+  <li><code>asx://tools/sticky-notes</code> — local stickies (pack-only)</li>
+  <li><code>asx://tools/alarm</code> — alarm clock (pack-only)</li>
+  <li><code>asx://tools/mindmap</code> — markdown mind map (pack-only)</li>
+  <li><code>asx://tools/paint</code> — Fabric paint (pack-only)</li>
+  <li><code>asx://tools/editor</code> — Quill rich text (pack-only)</li>
+  <li><code>asx://tools/viewer</code> — PDF.js viewer (pack-only)</li>
+  <li><code>asx://games</code> — offline HTML games pack</li>
+  <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Version · Welcome · Privacy · Terms</li>
   <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
 <h2>Tabs &amp; navigation</h2>
@@ -1530,9 +2801,14 @@ fn page_welcome(shell: &Shell) -> String {
             "Settings › Accounts creates machine-local users under <code>~/.local/share/asx-satellite/profiles/</code> (not cloud signup). About strip adds Privacy and Terms. Restart confirm · game save · Stay Awake · file:// whitelist: 0.8.87.",
         ),
         (
+            "2026-12-21",
+            "Overview removed · Stats owns Features/Fixes",
+            "Top chrome is About · Games · Settings · Stats. Home / Alt+Home opens <code>asx://stats</code>. Features and Fixes sit under Stats. All preference toggles live in Settings.",
+        ),
+        (
             "2026-12-16",
             "About strip + Settings Fixes",
-            "Top chrome is About · Games · Overview · Settings · Stats. Welcome lives under About. Fixes is Settings › Fixes. Hardware is a Stats section.",
+            "Welcome lives under About. (Later: Fixes moved to Stats › Fixes; Overview retired.)",
         ),
         (
             "2026-12-16",
@@ -1552,7 +2828,7 @@ fn page_welcome(shell: &Shell) -> String {
         (
             "2026-12-15",
             "Home aliases",
-            "<code>asx://home</code> = <code>asx://dashboard</code> = <code>asx://overview</code>. Menus are transitional — routes are the spine.",
+            "<code>asx://home</code> = <code>asx://dashboard</code> = <code>asx://overview</code> → <code>asx://stats</code>. Menus are transitional — routes are the spine.",
         ),
         (
             "2026-12-14",
@@ -1586,8 +2862,9 @@ fn page_welcome(shell: &Shell) -> String {
   <p>Open a container, pin your working set, use Star System for lasting pages. When something breaks, open <a href="asx://settings/fixes">Settings › Fixes</a> before guessing.</p>
   <div class="actions">
     <button type="button" class="primary" onclick="asx('markWelcomed')">Got it{again}</button>
-    <button type="button" onclick="asx('openFixes')">Open fixes</button>
-    <button type="button" onclick="asx('openFeatures')">Open features</button>
+    <a class="btn" href="asx://settings/fixes">Fixes</a>
+    <a class="btn" href="asx://settings/features">Features</a>
+    <a class="btn" href="asx://about/help">Help</a>
   </div>
 </div>
 <h2 class="sec">Updates</h2>
@@ -1599,7 +2876,63 @@ fn page_welcome(shell: &Shell) -> String {
     page_shell_about("Welcome", "welcome", &body)
 }
 
-fn page_stats(shell: &Shell) -> String {
+/// Stats Construct — Session · Hardware (Home / Alt+Home).
+fn page_stats_family(shell: &Shell, path: &str) -> String {
+    let sub = path.trim().trim_matches('/');
+    match sub {
+        "" | "session" => page_stats_session(shell),
+        "hardware" => {
+            let body = format!(
+                r#"
+<h1>Hardware</h1>
+<p class="lead">Host facts — also embedded on Session. Alias <code>asx://hardware</code>.</p>
+{hardware}
+"#,
+                hardware = hardware_section_html(),
+            );
+            page_shell_stats("Hardware", "hardware", &body)
+        }
+        "features" | "flags" | "fixes" => settings_moved_redirect(sub),
+        other => {
+            let body = format!(
+                r#"
+<h1>Unknown Stats page</h1>
+<p class="lead">No subsection <code>{other}</code>. Try Session or Hardware. Features and Fixes moved to <a href="asx://settings/features">Settings › Features</a> and <a href="asx://settings/fixes">Settings › Fixes</a>.</p>
+"#,
+                other = html_escape_lite(other),
+            );
+            page_shell_stats("Stats", "", &body)
+        }
+    }
+}
+
+fn settings_moved_redirect(sub: &str) -> String {
+    let (target, label) = if sub == "fixes" {
+        ("asx://settings/fixes", "Settings › Fixes")
+    } else {
+        ("asx://settings/features", "Settings › Features")
+    };
+    let body = format!(
+        r#"
+<h1>Moved</h1>
+<p class="lead">{label} is only under Settings now (not on the Stats strip).</p>
+<div class="card"><div class="actions"><a class="btn primary" href="{target}">Open {label}</a></div></div>
+<meta http-equiv="refresh" content="0;url={target}">
+"#,
+        label = label,
+        target = target,
+    );
+    page_shell_stats("Stats", "", &body)
+}
+
+fn page_stats_session(shell: &Shell) -> String {
+    asx_session_stats::prepare_display(shell);
+    let b = shell.browser();
+    let sp = b.current_space();
+    let active_id = b.active_id().map(|t| t.0);
+    let container_panel =
+        asx_session_stats::construct_detail_html(shell, &sp.id, &sp.name, active_id.as_deref());
+
     let live = live_session_snapshot(shell);
     let files = load_all_container_stats();
     let mut loads: u64 = 0;
@@ -1618,37 +2951,6 @@ fn page_stats(shell: &Shell) -> String {
         tab_rows += s.tabs.len() as u64;
         domain_rows += s.domains.len() as u64;
     }
-
-    let mut top_domains: Vec<(String, u32)> = Vec::new();
-    for s in &files {
-        for d in &s.domains {
-            if let Some((_, n)) = top_domains.iter_mut().find(|(name, _)| name == &d.domain) {
-                *n = n.saturating_add(d.visit_count);
-            } else {
-                top_domains.push((d.domain.clone(), d.visit_count));
-            }
-        }
-    }
-    top_domains.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    top_domains.truncate(12);
-    let max_visits = top_domains.first().map(|(_, n)| *n).unwrap_or(1).max(1);
-    let domain_graph = if top_domains.is_empty() {
-        "<p class=\"mono\">No domain visits on disk yet — browse a bit, then reload this page.</p>"
-            .to_string()
-    } else {
-        top_domains
-            .iter()
-            .map(|(dom, n)| {
-                let pct = ((*n as f64 / max_visits as f64) * 100.0).clamp(2.0, 100.0);
-                format!(
-                    r#"<div class="bar-row"><span class="dom">{dom}</span><span class="track"><span class="fill" style="width:{pct:.0}%"></span></span><span class="n">{n}</span></div>"#,
-                    dom = html_escape_lite(dom),
-                    pct = pct,
-                    n = n,
-                )
-            })
-            .collect()
-    };
 
     let name_map = live_container_names(shell);
     let container_cards: String = if files.is_empty() {
@@ -1694,51 +2996,35 @@ fn page_stats(shell: &Shell) -> String {
         .unwrap_or_else(|| "—".into());
     let soft = 676u64;
     let hard = 8192u64;
-    let cur_name = name_map
-        .get(&live.current_space)
-        .cloned()
-        .unwrap_or_else(|| short_id(&live.current_space));
-
-    let hardware = hardware_section_html();
     let body = format!(
         r#"
 <h1>Stats</h1>
-<p class="lead">Local session stats only — never sent off-machine. Same lane as Container Info. Soft {soft}&nbsp;MiB VmRSS toast · hard {hard}&nbsp;MiB SIGKILL (SPA hosts exempt; soft never auto-reloads). Hardware facts live in the section below (<code>asx://hardware</code> aliases here).</p>
+<p class="lead">Local session stats only — never sent off-machine (not product telemetry). Container Info opens here — not a popup. Soft {soft}&nbsp;MiB VmRSS toast · hard {hard}&nbsp;MiB SIGKILL. Home: <code>asx://stats</code>. Features / Fixes / Accessibility: <a href="asx://settings/features">Settings</a>. Hardware: <a href="asx://stats/hardware">Stats › Hardware</a>.</p>
 
-<h2 class="sec">Memory</h2>
+{export_actions}
+
+{container_panel}
+
+<h2 class="sec">Memory policy</h2>
 <div class="stat-grid">
   <div class="stat"><span class="n">{rss}</span><span class="l">Active tab VmRSS</span></div>
   <div class="stat"><span class="n">{soft} MiB</span><span class="l">Soft toast</span></div>
   <div class="stat"><span class="n">{hard} MiB</span><span class="l">Hard SIGKILL</span></div>
 </div>
-<p class="mono">VmRSS only (GTT logged, not counted). Soft is notify-only.</p>
 
-<h2 class="sec">Active</h2>
+<h2 class="sec">Rollup</h2>
 <div class="stat-grid">
   <div class="stat"><span class="n">{cur}</span><span class="l">Active container</span></div>
   <div class="stat"><span class="n">{spaces}</span><span class="l">Open containers</span></div>
   <div class="stat"><span class="n">{tabs}</span><span class="l">Open tabs</span></div>
-  <div class="stat"><span class="n">{loads}</span><span class="l">Page loads</span></div>
+  <div class="stat"><span class="n">{loads}</span><span class="l">Page loads (disk)</span></div>
   <div class="stat"><span class="n">{downloads}</span><span class="l">Downloads</span></div>
   <div class="stat"><span class="n">{dlb}</span><span class="l">Download bytes</span></div>
 </div>
-<div class="card">
-  <p><strong>Container:</strong> {cur_name}</p>
-  <p><strong>Open tabs</strong> {tabs} across {spaces} container(s)</p>
-  <p><strong>Disk rollup</strong> {files} files · {tab_rows} tab rows · {domain_rows} domain rows · offline {offline} · reading list {reading}</p>
-  <p class="mono" style="margin-top:0.75rem">{stats_dir}</p>
-</div>
+<p class="mono">Disk: {files} container file(s) · {tab_rows} tab rows · {domain_rows} domain rows · offline {offline} · reading list {reading} · {stats_dir}</p>
 
-<h2 class="sec">Graph</h2>
-<p class="mono">Domain visits across all containers (local bar graph — not the parked Cross-tab pattern graph).</p>
-{domain_graph}
-
-<h2 class="sec">Per container</h2>
+<h2 class="sec">Other containers on disk</h2>
 {container_cards}
-
-{hardware}
-
-<p class="mono">Tip: Settings → Features → Local Session Stats keeps Info / Export / Clear. This page is read-only HTML.</p>
 "#,
         soft = soft,
         hard = hard,
@@ -1754,13 +3040,13 @@ fn page_stats(shell: &Shell) -> String {
         domain_rows = domain_rows,
         files = files.len(),
         cur = html_escape_lite(&short_id(&live.current_space)),
-        cur_name = html_escape_lite(&cur_name),
         stats_dir = html_escape_lite(&stats_data_dir().display().to_string()),
-        domain_graph = domain_graph,
+        container_panel = container_panel,
+        export_actions =
+            asx_session_stats::stats_page_actions_html(&sp.id),
         container_cards = container_cards,
-        hardware = hardware,
     );
-    page_shell("Stats", "stats", &body)
+    page_shell_stats("Stats", "", &body)
 }
 
 fn page_version(shell: &Shell) -> String {
@@ -1801,7 +3087,7 @@ fn page_version(shell: &Shell) -> String {
   <p class="mono">Cookies: {data}/profiles/default/cookies.sqlite</p>
 </div>
 <ul class="plain">
-  <li><a href="asx://stats"><code>asx://stats</code></a> — session + hardware</li>
+  <li><a href="asx://stats"><code>asx://stats</code></a> — session · hardware · features · fixes</li>
   <li><a href="asx://about/changelog"><code>asx://about/changelog</code></a> — recent notes</li>
   <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
 </ul>
@@ -1888,16 +3174,36 @@ fn page_changelog() -> String {
     if recent.is_empty() {
         recent.push_str("<li>No embedded face notes in this build.</li>\n");
     }
+    let todo = crate::drafting::changelog_todo_html();
     let body = format!(
         r#"
 <h1>Changelog</h1>
 <p class="lead">Current face <strong>{ver}</strong>. About › Changelog — same notes embedded from <code>crates/copper-app/changelogs/</code> at compile time. Alias: <code>asx://changelog</code>.</p>
+
+<h2 class="sec">Todo</h2>
+<div class="card">{todo}</div>
+
+<h2 class="sec">Outstanding items</h2>
+<div class="card">
+  <p class="lead">Menu retirement = old Settings-as-menu GTK surface → Construct <code>asx://settings</code> labeled rows. True dialogs kept: Edit Container + confirms only.</p>
+  <ul class="plain">
+    <li><strong>Done (0.8.128):</strong> Features / Fixes / Accessibility on Settings hub only; Stats strip Session · Hardware; Container Info → <code>asx://stats</code> + SVG domain chart; dark scroll strip + <code>a11y.page_scroll_strip</code>; <code>ui.tooltips</code> toggle (aria-labels unchanged).</li>
+    <li><strong>Still GTK / needs Construct home or confirm-only exception:</strong> tab right-click <code>PopoverMenu</code>; Edit Container dialog (allowed); complexity / group <code>MenuButton</code> popovers; Aa accessibility options dialog; Reader style menu; Import / password / agents / cloud / extensions focused GTK editors; VPN GuardWire/Proton prompts; crash consent; privacy clear confirms; Restart uses Settings Construct button (no extra confirm yet); legacy <code>PreferencesDialog</code> helpers for vault lists.</li>
+    <li><strong>Pending asks:</strong> rr1 Russian Roulette; sz1 ELF size write-up.</li>
+  </ul>
+  <p class="mono">Handoff store: <code>crates/copper-app/drafting/handoff.jsonl</code> (append JSONL lines; latest surfaces in Todo above).</p>
+</div>
+
+<h2 class="sec">Face notes</h2>
 <ul>
 {recent}
 </ul>
-<p class="mono">Also: <a href="asx://overview">asx://overview</a> · <a href="asx://games">asx://games</a> · <a href="asx://settings/fixes">asx://settings/fixes</a></p>
+<p class="mono">Also: <a href="asx://stats">asx://stats</a> · <a href="asx://games">asx://games</a> · <a href="asx://settings/fixes">asx://settings/fixes</a></p>
 <p>Repo rollup: <code>CHANGELOG.md</code> at the public GitHub root.</p>
-"#
+"#,
+        ver = ver,
+        recent = recent,
+        todo = todo,
     );
     page_shell_about("Changelog", "changelog", &body)
 }
@@ -2131,9 +3437,14 @@ mod tests {
         assert!(page_help().contains("asx://settings/fixes"));
         assert!(page_help().contains("asx://settings/vps"));
         assert!(page_help().contains("asx://stats"));
-        assert!(page_help().contains("asx://about/features"));
+        assert!(page_help().contains("asx://dashboard"));
+        let dash = page_dashboard_static();
+        assert!(dash.contains("<h1>Dashboard</h1>"));
+        assert!(dash.contains("asx://stats"));
+        assert!(!dash.contains("Local session stats only"));
+        assert!(page_help().contains("asx://settings/features"));
         assert!(page_help().contains("asx://settings"));
-        assert!(page_help().contains("asx://overview"));
+        assert!(!page_help().contains("asx://overview"));
         assert!(page_help().contains("about-sub"));
         assert!(page_changelog().contains("0.8."));
         assert!(page_changelog().contains("about-sub"));
@@ -2141,26 +3452,73 @@ mod tests {
         assert!(hw.contains("Hardware"));
         assert!(hw.contains("/proc"));
         assert!(chrome_css().contains("--accent"));
-        assert!(nav_html("overview").contains("asx://overview"));
+        assert!(nav_html("overview").contains("asx://stats"));
+        assert!(!nav_html("overview").contains("asx://overview"));
         assert!(nav_html("settings").contains("asx://settings"));
+        // Quick Links is a Construct host (wired in on_request); static CSS/nav ok.
         let nav = nav_html("about");
         assert!(!nav.contains("ASX Welcome"));
         assert!(!nav.contains(">Fixes<"));
         assert!(!nav.contains(">Hardware<"));
+        assert!(!nav.contains(">Overview<"));
         assert!(nav.contains(">About<"));
         assert!(nav.contains(">Games<"));
-        assert!(nav.contains(">Overview<"));
         assert!(nav.contains(">Settings<"));
         assert!(nav.contains(">Stats<"));
-        // About subsection strip order.
+        assert!(nav.contains(">Tools<"));
+        let tools_ix = page_tools_index();
+        assert!(tools_ix.contains("asx://tools/calculator"));
+        assert!(tools_ix.contains("asx://tools/scorpion-review"));
+        assert!(tools_ix.contains("asx://tools/timer"));
+        assert!(tools_ix.contains("asx://tools/calendar"));
+        assert!(tools_ix.contains("asx://tools/sticky-notes"));
+        assert!(tools_ix.contains("asx://tools/alarm"));
+        assert!(tools_ix.contains("asx://tools/mindmap"));
+        assert!(tools_ix.contains("asx://tools/paint"));
+        assert!(tools_ix.contains("asx://tools/editor"));
+        assert!(tools_ix.contains("asx://tools/viewer"));
+        assert!(tools_ix.contains("copper://canvas"));
+        assert!(tools_ix.contains("tools-grid"));
+        assert!(tools_ix.contains("tool-tile"));
+        assert!(tools_ix.contains("Alison Scorpion Review"));
+        assert!(!tools_ix.contains("game-ascii"));
+        assert!(!tools_ix.contains("═══════"));
+        assert!(tools_ix.contains("Size:"));
+        assert!(tools_ix.contains("1&nbsp;GB") || tools_ix.contains("1 GB"));
+        assert!(tools_ix.contains("clearToolsCache"));
+        assert!(tools_ix.contains("PDF Suite"));
+        assert!(tools_ix.contains("P1 organize pending"));
+        assert!(tools_ix.contains("tool-status open"));
+        assert!(tools_ix.contains("Coming Soon"));
+        assert!(!tools_ix.contains("<table"));
+        assert!(!tools_ix.contains("russian_roulette"));
+        assert!(tools_ix.contains("asx://games"));
+        assert!(page_tools_calculator().contains("Calculator"));
+        assert!(page_tools_scorpion_review().contains("ALISON SCORPION REVIEW"));
+        assert!(page_tools_scorpion_review().contains("Alison Scorpion Review"));
+        assert!(page_tools("scorpion-review").contains("hedge"));
+        assert!(page_tools("timer").contains("Countdown") || page_tools("timer").contains("Timer"));
+        assert!(page_tools("calendar").contains("Calendar"));
+        assert!(page_tools("sticky-notes").contains("Sticky"));
+        assert!(page_tools("alarm").contains("Alarm"));
+        assert!(page_tools("mindmap").contains("Mind"));
+        assert!(page_tools("paint").contains("Paint") || page_tools("paint").contains("canvas"));
+        assert!(page_tools("editor").contains("editor") || page_tools("editor").contains("Quill") || page_tools("editor").contains("Rich"));
+        assert!(page_tools("viewer").contains("Viewer") || page_tools("viewer").contains("pdf"));
+        // About subsection strip order (Features lives under Settings).
         let sub = about_subnav("");
         assert!(sub.find("Alison Scorpion").unwrap() < sub.find("Changelog").unwrap());
         assert!(sub.find("Changelog").unwrap() < sub.find(">Help<").unwrap());
-        assert!(sub.find(">Help<").unwrap() < sub.find(">Features<").unwrap());
-        assert!(sub.find(">Features<").unwrap() < sub.find(">Version<").unwrap());
+        assert!(sub.find(">Help<").unwrap() < sub.find(">Version<").unwrap());
+        assert!(!sub.contains(">Features<"));
         assert!(sub.find(">Version<").unwrap() < sub.find(">Welcome<").unwrap());
         assert!(sub.find(">Welcome<").unwrap() < sub.find(">Privacy<").unwrap());
         assert!(sub.find(">Privacy<").unwrap() < sub.find(">Terms<").unwrap());
+        let stats_sub = stats_subnav("");
+        assert!(stats_sub.contains(">Session<"));
+        assert!(stats_sub.contains(">Hardware<"));
+        assert!(!stats_sub.contains(">Features<"));
+        assert!(!stats_sub.contains(">Fixes<"));
         assert!(page_privacy_policy().contains("loopback"));
         assert!(page_privacy_policy().contains("Portability"));
         assert!(page_privacy_policy().contains("~/.local/share/asx-satellite/"));

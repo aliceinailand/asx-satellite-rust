@@ -3,8 +3,23 @@
 .row{display:flex;gap:.4rem;justify-content:center;flex-wrap:wrap;margin:.5rem 0}
 .pile{min-width:3.2rem;min-height:4.4rem;background:rgba(0,0,0,.2);border:1px dashed rgba(255,255,255,.4);border-radius:6px;padding:.2rem}
 .card{width:3rem;height:4.2rem;background:#fff;color:#111;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;margin:0 auto .15rem;cursor:pointer;font-size:.85rem}
-.card.red{color:#c00}.card.back{background:#246;color:#246}a{color:#fff}</style></head><body>
-<p><a href="asx://games">← Games</a></p><h1>Solitaire (Klondike lite)</h1><p id="s">Click stock · build A→K on foundations · same-color stacks simplified</p>
+.card.red{color:#c00}.card.back{background:#246;color:#246}a{color:#fff}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><h1>Solitaire (Klondike lite)</h1><p id="s">Click stock · build A→K on foundations · same-color stacks simplified</p>
 <div class="row"><div class="pile" id="stock"></div><div class="pile" id="waste"></div><div class="pile" id="f0"></div><div class="pile" id="f1"></div><div class="pile" id="f2"></div><div class="pile" id="f3"></div></div>
 <div class="row" id="tabs"></div>
 <script>

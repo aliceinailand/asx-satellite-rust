@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Document Viewer — ASX Satellite</title>
+<style>
+:root { --bg:#12141a; --fg:#e8e6e1; --muted:#9a968c; --card:#1c1f28; --line:#2a2e3a; --accent:#c4a35a; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; overflow:hidden; }
+.bar {
+  display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; padding:.5rem .75rem;
+  border-bottom:1px solid var(--line); background:var(--card); min-height:44px;
+}
+.bar a { color:var(--accent); }
+.bar button, .bar input {
+  appearance:none; border:1px solid var(--line); background:var(--bg); color:var(--fg);
+  border-radius:6px; padding:.3rem .55rem; font:inherit;
+}
+.bar button { cursor:pointer; }
+.layout { display:flex; height:calc(100% - 44px); }
+#thumbs {
+  width:72px; overflow:auto; border-right:1px solid var(--line); background:#0e1015; padding:.35rem;
+}
+#thumbs canvas { width:100%; margin-bottom:.35rem; border:1px solid var(--line); cursor:pointer; display:block; }
+#thumbs canvas.on { outline:2px solid var(--accent); }
+#main {
+  flex:1; overflow:auto; display:flex; justify-content:center; align-items:flex-start;
+  padding:1rem; background:#0a0b0f;
+}
+#main canvas { box-shadow:0 8px 28px rgba(0,0,0,.5); background:#fff; max-width:100%; }
+.drop {
+  position:absolute; inset:44px 0 0 0; display:flex; align-items:center; justify-content:center;
+  border:2px dashed var(--line); margin:1rem; border-radius:12px; color:var(--muted); z-index:2;
+}
+.drop.hidden { display:none; }
+#find {
+  display:none; position:fixed; top:52px; right:12px; background:var(--card); border:1px solid var(--line);
+  border-radius:8px; padding:.5rem; z-index:10; gap:.35rem; align-items:center;
+}
+#find.on { display:flex; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a>
+  <strong>Document Viewer</strong>
+  <button type="button" id="open">OPEN</button>
+  <input type="file" id="file" accept="application/pdf" hidden/>
+  <button type="button" id="prev">‹</button>
+  <input type="number" id="page" min="1" value="1" style="width:3.5rem" aria-label="Page"/>
+  <span id="pages" class="muted">/ 0</span>
+  <button type="button" id="next">›</button>
+  <button type="button" id="zoomin">+</button>
+  <button type="button" id="zoomout">−</button>
+  <span id="zoomlab">100%</span>
+  <button type="button" id="dl">DOWNLOAD</button>
+  <button type="button" id="print">PRINT</button>
+</div>
+<div id="find"><input id="q" type="search" placeholder="Find in PDF"/><button type="button" id="findgo">Find</button><button type="button" id="findx">×</button></div>
+<div class="layout">
+  <aside id="thumbs" aria-label="Thumbnails"></aside>
+  <div id="main"><canvas id="page"></canvas></div>
+</div>
+<div class="drop" id="drop">Drop a PDF here or click OPEN</div>
+<script>
+window.addEventListener('error', function(e) {
+  if (e.target && e.target.tagName === 'SCRIPT' && e.target.src && e.target.src.includes('cdnjs')) {
+    var local = e.target.src.replace('https://cdnjs.cloudflare.com/ajax/libs', '/local/lib');
+    var fb = document.createElement('script'); fb.src = local; e.target.parentNode.replaceChild(fb, e.target);
+  }
+}, true);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.mjs" type="module"></script>
+<script type="module">
+import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.worker.min.mjs';
+
+let doc = null;
+let pageNum = 1;
+let scale = 1.0;
+let fileBytes = null;
+let fileName = 'document.pdf';
+
+async function loadBytes(bytes, name) {
+  fileBytes = bytes; fileName = name || 'document.pdf';
+  doc = await pdfjsLib.getDocument({ data: bytes }).promise;
+  pageNum = 1;
+  document.getElementById('drop').classList.add('hidden');
+  document.getElementById('pages').textContent = '/ ' + doc.numPages;
+  await renderThumbs();
+  await renderPage();
+}
+
+async function renderPage() {
+  if (!doc) return;
+  const page = await doc.getPage(pageNum);
+  const viewport = page.getViewport({ scale });
+  const canvas = document.getElementById('page');
+  const ctx = canvas.getContext('2d');
+  canvas.height = viewport.height; canvas.width = viewport.width;
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  document.getElementById('page').value = pageNum;
+  document.getElementById('zoomlab').textContent = Math.round(scale * 100) + '%';
+  document.querySelectorAll('#thumbs canvas').forEach((c,i) => c.classList.toggle('on', i+1 === pageNum));
+}
+
+async function renderThumbs() {
+  const box = document.getElementById('thumbs');
+  box.innerHTML = '';
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 0.2 });
+    const c = document.createElement('canvas');
+    c.width = vp.width; c.height = vp.height;
+    c.title = 'Page ' + i;
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    c.onclick = () => { pageNum = i; renderPage(); };
+    box.appendChild(c);
+  }
+}
+
+document.getElementById('open').onclick = () => document.getElementById('file').click();
+document.getElementById('file').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const buf = await f.arrayBuffer();
+  await loadBytes(new Uint8Array(buf), f.name);
+};
+const drop = document.getElementById('drop');
+['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); }));
+drop.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  const buf = await f.arrayBuffer();
+  await loadBytes(new Uint8Array(buf), f.name);
+});
+document.getElementById('prev').onclick = () => { if (pageNum > 1) { pageNum--; renderPage(); } };
+document.getElementById('next').onclick = () => { if (doc && pageNum < doc.numPages) { pageNum++; renderPage(); } };
+document.getElementById('page').onchange = () => {
+  const n = parseInt(document.getElementById('page').value, 10);
+  if (doc && n >= 1 && n <= doc.numPages) { pageNum = n; renderPage(); }
+};
+document.getElementById('zoomin').onclick = () => { scale = Math.min(4, scale + 0.25); renderPage(); };
+document.getElementById('zoomout').onclick = () => { scale = Math.max(0.5, scale - 0.25); renderPage(); };
+document.getElementById('dl').onclick = () => {
+  if (!fileBytes) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([fileBytes], {type:'application/pdf'}));
+  a.download = fileName; a.click();
+};
+document.getElementById('print').onclick = () => window.print();
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    document.getElementById('find').classList.add('on');
+    document.getElementById('q').focus();
+  }
+});
+document.getElementById('findx').onclick = () => document.getElementById('find').classList.remove('on');
+document.getElementById('findgo').onclick = async () => {
+  if (!doc) return;
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  if (!q) return;
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const tc = await page.getTextContent();
+    const text = tc.items.map(it => it.str).join(' ').toLowerCase();
+    if (text.includes(q)) { pageNum = i; await renderPage(); return; }
+  }
+  alert('Not found');
+};
+</script>
+</body>
+</html>

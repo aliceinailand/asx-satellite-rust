@@ -104,7 +104,8 @@ fn write_me(personal_account: &str) {
 fn ensure_personal(all: &mut Vec<CanvasEntry>) {
     if let Some(i) = all.iter().position(is_personal) {
         all[i].id = PERSONAL_CANVAS_ID.into();
-        all[i].name = "Personal".into();
+        // Product name is Canvas — do not surface "Personal" / "Shared" in UI.
+        all[i].name = "Canvas".into();
         let mut seen = false;
         all.retain(|e| {
             if !is_personal(e) {
@@ -126,7 +127,7 @@ fn ensure_personal(all: &mut Vec<CanvasEntry>) {
             0,
             CanvasEntry {
                 id: PERSONAL_CANVAS_ID.into(),
-                name: "Personal".into(),
+                name: "Canvas".into(),
                 kind: "personal".into(),
                 created_at: now,
                 updated_at: now,
@@ -457,7 +458,7 @@ mod tests {
         ensure_personal(&mut all);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].id, "personal");
-        assert_eq!(all[0].name, "Personal");
+        assert_eq!(all[0].name, "Canvas");
         let mut none = vec![mk("a", "local")];
         ensure_personal(&mut none);
         assert_eq!(none[0].id, "personal");

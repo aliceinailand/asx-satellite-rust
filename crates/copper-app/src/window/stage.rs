@@ -72,6 +72,7 @@ impl Stage {
         overlay.set_vexpand(true);
 
         let panels = gtk::Stack::new();
+        panels.add_css_class("copper-panels");
         panels.set_size_request(360, -1);
         let panel = gtk::Revealer::new();
         panel.set_transition_type(gtk::RevealerTransitionType::SlideLeft);

@@ -1,7 +1,7 @@
 //! Local session stats per container — **not telemetry**.
 //!
 //! Disk: `$XDG_DATA_HOME/asx-satellite/stats/{container_id}.json`
-//! UI: Info dialog (Export Stats / Clear).
+//! UI: `asx://stats` Construct (Export Stats / Clear) — not a GTK dialog.
 //!
 //! Extended metrics (best-effort, never crash the UI):
 //! - Per-tab VmRSS via WebKitWebProcess PID set-diff (`/proc`)
@@ -10,7 +10,7 @@
 //! - RDAP domain info (IANA bootstrap, 24h cache, stale-while-revalidate)
 
 use crate::actions::{Command, register_action, register_command};
-use crate::features::{asx_domain_info, asx_privacy_net, asx_safety, ui};
+use crate::features::{asx_domain_info, asx_privacy_net, asx_safety};
 use crate::shell::{GtkShell, Shell};
 use copper_core::TabId;
 use copper_engine::{DownloadId, DownloadState, PageView, World};
@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const RECENT_CAP: usize = 20;
@@ -1111,14 +1110,14 @@ pub fn register(shell: &Shell) {
     });
     let _ = load_or_init(&space);
 
-    register_action(shell, "show-container-info", &[], |s| present_info(s));
+    register_action(shell, "show-container-info", &[], |s| open_stats_construct(s));
     register_command(
         shell,
         Command::new(
             "show-container-info",
             "Container Info",
             "info-symbolic",
-            |s| present_info(s),
+            |s| open_stats_construct(s),
         ),
     );
 
@@ -1209,12 +1208,16 @@ pub fn info_button(shell: &Shell) -> gtk::Button {
     let btn = gtk::Button::from_icon_name("info-symbolic");
     btn.add_css_class("flat");
     btn.add_css_class("foot-button");
-    btn.set_tooltip_text(Some("Container Info — local session stats"));
-    btn.update_property(&[gtk::accessible::Property::Label("Container Info")]);
+    crate::features::asx_tooltips::wire_control(
+        shell,
+        &btn,
+        "Container Info — local session stats",
+        "Open Stats — session telemetry (asx://stats)",
+    );
     let weak = shell.downgrade();
     btn.connect_clicked(move |_| {
         if let Some(s) = weak.upgrade() {
-            present_info(&s);
+            open_stats_construct(&s);
         }
     });
     btn
@@ -1268,21 +1271,256 @@ fn tab_weight_line(t: &TabStats) -> Option<String> {
 }
 
 fn domain_rdap_line(d: &DomainStats) -> String {
-    let reg = d.registrar.as_deref().unwrap_or("—");
-    let year = d
-        .registered
-        .as_deref()
-        .and_then(|s| s.get(..4))
-        .unwrap_or("—");
-    let age = d
-        .domain_age_years
-        .map(|y| format!("{:.0} yrs", y.floor()))
-        .unwrap_or_else(|| "—".into());
-    let sm = match &d.sitemap {
-        Some(_) => "yes",
-        None => "—",
-    };
-    format!("registrar {reg} · registered {year} · age {age} · sitemap {sm}")
+    if let Some(reg) = d.registrar.as_deref().filter(|s| !s.is_empty()) {
+        let year = d
+            .registered
+            .as_deref()
+            .and_then(|s| s.get(..4))
+            .unwrap_or("?");
+        let age = d
+            .domain_age_years
+            .map(|y| format!("{:.0} yrs", y.floor()))
+            .unwrap_or_else(|| "?".into());
+        let sm = match &d.sitemap {
+            Some(_) => "yes",
+            None => "no",
+        };
+        return format!("{reg} · since {year} · {age} · sitemap {sm}");
+    }
+    if !asx_privacy_net::rdap_allowed(&d.domain) {
+        return "RDAP skipped (local / privacy)".into();
+    }
+    if d.last_rdap_at.is_none() {
+        return "RDAP loading…".into();
+    }
+    "No registrar in RDAP".into()
+}
+
+fn esc_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn esc_attr(s: &str) -> String {
+    esc_html(s)
+}
+
+/// Flush dwell, refresh memory samples, kick stale RDAP before painting Stats.
+pub fn prepare_display(shell: &Shell) {
+    on_focus(shell, shell.active_id().as_ref());
+    flush_dirty();
+    let space_id = shell.browser().current_space().id.clone();
+    with_stats(&space_id, refresh_tab_memory);
+    let domains: Vec<String> = CACHE.with(|c| {
+        c.borrow()
+            .get(&space_id)
+            .map(|s| s.domains.iter().map(|d| d.domain.clone()).collect())
+            .unwrap_or_default()
+    });
+    for d in domains {
+        maybe_refresh_rdap(shell, &space_id, &d);
+    }
+}
+
+pub fn open_stats_construct(shell: &Shell) {
+    prepare_display(shell);
+    // Show Stats in the active tab — do not spawn an extra tab.
+    crate::features::asx_chrome::show_asx_in_active(shell, "asx://stats");
+}
+
+fn domain_visit_svg(domains: &[DomainStats]) -> String {
+    let mut sorted: Vec<&DomainStats> = domains.iter().collect();
+    sorted.sort_by(|a, b| b.visit_count.cmp(&a.visit_count));
+    sorted.truncate(12);
+    if sorted.is_empty() {
+        return String::new();
+    }
+    let max_v = sorted
+        .first()
+        .map(|d| d.visit_count)
+        .unwrap_or(1)
+        .max(1) as f64;
+    let row_h = 22f64;
+    let h = row_h * sorted.len() as f64 + 8.0;
+    let mut bars = String::new();
+    for (i, d) in sorted.iter().enumerate() {
+        let y = 6.0 + i as f64 * row_h;
+        let w = (d.visit_count as f64 / max_v * 260.0).max(4.0);
+        let label = if d.domain.chars().count() > 22 {
+            format!("{}…", d.domain.chars().take(21).collect::<String>())
+        } else {
+            d.domain.clone()
+        };
+        let bar_w = format!("{w:.1}");
+        bars.push_str(&format!(
+            r#"<text x="0" y="{ty}" fill="currentColor" font-size="11" font-family="ui-monospace,monospace">{label}</text>
+<text x="392" y="{ty}" fill="currentColor" font-size="11" text-anchor="end" font-family="ui-monospace,monospace">{vis}</text>
+<rect x="118" y="{ry}" width="{bar_w}" height="14" rx="3" fill="rgba(167,139,250,0.92)"/>"#,
+            ty = y + 11.0,
+            ry = y - 1.0,
+            label = esc_html(&label),
+            vis = d.visit_count,
+            bar_w = bar_w,
+        ));
+    }
+    format!(
+        r#"<svg class="stats-chart" viewBox="0 0 400 {h:.0}" width="100%" height="{h_px:.0}" role="img" aria-label="Domain visits bar chart">{bars}</svg>"#,
+        h = h,
+        h_px = h,
+        bars = bars,
+    )
+}
+
+/// Full Container Info panel as Construct HTML (mirrors the retired GTK dialog).
+pub fn construct_detail_html(
+    shell: &Shell,
+    space_id: &str,
+    space_name: &str,
+    active_id: Option<&str>,
+) -> String {
+    let stats = load_or_init(space_id);
+    let opened = pretty_opened(&stats.container_opened_at);
+    let duration = format_duration(now_unix().saturating_sub(parse_unix(&stats.container_opened_at)));
+    let active_n = active_id.map(|_| 1).unwrap_or(0);
+    let inactive_n = shell
+        .browser()
+        .row(space_id)
+        .len()
+        .saturating_sub(active_n);
+    let data_bytes = container_data_bytes(space_id);
+    let summary = summary_text(
+        &stats,
+        &opened,
+        &duration,
+        active_n,
+        inactive_n,
+        data_bytes,
+        active_id,
+    );
+    let summary_html = esc_html(&summary).replace('\n', "<br/>");
+
+    let mut tab_rows = String::new();
+    let mut tabs = stats.tabs.clone();
+    tabs.sort_by(|a, b| {
+        a.domain
+            .cmp(&b.domain)
+            .then_with(|| b.total_dwell_secs.cmp(&a.total_dwell_secs))
+    });
+    if tabs.is_empty() {
+        tab_rows.push_str(
+            r#"<tr><td colspan="5" class="mono">No tab stats yet — browse a bit, then reload.</td></tr>"#,
+        );
+    } else {
+        let mut last_domain = String::new();
+        for t in &tabs {
+            if t.domain != last_domain && !t.domain.is_empty() {
+                tab_rows.push_str(&format!(
+                    r#"<tr class="domain-cap"><td colspan="5" class="mono">{dom}</td></tr>"#,
+                    dom = esc_html(&t.domain),
+                ));
+                last_domain = t.domain.clone();
+            }
+            let is_active = active_id == Some(t.tab_id.as_str());
+            let title = if t.title.trim().is_empty() {
+                t.url.as_str()
+            } else {
+                t.title.as_str()
+            };
+            let mark = if is_active { "● " } else { "" };
+            let assets = tab_assets_total(t)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "—".into());
+            let mem = format_mem_kb(t.memory_kb);
+            tab_rows.push_str(&format!(
+                r#"<tr>
+  <td><strong>{mark}{title}</strong><div class="mono">{url}</div><div class="mono" style="opacity:0.85">{metrics}</div></td>
+  <td class="num">{dwell}</td>
+  <td class="num">{mem}</td>
+  <td class="num">{assets}</td>
+  <td class="num">{visits}</td>
+</tr>"#,
+                mark = esc_html(mark),
+                title = esc_html(title),
+                url = esc_html(&t.url),
+                metrics = esc_html(&tab_metrics_line(t)),
+                dwell = esc_html(&format_duration(t.total_dwell_secs)),
+                mem = esc_html(&mem),
+                assets = esc_html(&assets),
+                visits = t.visit_count,
+            ));
+        }
+    }
+
+    let svg = domain_visit_svg(&stats.domains);
+    let mut dom_rows = String::new();
+    let mut domains = stats.domains.clone();
+    domains.sort_by(|a, b| b.visit_count.cmp(&a.visit_count));
+    if domains.is_empty() {
+        dom_rows.push_str(
+            r#"<tr><td colspan="4" class="mono">No domain stats yet.</td></tr>"#,
+        );
+    } else {
+        for d in &domains {
+            let dl = if d.download_count == 0 {
+                "—".into()
+            } else {
+                format!(
+                    "{} ({}) {}",
+                    d.download_count,
+                    format_bytes(d.download_bytes),
+                    format_exts(&d.download_extensions)
+                )
+            };
+            dom_rows.push_str(&format!(
+                r#"<tr>
+  <td>{dom}</td>
+  <td class="num">{vis}</td>
+  <td class="num">{dl}</td>
+  <td class="mono">{reg}</td>
+</tr>"#,
+                dom = esc_html(&d.domain),
+                vis = d.visit_count,
+                dl = esc_html(&dl),
+                reg = esc_html(&domain_rdap_line(d)),
+            ));
+        }
+    }
+
+    let cid_attr = esc_attr(space_id);
+    format!(
+        r#"
+<div class="card stats-container-panel" data-container="{cid_attr}">
+  <h2>Container: {name}</h2>
+  <p class="mono">{summary}</p>
+  <p class="mono" style="opacity:0.85;margin-top:0.5rem">Local session stats only — never sent off-machine. Memory = VmRSS (± shared). Active = focused tab. Graph = domains by visits. RDAP/sitemap refresh in the background when online.</p>
+  <h3 class="sec">Active · tabs by dwell</h3>
+  <table class="stats">
+    <thead><tr><th>Title / URL + metrics</th><th>Dwell</th><th>Memory</th><th>Assets</th><th>Visits</th></tr></thead>
+    <tbody>{tab_rows}</tbody>
+  </table>
+  <h3 class="sec">Graph · domains by visits</h3>
+  {svg}
+  <table class="stats" style="margin-top:0.75rem">
+    <thead><tr><th>Domain</th><th>Visits</th><th>Downloads</th><th>Registration</th></tr></thead>
+    <tbody>{dom_rows}</tbody>
+  </table>
+  <div class="actions" style="margin-top:1rem">
+    <button type="button" onclick="asx('statsCopy',{{containerId:'{cid_attr}',format:'json'}})">Copy JSON</button>
+    <button type="button" onclick="asx('statsCopy',{{containerId:'{cid_attr}',format:'md'}})">Copy MD</button>
+    <button type="button" class="primary" onclick="asx('statsExport',{{containerId:'{cid_attr}'}})">Export…</button>
+    <button type="button" class="destructive" onclick="asx('clearSessionStats',{{containerId:'{cid_attr}'}})">Clear</button>
+    <button type="button" onclick="location.reload()">Reload Stats</button>
+  </div>
+</div>"#,
+        name = esc_html(space_name),
+        summary = summary_html,
+        tab_rows = tab_rows,
+        dom_rows = dom_rows,
+        svg = svg,
+        cid_attr = cid_attr,
+    )
 }
 
 fn summary_text(
@@ -1346,291 +1584,51 @@ fn summary_text(
     )
 }
 
-fn present_info(shell: &Shell) {
-    // Credit dwell up to now before snapshot, then flush so the panel matches disk.
-    on_focus(shell, shell.active_id().as_ref());
-    flush_dirty();
-
-    let (space_id, space_name, active_id, tab_ids) = {
-        let b = shell.browser();
-        let sp = b.current_space();
-        let tabs: Vec<String> = b.row(&sp.id).iter().map(|t| t.id.0.clone()).collect();
-        (
-            sp.id.clone(),
-            sp.name.clone(),
-            b.active_id().map(|t| t.0),
-            tabs,
-        )
-    };
-
-    // Refresh memory samples before first paint (SWR: show what we have).
-    with_stats(&space_id, refresh_tab_memory);
-    // Kick RDAP for domains that are stale / missing (background).
-    {
-        let domains: Vec<String> = CACHE.with(|c| {
-            c.borrow()
-                .get(&space_id)
-                .map(|s| s.domains.iter().map(|d| d.domain.clone()).collect())
-                .unwrap_or_default()
-        });
-        for d in domains {
-            maybe_refresh_rdap(shell, &space_id, &d);
-        }
-    }
-
-    let stats = load_or_init(&space_id);
-    let opened = pretty_opened(&stats.container_opened_at);
-    let duration = format_duration(now_unix().saturating_sub(parse_unix(&stats.container_opened_at)));
-    let active_n = active_id.as_ref().map(|_| 1).unwrap_or(0);
-    let inactive_n = tab_ids.len().saturating_sub(active_n);
-    let data_bytes = container_data_bytes(&space_id);
-
-    let dialog = adw::Dialog::new();
-    dialog.set_title(&format!("Container Info — {space_name}"));
-    dialog.set_content_width(980);
-    dialog.set_content_height(640);
-
-    let view = adw::ToolbarView::new();
-    let header = adw::HeaderBar::new();
-    header.set_show_end_title_buttons(true);
-    let title = gtk::Label::new(Some(&format!("Container: {space_name}")));
-    title.add_css_class("heading");
-    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    header.set_title_widget(Some(&title));
-    view.add_top_bar(&header);
-
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    body.set_margin_top(12);
-    body.set_margin_bottom(8);
-    body.set_margin_start(16);
-    body.set_margin_end(16);
-
-    let summary = gtk::Label::new(Some(&summary_text(
-        &stats,
-        &opened,
-        &duration,
-        active_n,
-        inactive_n,
-        data_bytes,
-        active_id.as_deref(),
-    )));
-    summary.set_xalign(0.0);
-    summary.add_css_class("body");
-    summary.set_wrap(true);
-    body.append(&summary);
-
-    let note = gtk::Label::new(Some(
-        "Local session stats only — never sent off-machine. Memory = VmRSS (± shared). Active = focused tab. Graph = domains by visits. RDAP/sitemap refresh in the background when online.",
-    ));
-    note.add_css_class("dim-label");
-    note.set_xalign(0.0);
-    note.set_wrap(true);
-    body.append(&note);
-
-    // Active tabs — SizeGroups keep Dwell / Memory / Assets / Visits lined up.
-    body.append(&section_label("Active · tabs by dwell"));
-    let tab_list = gtk::ListBox::new();
-    tab_list.add_css_class("boxed-list");
-    tab_list.set_selection_mode(gtk::SelectionMode::None);
-    let tab_cols = column_groups(4); // dwell, memory, assets, visits
-    let mut tabs = stats.tabs.clone();
-    tabs.sort_by(|a, b| {
-        a.domain
-            .cmp(&b.domain)
-            .then_with(|| b.total_dwell_secs.cmp(&a.total_dwell_secs))
-    });
-    if tabs.is_empty() {
-        tab_list.append(&empty_row("No tab stats yet — browse a bit, then reopen Info."));
-    } else {
-        tab_list.append(&aligned_row(
-            &[
-                ("Title / URL + metrics", true, 0),
-                ("Dwell", false, 10),
-                ("Memory", false, 10),
-                ("Assets", false, 8),
-                ("Visits", false, 8),
-            ],
-            &tab_cols,
-            true,
-        ));
-        let mut last_domain = String::new();
-        for t in &tabs {
-            if t.domain != last_domain && !t.domain.is_empty() {
-                let cap = gtk::Label::new(Some(&t.domain));
-                cap.add_css_class("dim-label");
-                cap.set_xalign(0.0);
-                cap.set_margin_start(8);
-                cap.set_margin_top(6);
-                let row = gtk::ListBoxRow::new();
-                row.set_activatable(false);
-                row.set_selectable(false);
-                row.set_child(Some(&cap));
-                tab_list.append(&row);
-                last_domain = t.domain.clone();
-            }
-            let is_active = active_id.as_deref() == Some(t.tab_id.as_str());
-            let title = if t.title.trim().is_empty() {
-                t.url.as_str()
-            } else {
-                t.title.as_str()
-            };
-            let mark = if is_active { "● " } else { "" };
-            let left = format!("{mark}{title}\n{}\n{}", t.url, tab_metrics_line(t));
-            let assets = tab_assets_total(t)
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| "…".into());
-            let dwell = format_duration(t.total_dwell_secs);
-            let mem = format_mem_kb(t.memory_kb);
-            let visits = t.visit_count.to_string();
-            tab_list.append(&aligned_row(
-                &[
-                    (left.as_str(), true, 0),
-                    (dwell.as_str(), false, 10),
-                    (mem.as_str(), false, 10),
-                    (assets.as_str(), false, 8),
-                    (visits.as_str(), false, 8),
-                ],
-                &tab_cols,
-                false,
-            ));
-        }
-    }
-    let tab_scroller = ui::scroller(&tab_list);
-    body.append(&tab_scroller);
-
-    // Domain graph (visits) — not the parked Cross-tab pattern graph.
-    body.append(&section_label("Graph · domains by visits"));
-    let dom_list = gtk::ListBox::new();
-    dom_list.add_css_class("boxed-list");
-    dom_list.set_selection_mode(gtk::SelectionMode::None);
-    let dom_cols = column_groups(2); // visits, downloads
-    let mut domains = stats.domains.clone();
-    domains.sort_by(|a, b| b.visit_count.cmp(&a.visit_count));
-    if domains.is_empty() {
-        dom_list.append(&empty_row("No domain stats yet."));
-    } else {
-        dom_list.append(&aligned_row(
-            &[
-                ("Domain", true, 0),
-                ("Visits", false, 8),
-                ("Downloads", false, 14),
-                ("Registration", true, 0),
-            ],
-            &dom_cols,
-            true,
-        ));
-        for d in &domains {
-            let dl = if d.download_count == 0 {
-                "—".into()
-            } else {
-                format!(
-                    "{} ({}) {}",
-                    d.download_count,
-                    format_bytes(d.download_bytes),
-                    format_exts(&d.download_extensions)
-                )
-            };
-            let visits = d.visit_count.to_string();
-            let reg = domain_rdap_line(d);
-            dom_list.append(&aligned_row(
-                &[
-                    (d.domain.as_str(), true, 0),
-                    (visits.as_str(), false, 8),
-                    (dl.as_str(), false, 14),
-                    (reg.as_str(), true, 0),
-                ],
-                &dom_cols,
-                false,
-            ));
-        }
-    }
-    body.append(&ui::scroller(&dom_list));
-
-    let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    foot.set_halign(gtk::Align::End);
-    foot.set_margin_top(4);
-
-    let export = gtk::Button::with_label("Export Stats");
-    export.add_css_class("pill");
-    export.add_css_class("suggested-action");
-    let weak = shell.downgrade();
-    let cid = space_id.clone();
-    export.connect_clicked(move |_| {
-        let Some(s) = weak.upgrade() else { return };
-        export_stats(&s, &cid);
-    });
-    foot.append(&export);
-
-    let clear = gtk::Button::with_label("Clear");
-    clear.add_css_class("pill");
-    clear.add_css_class("destructive-action");
-    let weak = shell.downgrade();
-    let cid = space_id.clone();
-    let d_clear = dialog.clone();
-    clear.connect_clicked(move |_| {
-        let Some(s) = weak.upgrade() else { return };
-        confirm_clear(&s, &cid, &d_clear);
-    });
-    foot.append(&clear);
-
-    let close = gtk::Button::with_label("Close");
-    close.add_css_class("pill");
-    let d = dialog.clone();
-    close.connect_clicked(move |_| {
-        d.close();
-    });
-    foot.append(&close);
-    body.append(&foot);
-
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_vexpand(true);
-    scroll.set_child(Some(&body));
-    view.set_content(Some(&scroll));
-    dialog.set_child(Some(&view));
-
-    // While Info is open: refresh memory every 5s and rewrite summary label.
-    let alive = Rc::new(Cell::new(true));
-    let alive_c = alive.clone();
-    dialog.connect_closed(move |_| {
-        alive_c.set(false);
-    });
-    let summary_w = summary.clone();
-    let space_poll = space_id.clone();
-    let opened_p = opened.clone();
-    let active_id_poll = active_id.clone();
-    let alive_p = alive.clone();
-    glib::timeout_add_local(Duration::from_secs(MEMORY_POLL_SECS), move || {
-        if !alive_p.get() {
-            return glib::ControlFlow::Break;
-        }
-        with_stats(&space_poll, refresh_tab_memory);
-        let stats = load_or_init(&space_poll);
-        let duration = format_duration(
-            now_unix().saturating_sub(parse_unix(&stats.container_opened_at)),
-        );
-        let data_bytes = container_data_bytes(&space_poll);
-        summary_w.set_text(&summary_text(
-            &stats,
-            &opened_p,
-            &duration,
-            active_n,
-            inactive_n,
-            data_bytes,
-            active_id_poll.as_deref(),
-        ));
-        glib::ControlFlow::Continue
-    });
-
-    dialog.present(Some(shell.window()));
+pub fn stats_page_actions_html(container_id: &str) -> String {
+    let cid = esc_attr(container_id);
+    format!(
+        r#"<div class="actions" style="margin:0.75rem 0 1.25rem">
+  <button type="button" onclick="asx('statsCopy',{{containerId:'{cid}',format:'json'}})">Copy JSON</button>
+  <button type="button" onclick="asx('statsCopy',{{containerId:'{cid}',format:'md'}})">Copy MD</button>
+  <button type="button" class="primary" onclick="asx('statsExport',{{containerId:'{cid}'}})">Export…</button>
+</div>
+<p class="mono">Export formats: JSON · JSONL · MD · TXT · PDF · ZIP (format chooser, then save dialog). Copy: JSON or MD.</p>"#,
+        cid = cid,
+    )
 }
 
-fn section_label(text: &str) -> gtk::Label {
-    let l = gtk::Label::new(Some(text));
-    l.add_css_class("heading");
-    l.set_xalign(0.0);
-    l.set_margin_top(8);
-    l
+pub fn chrome_message(shell: &Shell, op: &str, body: &serde_json::Value) -> bool {
+    match op {
+        "statsCopy" => {
+            let cid = resolve_container_id(shell, body);
+            let fmt = body
+                .get("format")
+                .and_then(|v| v.as_str())
+                .unwrap_or("json");
+            copy_stats(shell, &cid, fmt);
+            true
+        }
+        "statsExport" => {
+            let cid = resolve_container_id(shell, body);
+            present_export_chooser(shell, &cid);
+            true
+        }
+        "exportSessionStats" => {
+            let cid = resolve_container_id(shell, body);
+            present_export_chooser(shell, &cid);
+            true
+        }
+        "clearSessionStats" => {
+            let cid = body
+                .get("containerId")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| shell.browser().current_space().id.clone());
+            confirm_clear(shell, &cid, None);
+            true
+        }
+        _ => false,
+    }
 }
 
 fn format_exts(exts: &[String]) -> String {
@@ -1645,104 +1643,250 @@ fn format_exts(exts: &[String]) -> String {
     s
 }
 
-fn empty_row(text: &str) -> gtk::ListBoxRow {
-    let row = gtk::ListBoxRow::new();
-    row.set_activatable(false);
-    row.set_child(Some(&ui::empty(text)));
-    row
+fn resolve_container_id(shell: &Shell, body: &serde_json::Value) -> String {
+    body.get("containerId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| shell.browser().current_space().id.clone())
 }
 
-/// One SizeGroup per fixed (non-expand) column so header + data cells share width.
-fn column_groups(n: usize) -> Vec<gtk::SizeGroup> {
-    (0..n)
-        .map(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal))
-        .collect()
-}
-
-/// Build a ListBox row. `cols` = (text, expand, width_chars). Fixed columns are
-/// right-aligned and join `groups` in order (skip expand columns).
-fn aligned_row(
-    cols: &[(&str, bool, i32)],
-    groups: &[gtk::SizeGroup],
-    header: bool,
-) -> gtk::ListBoxRow {
-    let row = gtk::ListBoxRow::new();
-    row.set_activatable(false);
-    row.set_selectable(false);
-    let h = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    h.set_margin_start(8);
-    h.set_margin_end(8);
-    h.set_margin_top(4);
-    h.set_margin_bottom(4);
-    let mut group_i = 0usize;
-    for (text, expand, width) in cols {
-        let l = gtk::Label::new(Some(text));
-        if header {
-            l.add_css_class("dim-label");
-        }
-        if *expand {
-            l.set_xalign(0.0);
-            l.set_hexpand(true);
-            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            if !header {
-                l.set_wrap(true);
-                l.set_max_width_chars(48);
-            }
-        } else {
-            l.set_xalign(1.0);
-            if *width > 0 {
-                l.set_width_chars(*width);
-            }
-            if !header {
-                l.add_css_class("dim-label");
-            }
-            if let Some(g) = groups.get(group_i) {
-                g.add_widget(&l);
-            }
-            group_i += 1;
-        }
-        h.append(&l);
+fn copy_stats(shell: &Shell, container_id: &str, format: &str) {
+    flush_dirty();
+    let stats = load_or_init(container_id);
+    let text = match format {
+        "md" => stats_as_markdown(&stats),
+        "txt" => stats_as_text(&stats),
+        _ => serde_json::to_string_pretty(&stats).unwrap_or_else(|_| "{}".into()),
+    };
+    match crate::features::clipboard::copy_to_clipboard(&text) {
+        Ok(()) => shell.toast(&format!(
+            "Copied {} to clipboard",
+            if format == "md" { "Markdown" } else if format == "txt" { "text" } else { "JSON" }
+        )),
+        Err(e) => shell.toast(&format!("Copy failed: {e}")),
     }
-    row.set_child(Some(&h));
-    row
 }
 
-fn export_stats(shell: &Shell, container_id: &str) {
+fn present_export_chooser(shell: &Shell, container_id: &str) {
+    let dialog = adw::AlertDialog::new(
+        Some("Export session stats"),
+        Some("Choose a format. Next you pick where to save (local file only)."),
+    );
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("json", "JSON");
+    dialog.add_response("jsonl", "JSONL");
+    dialog.add_response("md", "Markdown");
+    dialog.add_response("txt", "Plain text");
+    dialog.add_response("pdf", "PDF");
+    dialog.add_response("zip", "ZIP bundle");
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let weak = shell.downgrade();
+    let cid = container_id.to_string();
+    dialog.connect_response(None, move |_, response| {
+        if response == "cancel" {
+            return;
+        }
+        let Some(s) = weak.upgrade() else {
+            return;
+        };
+        save_export(&s, &cid, response);
+    });
+    dialog.present(Some(shell.window()));
+}
+
+fn save_export(shell: &Shell, container_id: &str, format: &str) {
     flush_dirty();
     let stats = load_or_init(container_id);
     let stamp = now_iso().chars().take(10).collect::<String>();
-    let initial = format!("session-stats-{stamp}.json");
+    let base = format!("session-stats-{stamp}");
+    let (initial, ext, bytes) = export_bytes(&stats, format, &base);
     let filter = gtk::FileFilter::new();
-    filter.set_name(Some("JSON"));
-    filter.add_suffix("json");
-    filter.add_mime_type("application/json");
+    filter.set_name(Some(ext));
+    filter.add_suffix(ext.trim_start_matches('.'));
     let dialog = gtk::FileDialog::builder()
-        .title("Export Stats")
+        .title("Save exported stats")
         .initial_name(&initial)
         .default_filter(&filter)
         .build();
     let weak = shell.downgrade();
-    let cid = container_id.to_string();
-    let body = serde_json::to_vec_pretty(&stats).unwrap_or_default();
     let win = shell.window();
     dialog.save(Some(win), gio::Cancellable::NONE, move |result| {
-        let Some(s) = weak.upgrade() else { return };
-        let Ok(file) = result else { return };
-        let Some(mut path) = file.path() else { return };
+        let Some(s) = weak.upgrade() else {
+            return;
+        };
+        let Ok(file) = result else {
+            return;
+        };
+        let Some(mut path) = file.path() else {
+            return;
+        };
         if path.extension().is_none() {
-            path.set_extension("json");
+            path.set_extension(ext.trim_start_matches('.'));
         }
-        // Re-load so export matches disk / cache.
-        let fresh = load_or_init(&cid);
-        let bytes = serde_json::to_vec_pretty(&fresh).unwrap_or(body);
-        match std::fs::write(&path, bytes) {
+        match std::fs::write(&path, &bytes) {
             Ok(()) => s.toast(&format!("Saved: {}", path.display())),
             Err(e) => s.toast(&format!("Export failed: {e}")),
         }
     });
 }
 
-fn confirm_clear(shell: &Shell, container_id: &str, info: &adw::Dialog) {
+fn export_bytes(stats: &ContainerStats, format: &str, base: &str) -> (String, &'static str, Vec<u8>) {
+    match format {
+        "jsonl" => (
+            format!("{base}.jsonl"),
+            ".jsonl",
+            stats_as_jsonl(stats).into_bytes(),
+        ),
+        "md" => (
+            format!("{base}.md"),
+            ".md",
+            stats_as_markdown(stats).into_bytes(),
+        ),
+        "txt" => (
+            format!("{base}.txt"),
+            ".txt",
+            stats_as_text(stats).into_bytes(),
+        ),
+        "pdf" => {
+            let txt = stats_as_text(stats);
+            (
+                format!("{base}.pdf"),
+                ".pdf",
+                minimal_pdf_from_text("Session stats", &txt),
+            )
+        }
+        "zip" => (format!("{base}.zip"), ".zip", stats_as_zip(stats, base)),
+        _ => (
+            format!("{base}.json"),
+            ".json",
+            serde_json::to_vec_pretty(stats).unwrap_or_default(),
+        ),
+    }
+}
+
+fn stats_as_text(stats: &ContainerStats) -> String {
+    let md = stats_as_markdown(stats);
+    strip_md_light(&md)
+}
+
+fn strip_md_light(s: &str) -> String {
+    s.replace("**", "").replace("## ", "").replace("# ", "")
+}
+
+fn stats_as_markdown(stats: &ContainerStats) -> String {
+    let mut out = format!(
+        "# Session stats — {}\n\n- Opened: {}\n- Loads: {}\n- Downloads: {} ({} bytes)\n- Offline saves: {}\n- Reading list: {}\n\n",
+        stats.container_id,
+        stats.container_opened_at,
+        stats.total_page_loads,
+        stats.total_downloads,
+        stats.total_download_bytes,
+        stats.offline_save_count,
+        stats.reading_list_count,
+    );
+    out.push_str("## Tabs\n\n");
+    for t in &stats.tabs {
+        out.push_str(&format!(
+            "- **{}** — {} · dwell {}s · visits {}\n",
+            if t.title.is_empty() { &t.url } else { &t.title },
+            t.url,
+            t.total_dwell_secs,
+            t.visit_count,
+        ));
+    }
+    out.push_str("\n## Domains\n\n");
+    for d in &stats.domains {
+        out.push_str(&format!(
+            "- **{}** — visits {} · downloads {}\n",
+            d.domain, d.visit_count, d.download_count,
+        ));
+    }
+    out
+}
+
+fn stats_as_jsonl(stats: &ContainerStats) -> String {
+    let mut lines = Vec::new();
+    if let Ok(l) = serde_json::to_string(&serde_json::json!({
+        "type": "container",
+        "data": stats,
+    })) {
+        lines.push(l);
+    }
+    for t in &stats.tabs {
+        if let Ok(l) = serde_json::to_string(&serde_json::json!({
+            "type": "tab",
+            "container_id": stats.container_id,
+            "data": t,
+        })) {
+            lines.push(l);
+        }
+    }
+    for d in &stats.domains {
+        if let Ok(l) = serde_json::to_string(&serde_json::json!({
+            "type": "domain",
+            "container_id": stats.container_id,
+            "data": d,
+        })) {
+            lines.push(l);
+        }
+    }
+    lines.join("\n")
+    + "\n"
+}
+
+fn stats_as_zip(stats: &ContainerStats, base: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut buf = Vec::new();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let write_file = |zip: &mut zip::ZipWriter<std::io::Cursor<&mut Vec<u8>>>,
+                      name: &str,
+                      data: &[u8]| {
+        if zip.start_file(name, opts).is_ok() {
+            let _ = zip.write_all(data);
+        }
+    };
+    write_file(
+        &mut zip,
+        &format!("{base}.json"),
+        &serde_json::to_vec_pretty(stats).unwrap_or_default(),
+    );
+    write_file(&mut zip, &format!("{base}.md"), stats_as_markdown(stats).as_bytes());
+    write_file(&mut zip, &format!("{base}.jsonl"), stats_as_jsonl(stats).as_bytes());
+    write_file(
+        &mut zip,
+        "README.txt",
+        b"Alison Scorpion Satellite session stats export. JSON snapshot + JSONL stream + Markdown summary.",
+    );
+    let _ = zip.finish();
+    buf
+}
+
+fn minimal_pdf_from_text(title: &str, body: &str) -> Vec<u8> {
+    let mut lines: Vec<String> = vec![title.into()];
+    lines.extend(body.lines().take(48).map(str::to_string));
+    let mut content = String::from("BT\n/F1 10 Tf\n50 750 Td\n");
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            content.push_str("-14 Td\n");
+        }
+        let esc = line
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
+        content.push_str(&format!("({}) Tj\n", esc.chars().take(90).collect::<String>()));
+    }
+    content.push_str("ET");
+    let len = content.len();
+    format!(
+        "%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n4 0 obj<< /Length {len} >>stream\n{content}\nendstream\nendobj\n5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000266 00000 n \n0000000356 00000 n \ntrailer<< /Size 6 /Root 1 0 R >>\nstartxref\n420\n%%EOF\n"
+    )
+    .into_bytes()
+}
+
+fn confirm_clear(shell: &Shell, container_id: &str, info: Option<&adw::Dialog>) {
     let dialog = adw::AlertDialog::new(
         Some("Clear local session stats?"),
         Some("Deletes this container’s stats file on disk. Browsing data is unchanged."),
@@ -1754,7 +1898,7 @@ fn confirm_clear(shell: &Shell, container_id: &str, info: &adw::Dialog) {
     dialog.set_close_response("cancel");
     let weak = shell.downgrade();
     let cid = container_id.to_string();
-    let info = info.clone();
+    let close_dialog = info.cloned();
     dialog.connect_response(None, move |_, r| {
         if r != "clear" {
             return;
@@ -1781,8 +1925,13 @@ fn confirm_clear(shell: &Shell, container_id: &str, info: &adw::Dialog) {
         let _ = save_now(&fresh);
         if let Some(s) = weak.upgrade() {
             s.toast("Session stats cleared");
+            if let Some(id) = s.active_id() {
+                s.reload(&id);
+            }
         }
-        info.close();
+        if let Some(d) = close_dialog.as_ref() {
+            d.close();
+        }
     });
     dialog.present(Some(shell.window()));
 }
@@ -1918,14 +2067,45 @@ pub fn handle_hard_limit_exceeded(tab_id: u32, rss_mib: u64) {
         "[memory-monitor-ui] hard limit {} MiB — web process for key {} killed",
         rss_mib, tab_id
     );
+    let (url, title) = tab_context_for_monitor_key(tab_id);
+    crate::features::asx_face_events::append(
+        "web_process_hard_kill",
+        &format!("memory hard limit {rss_mib} MiB — SIGKILL"),
+        url.as_deref(),
+        title.as_deref(),
+    );
     clear_process_pid(tab_id);
     untrack_web_process(tab_id);
 }
 
 /// Called by memory monitor when process dies unexpectedly.
 pub fn handle_process_died(tab_id: u32) {
+    let (url, title) = tab_context_for_monitor_key(tab_id);
+    crate::features::asx_face_events::append(
+        "web_process_died",
+        "WebKitWebProcess exited (crash / kill / exit) — not a Rust panic",
+        url.as_deref(),
+        title.as_deref(),
+    );
     clear_process_pid(tab_id);
     untrack_web_process(tab_id);
+}
+
+fn tab_context_for_monitor_key(monitor_key: u32) -> (Option<String>, Option<String>) {
+    CACHE.with(|c| {
+        for (_cid, stats) in c.borrow().iter() {
+            if let Some(t) = stats
+                .tabs
+                .iter()
+                .find(|t| t.web_process_pid == Some(monitor_key))
+            {
+                let url = (!t.url.is_empty()).then(|| t.url.clone());
+                let title = (!t.title.is_empty()).then(|| t.title.clone());
+                return (url, title);
+            }
+        }
+        (None, None)
+    })
 }
 
 /// Clear the process PID for a tab (called on process death).

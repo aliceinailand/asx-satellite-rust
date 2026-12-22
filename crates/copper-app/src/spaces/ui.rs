@@ -67,6 +67,8 @@ pub fn header(shell: &Shell) -> gtk::Button {
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     name.set_xalign(0.0);
     row.append(&name);
+    crate::window::note_container_loaded(&space.id);
+    row.append(&crate::window::container_uptime_label(shell));
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     row.append(&spacer);
@@ -677,8 +679,60 @@ pub fn editor(shell: &Shell, id: &str) -> Option<adw::Dialog> {
             }
         }
     });
+    dialog.set_can_close(true);
     dialog.present(Some(shell.window()));
+    // Desktop floating AdwDialog does not dismiss on dimming click (only bottom
+    // sheet does). Wire the scrim so side/backdrop clicks close like Escape/X.
+    wire_dialog_scrim_dismiss(&dialog);
     Some(dialog)
+}
+
+/// Close `dialog` when the libadwaita floating-sheet `dimming` scrim is clicked.
+fn wire_dialog_scrim_dismiss(dialog: &adw::Dialog) {
+    if attach_scrim_dismiss(dialog) {
+        return;
+    }
+    // Host/sheet may attach one frame later; retry once.
+    let d = dialog.clone();
+    glib::idle_add_local_once(move || {
+        let _ = attach_scrim_dismiss(&d);
+    });
+}
+
+fn attach_scrim_dismiss(dialog: &adw::Dialog) -> bool {
+    let Some(dimming) = find_dialog_dimming(dialog.upcast_ref()) else {
+        return false;
+    };
+    let click = gtk::GestureClick::new();
+    click.set_button(1);
+    let dlg = dialog.downgrade();
+    click.connect_released(move |gesture, _n, _x, _y| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(d) = dlg.upgrade() {
+            let _ = d.close();
+        }
+    });
+    dimming.add_controller(click);
+    true
+}
+
+/// Walk parents of the presented dialog for the `dimming` CSS node sibling.
+fn find_dialog_dimming(from: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut cur = from.clone();
+    for _ in 0..10 {
+        let Some(parent) = cur.parent() else {
+            return None;
+        };
+        let mut child = parent.first_child();
+        while let Some(c) = child {
+            if c.css_name().as_str() == "dimming" {
+                return Some(c);
+            }
+            child = c.next_sibling();
+        }
+        cur = parent;
+    }
+    None
 }
 
 /// `Created: December 1, 2026 4:05 PM (15 days ago)` — or unknown if unset.

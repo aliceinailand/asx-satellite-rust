@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Timer — ASX Satellite</title>
+<style>
+:root {
+  --bg: #12141a; --fg: #e8e6e1; --muted: #9a968c;
+  --card: #1c1f28; --line: #2a2e3a; --accent: #c4a35a; --ok: #6aa84f; --warn: #d4a017;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f1ea; --fg: #1a1a1a; --muted: #5c584f;
+    --card: #ffffff; --line: #d9d4c8; --accent: #8a6d2b;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  background: var(--bg); color: var(--fg);
+  font: 15px/1.5 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+}
+main { max-width: 30rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+a { color: var(--accent); }
+h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 0.25rem; letter-spacing: -0.02em; }
+.lead { color: var(--muted); margin: 0 0 1.25rem; }
+.card {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 1.1rem 1.15rem; margin: 0 0 0.85rem;
+}
+.modes { display: flex; gap: 0.5rem; margin: 0 0 1rem; }
+.modes button {
+  flex: 1; appearance: none; border: 1px solid var(--line); background: var(--bg);
+  color: var(--fg); border-radius: 6px; padding: 0.45rem; font: inherit; cursor: pointer;
+}
+.modes button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--card)); font-weight: 600; }
+#display {
+  font: 600 3.2rem/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.04em; text-align: center; margin: 0.5rem 0 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+#display.warn { color: var(--warn); }
+#display.danger { color: #c44; }
+#display.done { color: var(--ok); }
+#status { text-align: center; color: var(--muted); font-size: 0.85rem; margin: 0 0 1rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.bar { height: 0.45rem; background: var(--line); border-radius: 999px; overflow: hidden; margin: 0 0 1rem; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; }
+.presets { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.85rem; }
+.presets button, .actions button, .custom button {
+  appearance: none; border: 1px solid var(--line); background: var(--bg);
+  color: var(--fg); border-radius: 6px; padding: 0.45rem 0.75rem; font: inherit; cursor: pointer;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.actions button.primary { background: var(--accent); color: #12141a; border-color: var(--accent); font-weight: 600; }
+.custom { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0 0 0.85rem; color: var(--muted); font-size: 0.9rem; }
+.custom input[type="number"] {
+  width: 4.2rem; padding: 0.35rem 0.45rem; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit;
+}
+label.row { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.9rem; margin-top: 0.85rem; }
+.hint { color: var(--muted); font-size: 0.8rem; margin-top: 0.75rem; }
+.laps-wrap { margin-top: 1rem; }
+.laps-wrap h2 { font-size: 0.95rem; margin: 0 0 0.5rem; font-weight: 600; }
+#laps {
+  width: 100%; border-collapse: collapse; font: 0.85rem/1.4 ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+#laps th, #laps td { text-align: left; padding: 0.35rem 0.45rem; border-bottom: 1px solid var(--line); }
+#laps th { color: var(--muted); font-weight: 500; }
+#laps-empty { color: var(--muted); font-size: 0.85rem; margin: 0; }
+.elapsed-only { display: none; }
+body.mode-elapsed .cd-only { display: none; }
+body.mode-elapsed .elapsed-only { display: block; }
+body.mode-elapsed .presets, body.mode-elapsed .custom { display: none; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body class="mode-countdown">
+<main>
+<p><a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>Timer</h1>
+<p class="lead">Countdown or elapsed — offline pack. Alarm via Web Audio; desktop notify via Construct <code>notify</code> with Notification API fallback.</p>
+<div class="card">
+  <div class="modes" role="group" aria-label="Timer mode">
+    <button type="button" id="mode-cd" class="on" aria-pressed="true">COUNTDOWN</button>
+    <button type="button" id="mode-el" aria-pressed="false">ELAPSED</button>
+  </div>
+  <div id="display" aria-live="polite">05:00</div>
+  <p id="status">Ready</p>
+  <div class="bar cd-only" aria-hidden="true"><i id="bar"></i></div>
+  <div class="presets cd-only" id="presets">
+    <button type="button" data-sec="60">1m</button>
+    <button type="button" data-sec="300">5m</button>
+    <button type="button" data-sec="600">10m</button>
+    <button type="button" data-sec="1500">25m</button>
+    <button type="button" data-sec="3600">60m</button>
+  </div>
+  <div class="custom cd-only">
+    <label for="h">h</label><input id="h" type="number" min="0" max="99" step="1" value="0"/>
+    <label for="m">m</label><input id="m" type="number" min="0" max="59" step="1" value="5"/>
+    <label for="s">s</label><input id="s" type="number" min="0" max="59" step="1" value="0"/>
+    <button type="button" id="apply-custom">Set</button>
+  </div>
+  <div class="actions">
+    <button type="button" class="primary" id="start">Start</button>
+    <button type="button" id="pause">Pause</button>
+    <button type="button" id="reset">Reset</button>
+    <button type="button" class="elapsed-only" id="lap" hidden>Lap</button>
+  </div>
+  <label class="row"><input type="checkbox" id="beep" checked /> Beep when countdown ends</label>
+  <label class="row"><input type="checkbox" id="notify" checked /> Desktop notification when done</label>
+  <div class="laps-wrap elapsed-only" id="laps-wrap">
+    <h2>Laps</h2>
+    <p id="laps-empty">No laps yet.</p>
+    <table id="laps" hidden>
+      <thead><tr><th>#</th><th>Split</th><th>Total</th></tr></thead>
+      <tbody id="laps-body"></tbody>
+    </table>
+  </div>
+  <p class="hint">Countdown total saved as localStorage <code>timer_cd_total</code>. Timing uses requestAnimationFrame + performance.now (not setInterval drift). Title bar mirrors the display.</p>
+</div>
+</main>
+<script>
+(function () {
+  var LS_KEY = 'timer_cd_total';
+  var MODE = { COUNTDOWN: 'COUNTDOWN', ELAPSED: 'ELAPSED' };
+  var mode = MODE.COUNTDOWN;
+  var totalMs = 300000;
+  var elapsedMs = 0;
+  var running = false;
+  var startedAt = 0;
+  var baseElapsed = 0;
+  var raf = 0;
+  var finished = false;
+  var actx = null;
+  var laps = [];
+  var lastLapAt = 0;
+
+  var display = document.getElementById('display');
+  var statusEl = document.getElementById('status');
+  var bar = document.getElementById('bar');
+  var beepEl = document.getElementById('beep');
+  var notifyEl = document.getElementById('notify');
+  var lapBtn = document.getElementById('lap');
+  var lapsEmpty = document.getElementById('laps-empty');
+  var lapsTable = document.getElementById('laps');
+  var lapsBody = document.getElementById('laps-body');
+  var inpH = document.getElementById('h');
+  var inpM = document.getElementById('m');
+  var inpS = document.getElementById('s');
+
+  try {
+    var saved = parseInt(localStorage.getItem(LS_KEY) || '', 10);
+    if (saved > 0 && saved <= 359999) {
+      totalMs = saved * 1000;
+      fillCustomFromTotal();
+    }
+  } catch (e) {}
+
+  function pad(n) { return n < 10 ? '0' + n : String(n); }
+
+  function fmt(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var ss = s % 60;
+    if (h > 0) return h + ':' + pad(m) + ':' + pad(ss);
+    return pad(m) + ':' + pad(ss);
+  }
+
+  function fillCustomFromTotal() {
+    var s = Math.max(0, Math.round(totalMs / 1000));
+    inpH.value = String(Math.floor(s / 3600));
+    inpM.value = String(Math.floor((s % 3600) / 60));
+    inpS.value = String(s % 60);
+  }
+
+  function ensureAudio() {
+    if (!actx) {
+      try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; }
+    }
+    if (actx.state === 'suspended') actx.resume();
+    return actx;
+  }
+
+  function playAlarm() {
+    if (!beepEl.checked) return;
+    var c = ensureAudio();
+    if (!c) return;
+    var t = c.currentTime;
+    var freqs = [880, 988, 880, 1175];
+    for (var i = 0; i < freqs.length; i++) {
+      var o = c.createOscillator();
+      var g = c.createGain();
+      o.type = 'sine';
+      o.frequency.value = freqs[i];
+      g.gain.setValueAtTime(0.001, t + i * 0.22);
+      g.gain.exponentialRampToValueAtTime(0.24, t + i * 0.22 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.22 + 0.2);
+      o.connect(g); g.connect(c.destination);
+      o.start(t + i * 0.22);
+      o.stop(t + i * 0.22 + 0.21);
+    }
+  }
+
+  function sendNotification(title, body) {
+    if (!notifyEl.checked) return;
+    var payload = { title: title || 'Timer', body: body || '' };
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.notify) {
+        window.webkit.messageHandlers.notify.postMessage(payload);
+        return;
+      }
+    } catch (e) {}
+    try {
+      if (!('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        new Notification(payload.title, { body: payload.body, silent: true });
+      } else if (Notification.permission !== 'denied') {
+        Notification.requestPermission().then(function (p) {
+          if (p === 'granted') new Notification(payload.title, { body: payload.body, silent: true });
+        });
+      }
+    } catch (e2) {}
+  }
+
+  function persistCountdown() {
+    try { localStorage.setItem(LS_KEY, String(Math.round(totalMs / 1000))); } catch (e) {}
+  }
+
+  function nowElapsed() {
+    if (!running) return elapsedMs;
+    return baseElapsed + (performance.now() - startedAt);
+  }
+
+  function updateTitle(text) {
+    document.title = text + ' — Timer';
+  }
+
+  function renderLaps() {
+    if (!laps.length) {
+      lapsEmpty.hidden = false;
+      lapsTable.hidden = true;
+      lapsBody.innerHTML = '';
+      return;
+    }
+    lapsEmpty.hidden = true;
+    lapsTable.hidden = false;
+    var html = '';
+    for (var i = 0; i < laps.length; i++) {
+      var lap = laps[i];
+      html += '<tr><td>' + (i + 1) + '</td><td>' + fmt(lap.split) + '</td><td>' + fmt(lap.total) + '</td></tr>';
+    }
+    lapsBody.innerHTML = html;
+  }
+
+  function render() {
+    var e = nowElapsed();
+    elapsedMs = running ? e : elapsedMs;
+    display.classList.remove('warn', 'danger', 'done');
+    var shown;
+    if (mode === MODE.COUNTDOWN) {
+      var remain = Math.max(0, totalMs - e);
+      shown = fmt(remain);
+      display.textContent = shown;
+      var pct = totalMs > 0 ? Math.min(100, (e / totalMs) * 100) : 0;
+      bar.style.width = pct + '%';
+      if (remain <= 0) display.classList.add('done');
+      else if (remain <= 10000) display.classList.add('danger');
+      else if (remain <= 60000) display.classList.add('warn');
+    } else {
+      shown = fmt(e);
+      display.textContent = shown;
+      bar.style.width = '0%';
+    }
+    updateTitle(shown);
+    if (running) statusEl.textContent = mode === MODE.COUNTDOWN ? 'Running' : 'Counting';
+    else if (finished && mode === MODE.COUNTDOWN) statusEl.textContent = 'Done';
+    else if (elapsedMs > 0) statusEl.textContent = 'Paused';
+    else statusEl.textContent = 'Ready';
+  }
+
+  function loop() {
+    if (!running) return;
+    var e = nowElapsed();
+    if (mode === MODE.COUNTDOWN && e >= totalMs) {
+      elapsedMs = totalMs;
+      running = false;
+      finished = true;
+      raf = 0;
+      playAlarm();
+      sendNotification('Timer done', 'Countdown finished — ' + fmt(totalMs));
+      render();
+      return;
+    }
+    render();
+    raf = requestAnimationFrame(loop);
+  }
+
+  function start() {
+    ensureAudio();
+    if (running) return;
+    if (mode === MODE.COUNTDOWN && (finished || elapsedMs >= totalMs)) {
+      elapsedMs = 0;
+      finished = false;
+    }
+    if (mode === MODE.ELAPSED && elapsedMs === 0) lastLapAt = 0;
+    running = true;
+    startedAt = performance.now();
+    baseElapsed = elapsedMs;
+    raf = requestAnimationFrame(loop);
+    render();
+  }
+
+  function pause() {
+    if (!running) return;
+    elapsedMs = nowElapsed();
+    running = false;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    render();
+  }
+
+  function reset() {
+    running = false;
+    finished = false;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    elapsedMs = 0;
+    baseElapsed = 0;
+    lastLapAt = 0;
+    if (mode === MODE.ELAPSED) {
+      laps = [];
+      renderLaps();
+    }
+    render();
+  }
+
+  function setTotalSec(sec) {
+    sec = Math.max(1, Math.min(359999, sec | 0));
+    totalMs = sec * 1000;
+    fillCustomFromTotal();
+    persistCountdown();
+    reset();
+  }
+
+  function applyCustom() {
+    var h = Math.max(0, parseInt(inpH.value, 10) || 0);
+    var m = Math.max(0, Math.min(59, parseInt(inpM.value, 10) || 0));
+    var s = Math.max(0, Math.min(59, parseInt(inpS.value, 10) || 0));
+    setTotalSec(h * 3600 + m * 60 + s);
+  }
+
+  function setMode(next) {
+    mode = next;
+    var isCd = mode === MODE.COUNTDOWN;
+    document.body.className = isCd ? 'mode-countdown' : 'mode-elapsed';
+    document.getElementById('mode-cd').classList.toggle('on', isCd);
+    document.getElementById('mode-el').classList.toggle('on', !isCd);
+    document.getElementById('mode-cd').setAttribute('aria-pressed', isCd ? 'true' : 'false');
+    document.getElementById('mode-el').setAttribute('aria-pressed', isCd ? 'false' : 'true');
+    lapBtn.hidden = isCd;
+    reset();
+  }
+
+  function addLap() {
+    if (mode !== MODE.ELAPSED) return;
+    var e = nowElapsed();
+    if (e <= 0) return;
+    var split = e - lastLapAt;
+    lastLapAt = e;
+    laps.push({ split: split, total: e });
+    renderLaps();
+  }
+
+  document.getElementById('mode-cd').onclick = function () { setMode(MODE.COUNTDOWN); };
+  document.getElementById('mode-el').onclick = function () { setMode(MODE.ELAPSED); };
+  document.querySelectorAll('#presets button').forEach(function (b) {
+    b.onclick = function () { setTotalSec(parseInt(b.getAttribute('data-sec'), 10)); };
+  });
+  document.getElementById('apply-custom').onclick = applyCustom;
+  document.getElementById('start').onclick = start;
+  document.getElementById('pause').onclick = pause;
+  document.getElementById('reset').onclick = reset;
+  lapBtn.onclick = addLap;
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && running) render();
+  });
+
+  render();
+  renderLaps();
+})();
+</script>
+</body>
+</html>

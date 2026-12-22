@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Alarm — ASX Satellite</title>
+<style>
+:root {
+  --bg:#12141a; --fg:#e8e6e1; --muted:#9a968c; --card:#1c1f28; --line:#2a2e3a;
+  --accent:#c4a35a; --danger:#c0392b;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg:#f4f1ea; --fg:#1a1a1a; --muted:#5c584f; --card:#fff; --line:#d9d4c8; --accent:#8a6d2b; }
+}
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; }
+main { max-width:26rem; margin:0 auto; padding:1.5rem 1rem 2.5rem; }
+a { color:var(--accent); }
+h1 { font-size:1.35rem; margin:0 0 .25rem; }
+.lead { color:var(--muted); margin:0 0 1rem; font-size:.9rem; }
+.clock {
+  font:600 3rem/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-align:center; letter-spacing:.04em; margin:1rem 0 1.25rem;
+}
+.row { display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.75rem; align-items:center; }
+input, button {
+  appearance:none; border:1px solid var(--line); background:var(--card); color:var(--fg);
+  border-radius:6px; padding:.45rem .7rem; font:inherit;
+}
+button { cursor:pointer; }
+button.primary { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 22%, var(--card)); }
+button.danger { border-color:var(--danger); }
+ul { list-style:none; padding:0; margin:0; }
+li {
+  display:flex; gap:.5rem; align-items:center; border:1px solid var(--line);
+  border-radius:8px; padding:.65rem .75rem; margin-bottom:.5rem; background:var(--card);
+}
+li .t { font-weight:600; font-variant-numeric:tabular-nums; min-width:4.5rem; }
+li .l { flex:1; color:var(--muted); font-size:.9rem; }
+.banner {
+  display:none; position:fixed; left:50%; bottom:1.5rem; transform:translateX(-50%);
+  background:var(--danger); color:#fff; padding:1rem 1.25rem; border-radius:10px;
+  box-shadow:0 10px 30px rgba(0,0,0,.45); z-index:30; gap:.5rem; align-items:center;
+}
+.banner.on { display:flex; flex-wrap:wrap; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<main>
+  <p><a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+  <h1>Alarm Clock</h1>
+  <p class="lead">Local alarms — Web Audio + desktop notify. Max 10.</p>
+  <div class="clock" id="now" aria-live="polite">00:00:00</div>
+  <div class="row">
+    <input type="time" id="time" aria-label="Alarm time"/>
+    <input type="text" id="label" placeholder="Label (optional)" aria-label="Alarm label" style="flex:1;min-width:8rem"/>
+    <button type="button" class="primary" id="set">SET</button>
+    <button type="button" id="save" title="Download alarms as JSON">Save</button>
+  </div>
+  <ul id="list" aria-label="Alarms"></ul>
+</main>
+<div class="banner" id="banner" role="alert">
+  <span id="banner-text">Alarm</span>
+  <button type="button" id="snooze">SNOOZE 5m</button>
+  <button type="button" id="dismiss">DISMISS</button>
+</div>
+<script>
+const KEY = 'asx_alarms_v1';
+const MAX = 10;
+let alarms = [];
+let audioCtx = null;
+let ringing = null;
+let ringTimer = null;
+
+try { alarms = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) { alarms = []; }
+if (!Array.isArray(alarms)) alarms = [];
+
+function save() { localStorage.setItem(KEY, JSON.stringify(alarms)); }
+function pad(n) { return String(n).padStart(2,'0'); }
+function getAudio() {
+  if (!audioCtx) audioCtx = new AudioContext();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+function beep() {
+  const ctx = getAudio();
+  for (let i = 0; i < 3; i++) {
+    setTimeout(() => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = 800;
+      g.gain.setValueAtTime(0.55, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.2);
+    }, i * 300);
+  }
+}
+function notify(title, body) {
+  try { webkit.messageHandlers.notify.postMessage({ title, body }); }
+  catch (_) {
+    if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
+    else if ('Notification' in window && Notification.permission !== 'denied') Notification.requestPermission();
+  }
+}
+function tick() {
+  const n = new Date();
+  const hms = pad(n.getHours()) + ':' + pad(n.getMinutes()) + ':' + pad(n.getSeconds());
+  document.getElementById('now').textContent = hms;
+  const hhmm = pad(n.getHours()) + ':' + pad(n.getMinutes());
+  const next = alarms.filter(a => a.enabled).map(a => a.time).sort()[0];
+  document.title = next ? ('⏰ ' + next + ' — ASX Satellite') : 'Alarm — ASX Satellite';
+  if (n.getSeconds() === 0) {
+    alarms.forEach(a => {
+      if (a.enabled && a.time === hhmm && a.lastFired !== hhmm + '|' + n.toDateString()) {
+        a.lastFired = hhmm + '|' + n.toDateString();
+        save();
+        fire(a);
+      }
+    });
+  }
+}
+function fire(a) {
+  ringing = a;
+  beep();
+  notify('⏰ Alarm', a.label || a.time);
+  const ban = document.getElementById('banner');
+  ban.classList.add('on');
+  document.getElementById('banner-text').textContent = '⏰ ' + a.time + (a.label ? ' — ' + a.label : '');
+  clearInterval(ringTimer);
+  ringTimer = setInterval(() => { if (ringing) beep(); }, 5000);
+}
+function stopRing() {
+  ringing = null;
+  clearInterval(ringTimer);
+  document.getElementById('banner').classList.remove('on');
+}
+function render() {
+  const ul = document.getElementById('list');
+  ul.innerHTML = '';
+  alarms.forEach((a, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="t">' + a.time + '</span><span class="l"></span>';
+    li.querySelector('.l').textContent = a.label || 'Alarm';
+    const tog = document.createElement('input');
+    tog.type = 'checkbox'; tog.checked = !!a.enabled; tog.setAttribute('aria-label','Enabled');
+    tog.onchange = () => { a.enabled = tog.checked; save(); render(); };
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'danger'; del.textContent = 'Delete';
+    del.onclick = () => { alarms.splice(i,1); save(); render(); };
+    li.appendChild(tog); li.appendChild(del); ul.appendChild(li);
+  });
+}
+
+document.getElementById('set').onclick = () => {
+  getAudio();
+  const time = document.getElementById('time').value;
+  if (!time) return;
+  if (alarms.length >= MAX) { alert('Max ' + MAX + ' alarms'); return; }
+  alarms.push({ time, label: document.getElementById('label').value.trim(), enabled: true, lastFired: '' });
+  document.getElementById('label').value = '';
+  save(); render();
+};
+document.getElementById('save').onclick = () => {
+  const blob = new Blob([JSON.stringify({ version: 1, alarms }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'alarms.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+document.getElementById('dismiss').onclick = stopRing;
+document.getElementById('snooze').onclick = () => {
+  if (!ringing) return;
+  const [h, m] = ringing.time.split(':').map(Number);
+  const d = new Date(); d.setHours(h, m + 5, 0, 0);
+  ringing.time = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  ringing.lastFired = '';
+  save(); stopRing(); render();
+};
+
+render();
+tick();
+setInterval(tick, 250);
+</script>
+</body>
+</html>

@@ -135,18 +135,18 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
             s.update_settings(|st| st.set(keys::TTS_RESUME_AFTER_PAUSE, on));
         },
     ));
-    let single = shell.settings().bool_or(keys::SINGLE_INSTANCE, false);
+    let multi = shell.settings().allow_multiple_instances();
     here.add(&switch(
         shell,
-        "Allow only single instance of Alison Scorpion Satellite",
-        "When on, opening the app icon focuses the window that is already running instead of starting another. Takes effect the next time Satellite starts.",
-        single,
+        "Allow multiple instances of ASX",
+        "When off (default), only one Satellite runs — a second launch or link focuses the existing window. When on, New window can start another process. Takes effect on next start for outside launches.",
+        multi,
         |s, on| {
-            s.update_settings(|st| st.set(keys::SINGLE_INSTANCE, on));
+            crate::features::asx_single_instance::set_allow_multiple(s, on);
             s.toast(if on {
-                "Single instance on — restart Satellite for it to apply"
+                "Multiple instances on — restart for outside launches"
             } else {
-                "Multiple instances allowed — restart Satellite for it to apply"
+                "Single instance — restart for outside launches"
             });
         },
     ));

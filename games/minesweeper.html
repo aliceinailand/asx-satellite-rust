@@ -2,8 +2,23 @@
 <style>body{margin:0;background:#1a1a1a;color:#eee;font-family:system-ui;text-align:center}
 #g{display:inline-grid;grid-template-columns:repeat(9,28px);gap:2px;margin:1rem}
 .c{width:28px;height:28px;background:#555;border:0;color:#fff;font-size:12px;cursor:pointer}
-.c.open{background:#333}.c.mine{background:#a33}a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><h1>Minesweeper</h1><p id="s">Left click open · right flag</p><div id="g"></div>
+.c.open{background:#333}.c.mine{background:#a33}a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><h1>Minesweeper</h1><p id="s">Left click open · right flag</p><div id="g"></div>
 <script>
 const W=9,H=9,M=10;let mine=new Set(),open=new Set(),flag=new Set(),dead=false;
 while(mine.size<M)mine.add(Math.floor(Math.random()*W*H));

@@ -49,7 +49,39 @@ struct LinkRow {
     ext: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkFilter {
+    All,
+    MediaOnly,
+    NonMedia,
+}
+
 fn extract_active(shell: &Shell) {
+    let dialog = adw::AlertDialog::new(
+        Some("Extract Links"),
+        Some("Active tab — pick a filter."),
+    );
+    dialog.add_response("all", "All");
+    dialog.add_response("media", "Media");
+    dialog.add_response("hyper", "Hyperlinks");
+    dialog.add_response("cancel", "Cancel");
+    dialog.set_default_response(Some("all"));
+    dialog.set_close_response("cancel");
+    let weak = shell.downgrade();
+    dialog.connect_response(None, move |_, response| {
+        let filter = match response {
+            "all" => LinkFilter::All,
+            "media" => LinkFilter::MediaOnly,
+            "hyper" => LinkFilter::NonMedia,
+            _ => return,
+        };
+        let Some(s) = weak.upgrade() else { return };
+        run_extract(&s, filter);
+    });
+    dialog.present(Some(shell.window()));
+}
+
+fn run_extract(shell: &Shell, filter: LinkFilter) {
     let Some(page) = shell.active_page() else {
         shell.toast("No active tab");
         return;
@@ -71,7 +103,12 @@ fn extract_active(shell: &Shell) {
                 return;
             }
         };
-        let links: Vec<LinkRow> = serde_json::from_str(&raw).unwrap_or_default();
+        let mut links: Vec<LinkRow> = serde_json::from_str(&raw).unwrap_or_default();
+        match filter {
+            LinkFilter::All => {}
+            LinkFilter::MediaOnly => links.retain(|l| l.media),
+            LinkFilter::NonMedia => links.retain(|l| !l.media),
+        }
         let Some(s) = weak.upgrade() else { return };
         present_links(&s, &domain, links);
     });
@@ -168,6 +205,65 @@ fn present_links(shell: &Shell, domain: &str, mut links: Vec<LinkRow>) {
     });
     foot.append(&copy);
 
+    let export = gtk::MenuButton::new();
+    export.set_label("Export");
+    export.add_css_class("pill");
+    let pop = gtk::Popover::new();
+    let pop_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    pop_box.set_margin_top(8);
+    pop_box.set_margin_bottom(8);
+    pop_box.set_margin_start(8);
+    pop_box.set_margin_end(8);
+    for (kind, label) in [
+        ("txt", "Text (.txt)"),
+        ("html", "Hyperlinks (.html)"),
+        ("md", "Markdown (.md)"),
+        ("json", "JSON (.json)"),
+        ("jsonl", "JSONL (.jsonl)"),
+        ("pdf", "Print / PDF"),
+    ] {
+        let b = gtk::Button::with_label(label);
+        b.add_css_class("flat");
+        let checks_e = checks.clone();
+        let weak_e = shell.downgrade();
+        let pop_c = pop.clone();
+        let kind = kind.to_string();
+        b.connect_clicked(move |_| {
+            pop_c.popdown();
+            let pairs: Vec<(String, String)> = checks_e
+                .borrow()
+                .iter()
+                .filter(|(c, _)| c.is_active())
+                .map(|(_, u)| (u.clone(), u.clone()))
+                .collect();
+            let Some(s) = weak_e.upgrade() else { return };
+            export_links(&s, &kind, &pairs);
+        });
+        pop_box.append(&b);
+    }
+    pop.set_child(Some(&pop_box));
+    export.set_popover(Some(&pop));
+    foot.append(&export);
+
+    let to_construct = gtk::Button::with_label("Open in Construct");
+    to_construct.add_css_class("pill");
+    let checks_con = checks.clone();
+    let weak = shell.downgrade();
+    let d_con = dialog.clone();
+    let domain_c = domain.to_string();
+    to_construct.connect_clicked(move |_| {
+        let pairs: Vec<(String, String)> = checks_con
+            .borrow()
+            .iter()
+            .filter(|(c, _)| c.is_active())
+            .map(|(_, u)| (u.clone(), u.clone()))
+            .collect();
+        let Some(s) = weak.upgrade() else { return };
+        open_links_construct(&s, &domain_c, &pairs);
+        d_con.close();
+    });
+    foot.append(&to_construct);
+
     let open_sel = gtk::Button::with_label("Open Selected");
     open_sel.add_css_class("pill");
     open_sel.add_css_class("suggested-action");
@@ -203,6 +299,109 @@ fn present_links(shell: &Shell, domain: &str, mut links: Vec<LinkRow>) {
     view.set_content(Some(&body));
     dialog.set_child(Some(&view));
     dialog.present(Some(shell.window()));
+}
+
+fn export_links(shell: &Shell, kind: &str, pairs: &[(String, String)]) {
+    if kind == "pdf" {
+        // Build a temporary HTML and open print via asx:// data is hard —
+        // write temp HTML and open it, then user prints.
+        let html = links_as_html(pairs);
+        let path = std::env::temp_dir().join("asx-links-export.html");
+        if std::fs::write(&path, html).is_ok() {
+            let uri = format!("file://{}", path.display());
+            shell.open(&uri, OpenTab::default());
+            shell.toast("Opened export — use Print (Ctrl+P) for PDF");
+        }
+        return;
+    }
+    let body = match kind {
+        "html" => links_as_html(pairs),
+        "md" => pairs
+            .iter()
+            .map(|(t, u)| format!("- [{t}]({u})"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "json" => serde_json::to_string_pretty(
+            &pairs
+                .iter()
+                .map(|(t, u)| serde_json::json!({"text": t, "href": u}))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".into()),
+        "jsonl" => pairs
+            .iter()
+            .map(|(t, u)| {
+                serde_json::json!({"text": t, "href": u}).to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => pairs.iter().map(|(_, u)| u.clone()).collect::<Vec<_>>().join("\n"),
+    };
+    let ext = match kind {
+        "html" => "html",
+        "md" => "md",
+        "json" => "json",
+        "jsonl" => "jsonl",
+        _ => "txt",
+    };
+    let dialog = gtk::FileDialog::builder()
+        .title("Export links")
+        .initial_name(format!("asx-links.{ext}"))
+        .build();
+    let win = shell.window().clone();
+    let weak = shell.downgrade();
+    dialog.save(Some(&win), None::<&gtk::gio::Cancellable>, move |res| {
+        let Ok(file) = res else { return };
+        let Some(path) = file.path() else { return };
+        if let Err(e) = std::fs::write(&path, body.as_bytes()) {
+            if let Some(s) = weak.upgrade() {
+                s.toast(&format!("Export failed: {e}"));
+            }
+            return;
+        }
+        if let Some(s) = weak.upgrade() {
+            s.toast(&format!("Exported {}", path.display()));
+        }
+    });
+}
+
+fn links_as_html(pairs: &[(String, String)]) -> String {
+    let mut out = String::from(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>ASX Links</title></head><body><h1>Extracted links</h1><ul>\n",
+    );
+    for (t, u) in pairs {
+        let label = if t.is_empty() { u.as_str() } else { t.as_str() };
+        out.push_str(&format!(
+            "<li><a href=\"{}\">{}</a></li>\n",
+            html_esc(u),
+            html_esc(label)
+        ));
+    }
+    out.push_str("</ul></body></html>");
+    out
+}
+
+fn html_esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn open_links_construct(shell: &Shell, domain: &str, pairs: &[(String, String)]) {
+    let mut md = format!("# Links — {domain}\n\n");
+    for (t, u) in pairs {
+        let label = if t.is_empty() { u.as_str() } else { t.as_str() };
+        md.push_str(&format!("- [{label}]({u})\n"));
+    }
+    crate::features::asx_construct::show_artifact(
+        shell,
+        &format!("Construct — Links ({domain})"),
+        &format!("{} links", pairs.len()),
+        &md,
+        None,
+        "Extracted links · read-only",
+    );
 }
 
 fn append_section(
@@ -313,7 +512,7 @@ pub fn register(shell: &Shell) {
         Command::new(
             "extract-links",
             "Extract Links",
-            "link-symbolic",
+            crate::icons::LINK_BROKEN,
             extract_active,
         )
         .shortcut("Ctrl+Alt+L"),

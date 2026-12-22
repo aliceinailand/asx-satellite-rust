@@ -170,6 +170,18 @@ fn general(shell: &Shell) -> adw::PreferencesPage {
         }
     });
     tabs.add(&sleep);
+    let focus = adw::SwitchRow::new();
+    focus.set_title("Give tabs focus upon open");
+    focus.set_subtitle("Newly opened tabs become the active tab.");
+    focus.set_active(shell.settings().focus_tabs_on_open());
+    let weak = shell.downgrade();
+    focus.connect_active_notify(move |r| {
+        if let Some(s) = weak.upgrade() {
+            let on = r.is_active();
+            s.update_settings(|st| st.set_focus_tabs_on_open(on));
+        }
+    });
+    tabs.add(&focus);
     page.add(&tabs);
 
     let search = adw::PreferencesGroup::new();

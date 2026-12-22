@@ -1,6 +1,21 @@
-<!DOCTYPE html><html><head><meta charset="utf-8"><title>T-Rex Runner</title>
-<style>body{margin:0;background:#f7f7f7;color:#535353;font-family:system-ui;text-align:center}canvas{background:#f7f7f7;margin:1rem;border-bottom:2px solid #535353}a{color:#535353}</style></head><body>
-<p><a href="asx://games">← Games</a></p><div id="s">Space / ↑ jump</div><canvas id="c" width="600" height="150"></canvas>
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Block Runner</title>
+<style>body{margin:0;background:#f7f7f7;color:#535353;font-family:system-ui;text-align:center}canvas{background:#f7f7f7;margin:1rem;border-bottom:2px solid #535353}a{color:#535353}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><div id="s">Space / ↑ jump</div><canvas id="c" width="600" height="150"></canvas>
 <script>
 const C=document.getElementById('c'),X=C.getContext('2d');let dino={y:100,vy:0,on:1},cact=[],t=0,score=0,dead=false;
 addEventListener('keydown',e=>{if((e.key===' '||e.key==='ArrowUp')&&dino.on){dino.vy=-9;dino.on=0}e.preventDefault()});

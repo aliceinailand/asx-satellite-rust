@@ -2,8 +2,23 @@
 <style>body{margin:0;background:#12141a;color:#e8e6e1;font-family:system-ui;text-align:center}
 #b{display:inline-grid;grid-template-columns:repeat(8,2.6rem);margin:1rem;border:2px solid #444}
 .sq{width:2.6rem;height:2.6rem;font-size:1.5rem;display:flex;align-items:center;justify-content:center;cursor:pointer;border:0}
-.lt{background:#eee}.dk{background:#769656}.sel{outline:2px solid #ff0}a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><h1>Chess</h1><p id="s">Local 2-player — click piece then square</p><div id="b"></div>
+.lt{background:#eee}.dk{background:#769656}.sel{outline:2px solid #ff0}a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><h1>Chess</h1><p id="s">Local 2-player — click piece then square</p><div id="b"></div>
 <script>
 const P=['♜','♞','♝','♛','♚','♝','♞','♜'],p=['♖','♘','♗','♕','♔','♗','♘','♖'];
 let board=[];for(let r=0;r<8;r++){board[r]=[];for(let c=0;c<8;c++){if(r===0)board[r][c]=P[c];else if(r===1)board[r][c]='♟';else if(r===6)board[r][c]='♙';else if(r===7)board[r][c]=p[c];else board[r][c]=''}}

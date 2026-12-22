@@ -10,7 +10,6 @@ use crate::features::settings::general as settings_general;
 use crate::shell::{GtkShell, Shell};
 use copper_core::address::ENGINES;
 use copper_core::settings::{Look, ReadingDirection, keys};
-use copper_shell_core::shell::OpenTab;
 use libadwaita::prelude::*;
 use serde_json::Value as JsonValue;
 
@@ -35,7 +34,7 @@ pub fn open(shell: &Shell, page: Option<&str>) {
             }
         }
     };
-    shell.open(&url, OpenTab::default());
+    shell.open(&url, crate::features::asx_chrome::user_open_tab(shell));
 }
 
 /// Route path under host `settings` (`""` = hub, `"privacy"` = subpage).
@@ -101,94 +100,97 @@ fn hub(shell: &Shell) -> String {
             .cmp(&b.title.to_ascii_lowercase())
             .then_with(|| a.id.cmp(&b.id))
     });
-    // Extra Construct-only pages (hamburger migrations) not in GTK registry.
-    let mut extras: Vec<(String, String)> = vec![
-        ("accounts".into(), "Accounts".into()),
-        ("appearance".into(), "Appearance".into()),
-        ("fixes".into(), "Fixes".into()),
-        ("import".into(), "Import".into()),
-        ("notifications".into(), "Notifications".into()),
-        ("vps".into(), "VPS".into()),
+    // Construct-only pages not in GTK registry. About / Games / Stats stay off
+    // this hub — About strip, Games chrome, Stats (Session · Hardware).
+    let extras: Vec<(&str, &str, &str)> = vec![
+        ("accounts", "Accounts", "Local user accounts on this machine"),
+        ("accessibility", "Accessibility", "Aa strip, scroll strip, large touch"),
+        ("agents", "Agents", "Agent bridge helpers"),
+        ("appearance", "Appearance", "Theme, look, zoom"),
+        ("cloud", "Cloud", "Optional cloud helpers"),
+        ("extensions", "Extensions", "Add-ons lane"),
+        ("fixes", "Fixes", "Live-session remedies and traps"),
+        ("import", "Import", "Chrome / Brave import"),
+        ("notifications", "Notifications", "Status panel"),
+        ("passwords", "Passwords", "Secret Service vault"),
+        ("vps", "VPS", "Container VPS / VPN"),
     ];
-    for (id, title) in &extras {
-        if !pages.iter().any(|p| p.id == *id) {
-            let _ = (id, title);
-        }
-    }
     let mut jump = String::new();
-    let mut card_rows: Vec<(String, String, String)> = pages
+    let mut card_rows: Vec<(String, String, String, String)> = pages
         .iter()
         .filter(|p| p.id != "about") // About is asx://about strip
         .map(|p| {
-            let href = if p.id == "features" {
-                "asx://settings/features".into()
-            } else {
-                format!("asx://settings/{}", p.id)
+            let subtitle = match p.id.as_str() {
+                "general" => "Look, search, splash, spellcheck",
+                "tabs" => "Layout, switching, calendar pin",
+                "privacy" => "Cookies, cache, history, shields",
+                "intelligence" => "Model keys and AI helpers",
+                "features" => "Feature flags and experimental toggles",
+                other => other,
             };
-            (p.id.clone(), p.title.clone(), href)
+            (
+                p.id.clone(),
+                p.title.clone(),
+                subtitle.to_string(),
+                format!("asx://settings/{}", p.id),
+            )
         })
         .collect();
-    for (id, title) in extras.drain(..) {
-        if !card_rows.iter().any(|(i, _, _)| i == &id) {
-            card_rows.push((id.clone(), title, format!("asx://settings/{id}")));
+    for (id, title, subtitle) in extras {
+        if !card_rows.iter().any(|(i, _, _, _)| i == id) {
+            card_rows.push((
+                id.into(),
+                title.into(),
+                subtitle.into(),
+                format!("asx://settings/{id}"),
+            ));
         }
     }
     card_rows.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
     let cards: String = card_rows
         .iter()
-        .map(|(id, title, href)| {
-            let needle = format!("{title} {id} {href}").to_ascii_lowercase();
+        .map(|(id, title, subtitle, href)| {
+            let needle = format!("{title} {subtitle} {id} {href}").to_ascii_lowercase();
             jump.push_str(&format!(
                 r##"<a href="#settings-{id}">{title}</a>"##,
                 id = crate::features::asx_chrome::html_escape_attr_public(id),
                 title = crate::features::asx_chrome::html_escape_lite_public(title),
             ));
             format!(
-                r##"<a class="card settings-card" id="settings-{id}" data-search="{needle}" href="{href}" style="display:block;text-decoration:none;color:inherit;margin:0.55rem 0;padding:0.85rem 1rem">
-  <strong>{title}</strong>
-  <div class="mono" style="margin-top:0.25rem;opacity:0.75">{href}</div>
+                r##"<a class="settings-row settings-card" id="settings-{id}" data-search="{needle}" href="{href}">
+  <span><strong>{title}</strong><div class="settings-row-meta mono">{subtitle}</div></span>
+  <span class="settings-row-chevron" aria-hidden="true">›</span>
 </a>"##,
                 id = crate::features::asx_chrome::html_escape_attr_public(id),
                 href = crate::features::asx_chrome::html_escape_attr_public(href),
                 title = crate::features::asx_chrome::html_escape_lite_public(title),
+                subtitle = crate::features::asx_chrome::html_escape_lite_public(subtitle),
                 needle = crate::features::asx_chrome::html_escape_attr_public(&needle),
             )
         })
         .collect();
 
+    let new_win = crate::features::asx_single_instance::hub_new_window_button(shell);
+
     let body = format!(
         r#"
 <h1>Settings</h1>
-<p class="lead">Construct Settings — same role as <code>chrome://settings</code> / <code>brave://settings</code>. Type <code>asx://settings</code> or a page path. The GTK Settings dialog is retired from the product path.</p>
+<p class="lead">All preference toggles — same role as the original Settings dialog / <code>chrome://settings</code>. About, Games, and Stats (Session · Hardware) stay in top chrome. <strong>Features</strong>, <strong>Fixes</strong>, and <strong>Accessibility</strong> live here as their own pages.</p>
 
-<input class="search-live" id="settings-filter" type="search" placeholder="Live filter settings…" autocomplete="off" />
-<div class="actions" style="margin:0 0 0.75rem">
-  <button type="button" onclick="asx('constructSearch',{{q:document.getElementById('settings-filter').value}})">Search in Construct →</button>
-</div>
+<input class="search-live" id="settings-filter" type="search" placeholder="Filter settings…" autocomplete="off" />
 
-<h2>Quick</h2>
-<div class="card">
+<nav class="jump" id="settings-jump" aria-label="Jump">{jump}</nav>
+
+{cards}
+
+<div class="card" style="margin-top:1.25rem">
   <div class="actions">
-    <a class="btn" href="asx://settings/accounts">Accounts</a>
-    <a class="btn" href="asx://settings/appearance">Appearance</a>
-    <a class="btn" href="asx://settings/tabs">Tabs</a>
-    <a class="btn" href="asx://settings/fixes">Fixes</a>
-    <a class="btn" href="asx://settings/vps">VPS</a>
-    <a class="btn" href="asx://settings/import">Import</a>
-    <a class="btn" href="asx://settings/notifications">Notifications</a>
-    <a class="btn" href="asx://settings/intelligence">AI</a>
-    <a class="btn" href="asx://about">About</a>
+    {new_win}
     <button type="button" class="primary" onclick="asx('runWin',{{action:'win.restart'}})">Restart</button>
   </div>
 </div>
 
-<h2 class="sec">Jump</h2>
-<nav class="jump" id="settings-jump">{jump}</nav>
-
-<h2>Pages</h2>
-{cards}
-
-<p class="mono">Also: <a href="asx://settings/fixes">asx://settings/fixes</a> · <a href="asx://about">asx://about</a> · <a href="asx://overview">asx://overview</a></p>
+<p class="mono">Also: <a href="asx://stats">asx://stats</a> · <a href="asx://about">asx://about</a> · <a href="asx://games">asx://games</a> · <a href="asx://tools">asx://tools</a></p>
 <script>
 (function(){{
   var q=document.getElementById('settings-filter');
@@ -211,19 +213,22 @@ fn hub(shell: &Shell) -> String {
 "#,
         jump = jump,
         cards = cards,
+        new_win = new_win,
     );
     wrap("Settings", &body)
 }
 
 fn bool_row(shell: &Shell, key: &str, title: &str, subtitle: &str, default: bool) -> String {
-    let on = if key.starts_with("features.") {
+    let on = if key == keys::ALLOW_MULTIPLE_INSTANCES {
+        shell.settings().allow_multiple_instances()
+    } else if key.starts_with("features.") {
         asx_safety::feature_on(shell, key)
     } else {
         shell.settings().bool_or(key, default)
     };
     format!(
-        r#"<label class="card" style="display:flex;gap:1rem;align-items:flex-start;margin:0.45rem 0;padding:0.75rem 1rem;cursor:pointer">
-  <input type="checkbox" data-key="{key}" onchange="asx('setBool',{{key:this.dataset.key,on:this.checked}})" {checked} style="margin-top:0.35rem;width:1.15rem;height:1.15rem" />
+        r#"<label class="settings-toggle">
+  <input type="checkbox" data-key="{key}" onchange="asx('setBool',{{key:this.dataset.key,on:this.checked}})" {checked} />
   <span><strong>{title}</strong><br/><span class="mono" style="opacity:0.8">{subtitle}</span></span>
 </label>"#,
         key = crate::features::asx_chrome::html_escape_attr_public(key),
@@ -284,6 +289,13 @@ fn page_general(shell: &Shell) -> String {
 {splash}
 {spell}
 {ask}
+{scroll}
+{tooltips}
+
+<div class="card">
+  <h2>Windows</h2>
+  {multi}
+</div>
 
 <div class="card">
   <h2>Search engine</h2>
@@ -300,22 +312,7 @@ fn page_general(shell: &Shell) -> String {
   </div>
 </div>
 
-<div class="card">
-  <h2>About</h2>
-  <p class="lead">Alison Scorpion Satellite <strong>{ver}</strong> — open the About Construct strip (Alison Scorpion · Changelog · Help · Features · Version · Welcome · Privacy · Terms). Fixes is a Settings page; Hardware lives on Stats; Accounts is Settings › Accounts.</p>
-  <div class="actions">
-    <a class="btn" href="asx://about">Alison Scorpion</a>
-    <a class="btn" href="asx://about/changelog">Changelog</a>
-    <a class="btn" href="asx://about/help">Help</a>
-    <a class="btn" href="asx://about/features">Features</a>
-    <a class="btn" href="asx://about/version">Version</a>
-    <a class="btn" href="asx://about/welcome">Welcome</a>
-    <a class="btn" href="asx://about/privacy">Privacy</a>
-    <a class="btn" href="asx://about/terms">Terms</a>
-    <a class="btn" href="asx://settings/fixes">Fixes</a>
-    <a class="btn" href="asx://stats">Stats</a>
-  </div>
-</div>
+<p class="mono">Face <strong>{ver}</strong> · About strip: <a href="asx://about">asx://about</a> · Stats: <a href="asx://stats">asx://stats</a> · Features: <a href="asx://settings/features">asx://settings/features</a> · Fixes: <a href="asx://settings/fixes">asx://settings/fixes</a></p>
 "#,
         look = crate::features::asx_chrome::html_escape_lite_public(look),
         ver = crate::features::asx_chrome::html_escape_lite_public(env!("CARGO_PKG_VERSION")),
@@ -338,6 +335,15 @@ fn page_general(shell: &Shell) -> String {
             keys::DOWNLOADS_ASK,
             "Ask where to save downloads",
             "Chooser each time a file downloads",
+            false,
+        ),
+        scroll = scroll_strip_row(shell),
+        tooltips = tooltips_row(shell),
+        multi = bool_row(
+            shell,
+            keys::ALLOW_MULTIPLE_INSTANCES,
+            "Allow multiple instances of ASX",
+            "Off (default): one process; outside launches focus this window. On: New window spawns another Satellite.",
             false,
         ),
         engines = engines,
@@ -516,6 +522,7 @@ fn page_tabs(shell: &Shell) -> String {
   </div>
 </div>
 {sleep}
+{focus}
 {home}
 {inactive}
 "#,
@@ -526,11 +533,18 @@ fn page_tabs(shell: &Shell) -> String {
             "Unload background tabs after a while",
             true,
         ),
+        focus = bool_row(
+            shell,
+            keys::TABS_FOCUS_ON_OPEN,
+            "Give tabs focus upon open",
+            "Newly opened tabs become the active tab",
+            true,
+        ),
         home = bool_row(
             shell,
             keys::FEATURE_HOME_BUTTON,
             "Home button",
-            "Show Home on Nav (asx://overview)",
+            "Show Home on Nav (asx://stats)",
             true,
         ),
         inactive = bool_row(
@@ -772,20 +786,48 @@ fn page_vps(shell: &Shell) -> String {
     wrap("VPS", &body)
 }
 
+fn tooltips_row(shell: &Shell) -> String {
+    bool_row(
+        shell,
+        keys::UI_TOOLTIPS,
+        "Show tooltips",
+        "Hover hints on chrome controls (aria-labels always stay on)",
+        true,
+    )
+}
+
+fn scroll_strip_row(shell: &Shell) -> String {
+    bool_row(
+        shell,
+        keys::A11Y_PAGE_SCROLL_STRIP,
+        "Right scroll strip",
+        "Home / Page Up / Down / End on the page edge (dark chrome)",
+        true,
+    )
+}
+
 fn page_accessibility(shell: &Shell) -> String {
     let body = format!(
         r#"
 <p><a href="asx://settings">← Settings</a></p>
 <h1>Accessibility</h1>
-<p class="lead">Header strip and large targets. Full Aa panel stays on the strip.</p>
+<p class="lead">Header strip (Aa), page scroll strip, and large targets. Full Aa panel stays on the strip.</p>
+{tooltips}
+{scroll}
 {strip}
 {touch}
 <div class="card">
-  <div class="actions">
+  <h2>Customize Aa strip</h2>
+  <p class="lead">Add, remove, or re-order header-strip buttons. aria-labels stay on; tooltips follow <code>ui.tooltips</code>.</p>
+  {customize}
+  <div class="actions" style="margin-top:0.75rem">
+    <button type="button" onclick="asx('stripLayout',{{op:'reset'}})">Reset strip to default</button>
     <button type="button" class="primary" onclick="asx('runWin',{{action:'win.accessibility'}})">Open Accessibility Options</button>
   </div>
 </div>
 "#,
+        tooltips = tooltips_row(shell),
+        scroll = scroll_strip_row(shell),
         strip = bool_row(
             shell,
             keys::FEATURE_A11Y_HEADER_STRIP,
@@ -800,6 +842,7 @@ fn page_accessibility(shell: &Shell) -> String {
             "WCAG-ish ≥44×44 chrome controls",
             false,
         ),
+        customize = crate::features::asx_a11y::strip_customize_construct_html(shell),
     );
     wrap("Accessibility", &body)
 }
@@ -909,7 +952,6 @@ fn page_features_settings(shell: &Shell) -> String {
         r#"
 <p><a href="asx://settings">← Settings</a></p>
 {inner}
-<p class="mono">Also on About › Features: <a href="asx://about/features">asx://about/features</a></p>
 "#,
         inner = crate::features::asx_chrome::page_features_body_public(shell),
     );
@@ -945,6 +987,10 @@ fn unknown(shell: &Shell, id: &str) -> String {
 /// Handle Construct settings messages (bool/string + focused editors).
 pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
     match op {
+        "newWindow" => {
+            crate::features::asx_single_instance::spawn_new_window(shell);
+            true
+        }
         "setBool" => {
             let Some(key) = body.get("key").and_then(|v| v.as_str()) else {
                 return true;
@@ -954,7 +1000,14 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
                 shell.toast("Setting not allowed from chrome");
                 return true;
             }
-            if key.starts_with("features.")
+            if key == keys::ALLOW_MULTIPLE_INSTANCES {
+                crate::features::asx_single_instance::set_allow_multiple(shell, on);
+                shell.toast(if on {
+                    "Multiple instances on — restart for outside launches"
+                } else {
+                    "Single instance — restart for outside launches"
+                });
+            } else if key.starts_with("features.")
                 || asx_safety::features::ALL.iter().any(|(k, _, _, _)| *k == key)
             {
                 asx_safety::set_feature(shell, key, on);
@@ -970,6 +1023,12 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             if key == keys::FEATURE_A11Y_HEADER_STRIP {
                 crate::features::asx_a11y::refresh_strip_chrome(shell);
             }
+            if key == keys::A11Y_PAGE_SCROLL_STRIP {
+                crate::features::asx_scroll_arrows::apply_global_preference(shell);
+            }
+            if key == keys::UI_TOOLTIPS {
+                crate::features::asx_tooltips::apply_preference(shell);
+            }
             if key == keys::FEATURE_SHOW_INACTIVE_CHROME
                 || key == keys::FEATURE_HOME_BUTTON
             {
@@ -977,7 +1036,19 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
                     .ui()
                     .refresh(shell, &crate::window::Refresh::spaces());
             }
-            shell.toast(if on { "On" } else { "Off" });
+            if key != keys::ALLOW_MULTIPLE_INSTANCES {
+                shell.toast(if on { "On" } else { "Off" });
+            }
+            let reload = key != keys::A11Y_PAGE_SCROLL_STRIP && key != keys::UI_TOOLTIPS;
+            if reload {
+                if let Some(id) = shell.active_id() {
+                    shell.reload(&id);
+                }
+            }
+            true
+        }
+        "stripLayout" => {
+            crate::features::asx_a11y::strip_layout_message(shell, body);
             if let Some(id) = shell.active_id() {
                 shell.reload(&id);
             }
@@ -1083,13 +1154,17 @@ fn bool_key_allowed(key: &str) -> bool {
             | keys::AUTOCORRECT
             | keys::DOWNLOADS_ASK
             | keys::TABS_SLEEP
+            | keys::TABS_FOCUS_ON_OPEN
             | keys::FEATURE_HOME_BUTTON
             | keys::SHIELD
             | keys::FEATURE_WARP
             | keys::FEATURE_A11Y_HEADER_STRIP
+            | keys::A11Y_PAGE_SCROLL_STRIP
+            | keys::UI_TOOLTIPS
             | keys::FEATURE_LARGE_TOUCH_TARGETS
             | keys::PASSWORDS_SAVE
-            | keys::PASSWORDS_FILL
+            |         keys::PASSWORDS_FILL
+            | keys::ALLOW_MULTIPLE_INSTANCES
     ) || asx_safety::features::ALL.iter().any(|(k, _, _, _)| *k == key)
 }
 

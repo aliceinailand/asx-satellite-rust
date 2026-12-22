@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ASX: broken chain / broken link — Extract Links only (unique; do not reuse). -->
+<svg height="16px" viewBox="0 0 16 16" width="16px" xmlns="http://www.w3.org/2000/svg">
+  <g fill="#2e3436">
+    <!-- Left chain half -->
+    <path d="M 3.5 5.5 C 2.1 5.5 1 6.6 1 8 s 1.1 2.5 2.5 2.5 h 1.75 v -1.25 H 3.5 C 2.8 9.25 2.25 8.7 2.25 8 S 2.8 6.75 3.5 6.75 h 1.75 V 5.5 Z"/>
+    <!-- Right chain half -->
+    <path d="M 10.75 5.5 V 6.75 H 12.5 C 13.2 6.75 13.75 7.3 13.75 8 s -0.55 1.25 -1.25 1.25 h -1.75 V 10.5 H 12.5 C 13.9 10.5 15 9.4 15 8 s -1.1 -2.5 -2.5 -2.5 z"/>
+    <!-- Gap slash (broken) -->
+    <path d="M 9.6 3.2 L 6.4 12.8 h 1.15 L 10.75 3.2 Z"/>
+  </g>
+</svg>

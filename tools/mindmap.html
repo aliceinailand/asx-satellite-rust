@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Mind Map — ASX Satellite</title>
+<style>
+:root { --bg:#12141a; --fg:#e8e6e1; --muted:#9a968c; --card:#1c1f28; --line:#2a2e3a; --accent:#c4a35a; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 "IBM Plex Sans","Segoe UI",system-ui,sans-serif; overflow:hidden; }
+.top { display:flex; gap:.5rem; flex-wrap:wrap; padding:.65rem .85rem; border-bottom:1px solid var(--line); background:var(--card); align-items:center; }
+.top a { color:var(--accent); }
+.top button, .top textarea {
+  appearance:none; border:1px solid var(--line); background:var(--bg); color:var(--fg);
+  border-radius:6px; padding:.35rem .6rem; font:inherit;
+}
+.top button { cursor:pointer; }
+.top button.primary { border-color:var(--accent); }
+.top textarea { flex:1; min-width:12rem; height:2.4rem; resize:vertical; max-height:8rem; }
+#stage { position:absolute; inset:3.2rem 0 0 0; overflow:hidden; cursor:grab; }
+#stage.dragging { cursor:grabbing; }
+svg { width:100%; height:100%; display:block; }
+.node rect { fill:#1c1f28; stroke:var(--accent); stroke-width:1.5; rx:8; }
+.node text { fill:var(--fg); font-size:12px; pointer-events:none; }
+.link { fill:none; stroke:#4a5160; stroke-width:1.5; }
+.node.sel rect { stroke:#6aa84f; stroke-width:2.5; }
+.colors { display:none; }
+
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="asx-back" href="asx://tools" role="button">Back to Tools Index</a>
+  <strong>Mind Map</strong>
+  <textarea id="md" aria-label="Markdown outline" placeholder="# Topic&#10;## Branch&#10;### Leaf"></textarea>
+  <button type="button" class="primary" id="render">RENDER</button>
+  <button type="button" id="add-child">ADD CHILD</button>
+  <button type="button" id="add-sib">ADD SIBLING</button>
+  <button type="button" id="del">DELETE</button>
+  <button type="button" id="exp-svg">EXPORT SVG</button>
+  <button type="button" id="exp-png">EXPORT PNG</button>
+  <button type="button" id="save">SAVE</button>
+  <button type="button" id="load">LOAD</button>
+</div>
+<div id="stage" aria-label="Mind map canvas"></div>
+<script>
+window.addEventListener('error', function(e) {
+  if (e.target && e.target.tagName === 'SCRIPT' && e.target.src && e.target.src.includes('cdnjs')) {
+    var local = e.target.src.replace('https://cdnjs.cloudflare.com/ajax/libs', '/local/lib');
+    var fb = document.createElement('script'); fb.src = local; e.target.parentNode.replaceChild(fb, e.target);
+  }
+}, true);
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+const KEY = 'asx_mindmap_v1';
+const COLORS = ['#c4a35a','#6aa84f','#5b8def','#e67e22','#9b59b6'];
+let tree = { id:'r', text:'Central Topic', children:[{id:'a', text:'Branch 1', children:[{id:'a1', text:'Leaf'}]}, {id:'b', text:'Branch 2', children:[]}] };
+let selected = null;
+let transform = { x: 0, y: 0, k: 1 };
+let drag = null;
+
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+  if (s && s.tree) { tree = s.tree; transform = s.transform || transform; }
+} catch (_) {}
+
+function uid() { return 'n' + Math.random().toString(36).slice(2,9); }
+function persist() { localStorage.setItem(KEY, JSON.stringify({ tree, transform })); }
+
+function parseMd(text) {
+  const lines = text.split(/\n/).filter(l => l.trim());
+  if (!lines.length) return tree;
+  const root = { id: uid(), text: 'Topic', children: [] };
+  const stack = [{ level: 0, node: root }];
+  lines.forEach(line => {
+    const m = line.match(/^(#+)\s+(.*)$/) || line.match(/^(\s*)[-*]\s+(.*)$/);
+    if (!m) return;
+    let level, label;
+    if (m[1].startsWith('#')) { level = m[1].length; label = m[2]; }
+    else { level = Math.floor((m[1] || '').length / 2) + 2; label = m[2]; }
+    const node = { id: uid(), text: label.trim() || 'Node', children: [] };
+    while (stack.length && stack[stack.length-1].level >= level) stack.pop();
+    const parent = stack[stack.length-1].node;
+    parent.children.push(node);
+    stack.push({ level, node });
+  });
+  if (root.children.length === 1 && root.text === 'Topic') return root.children[0];
+  return root;
+}
+
+function findParent(node, id, parent=null) {
+  if (node.id === id) return parent;
+  for (const c of (node.children || [])) {
+    const p = findParent(c, id, node);
+    if (p) return p;
+  }
+  return null;
+}
+function findNode(node, id) {
+  if (node.id === id) return node;
+  for (const c of (node.children || [])) {
+    const f = findNode(c, id);
+    if (f) return f;
+  }
+  return null;
+}
+
+function layout(root) {
+  const hierarchy = d3.hierarchy(root);
+  const treeLayout = d3.tree().nodeSize([36, 160]);
+  treeLayout(hierarchy);
+  return hierarchy;
+}
+
+function draw() {
+  if (typeof d3 === 'undefined') {
+    document.getElementById('stage').innerHTML = '<p style="padding:2rem;color:var(--muted)">D3 CDN unavailable. Connect once to cache, or place d3 at /local/lib/d3/7.8.5/d3.min.js</p>';
+    return;
+  }
+  const stage = document.getElementById('stage');
+  stage.innerHTML = '';
+  const w = stage.clientWidth, h = stage.clientHeight;
+  const svg = d3.select(stage).append('svg').attr('width', w).attr('height', h);
+  const g = svg.append('g').attr('transform', `translate(${w/2 + transform.x},${h/2 + transform.y}) scale(${transform.k})`);
+  const root = layout(tree);
+  g.selectAll('.link').data(root.links()).enter().append('path').attr('class','link')
+    .attr('d', d => {
+      const sx = d.source.y, sy = d.source.x, tx = d.target.y, ty = d.target.x;
+      return `M${sx},${sy}C${(sx+tx)/2},${sy} ${(sx+tx)/2},${ty} ${tx},${ty}`;
+    });
+  const nodes = g.selectAll('.node').data(root.descendants()).enter().append('g')
+    .attr('class', d => 'node' + (selected === d.data.id ? ' sel' : ''))
+    .attr('transform', d => `translate(${d.y},${d.x})`)
+    .style('cursor','pointer')
+    .on('click', (ev, d) => {
+      ev.stopPropagation();
+      selected = d.data.id;
+      const label = prompt('Edit node', d.data.text);
+      if (label != null && label.trim()) { d.data.text = label.trim(); persist(); }
+      draw();
+    });
+  nodes.append('rect').attr('x', -60).attr('y', -14).attr('width', 120).attr('height', 28)
+    .attr('stroke', (d,i) => COLORS[d.depth % COLORS.length]);
+  nodes.append('text').attr('text-anchor','middle').attr('dy','0.35em')
+    .text(d => d.data.text.length > 16 ? d.data.text.slice(0,15)+'…' : d.data.text);
+
+  svg.on('mousedown', (ev) => {
+    if (ev.target.tagName === 'svg' || ev.target.classList.contains('link')) {
+      drag = { x: ev.clientX - transform.x, y: ev.clientY - transform.y };
+      stage.classList.add('dragging');
+    }
+  });
+  window.onmousemove = (ev) => {
+    if (!drag) return;
+    transform.x = ev.clientX - drag.x;
+    transform.y = ev.clientY - drag.y;
+    g.attr('transform', `translate(${w/2 + transform.x},${h/2 + transform.y}) scale(${transform.k})`);
+  };
+  window.onmouseup = () => { if (drag) { drag = null; stage.classList.remove('dragging'); persist(); } };
+  svg.on('wheel', (ev) => {
+    ev.preventDefault();
+    transform.k = Math.max(0.3, Math.min(2.5, transform.k * (ev.deltaY > 0 ? 0.9 : 1.1)));
+    persist(); draw();
+  }, { passive: false });
+}
+
+document.getElementById('render').onclick = () => {
+  const md = document.getElementById('md').value.trim();
+  if (md) tree = parseMd(md);
+  selected = null; persist(); draw();
+};
+document.getElementById('add-child').onclick = () => {
+  const n = selected ? findNode(tree, selected) : tree;
+  if (!n) return;
+  if (!n.children) n.children = [];
+  n.children.push({ id: uid(), text: 'New child', children: [] });
+  persist(); draw();
+};
+document.getElementById('add-sib').onclick = () => {
+  if (!selected) return;
+  const p = findParent(tree, selected);
+  if (!p) return;
+  p.children.push({ id: uid(), text: 'New sibling', children: [] });
+  persist(); draw();
+};
+document.getElementById('del').onclick = () => {
+  if (!selected || selected === tree.id) return;
+  const p = findParent(tree, selected);
+  if (!p) return;
+  p.children = p.children.filter(c => c.id !== selected);
+  selected = null; persist(); draw();
+};
+document.getElementById('exp-svg').onclick = () => {
+  const svg = document.querySelector('#stage svg');
+  if (!svg) return;
+  const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mindmap.svg'; a.click();
+};
+document.getElementById('exp-png').onclick = () => {
+  const svg = document.querySelector('#stage svg');
+  if (!svg) return;
+  const xml = new XMLSerializer().serializeToString(svg);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = svg.clientWidth; c.height = svg.clientHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = 'mindmap.png'; a.click();
+  };
+  img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml)));
+};
+document.getElementById('save').onclick = () => {
+  const json = JSON.stringify({ version: 1, tree, transform }, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'mindmap.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  try { navigator.clipboard.writeText(json); } catch (_) {}
+};
+document.getElementById('load').onclick = () => {
+  const raw = prompt('Paste mind map JSON (or use a downloaded .json file contents)');
+  if (!raw) return;
+  try {
+    const data = JSON.parse(raw);
+    if (data.tree) { tree = data.tree; transform = data.transform || transform; persist(); draw(); }
+  } catch (e) { alert('Invalid JSON'); }
+};
+
+document.getElementById('md').value = '# Central Topic\n## Branch 1\n### Leaf\n## Branch 2';
+setTimeout(draw, 50);
+window.addEventListener('resize', draw);
+</script>
+</body>
+</html>

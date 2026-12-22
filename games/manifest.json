@@ -4,177 +4,198 @@
     {
       "id": "asteroids",
       "name": "Asteroids",
-      "description": "Rotate, thrust, shoot rocks. \u2190 \u2192 \u2191 Space.",
+      "description": "Asteroids is a vector-style space shooter: rotate, thrust, and blast rocks before they hit you.",
       "file": "asteroids.html",
-      "preview": "  /\\\n (  )"
+      "preview": "   /\\\n  (  )\n ./||\\.\n*  **  *"
     },
     {
       "id": "backgammon",
       "name": "Backgammon",
-      "description": "Lite race home \u2014 roll, move, bear off.",
+      "description": "Backgammon lite: roll the dice, race checkers home, and bear off before the CPU does.",
       "file": "backgammon.html",
-      "preview": "\u2684 \u2684"
+      "preview": "24 23 22\n ●  ○  ●\n────────\n ○  ●  ○\n 1  2  3"
     },
     {
       "id": "breakout",
       "name": "Breakout",
-      "description": "Bounce the ball \u2014 clear bricks. \u2190 \u2192",
+      "description": "Breakout clears a wall of bricks with a bouncing ball and a paddle you slide left and right.",
       "file": "breakout.html",
-      "preview": "====\n  o"
+      "preview": "████████\n██░░████\n   ○\n  ════"
     },
     {
       "id": "bricks",
       "name": "Bricks",
-      "description": "Breakout alias \u2014 same paddle / brick clear.",
+      "description": "Bricks is a Breakout alias — same paddle, ball, and brick-clear loop for waiting rooms.",
       "file": "bricks.html",
-      "preview": "####\n  o"
+      "preview": "▓▓▓▓▓▓▓▓\n▓▓  ▓▓▓▓\n   o\n  ===="
     },
     {
       "id": "checkers",
       "name": "Checkers",
-      "description": "American checkers \u2014 jump captures, kings.",
+      "description": "American checkers: jump captures, crown kings, and clear the board against a friend locally.",
       "file": "checkers.html",
-      "preview": "\u2b24 \u25cb"
+      "preview": " · ● · ●\n ● · ● ·\n · · · ·\n ○ · ○ ·"
     },
     {
       "id": "chess",
       "name": "Chess",
-      "description": "Local two-player. Click piece, then square.",
+      "description": "Local two-player chess: click a piece, then its square. No engine — just the board.",
       "file": "chess.html",
-      "preview": "\u265c\u265e\u265d"
+      "preview": "♜♞♝♛♚♝♞♜\n♟♟♟♟♟♟♟♟\n········\n♙♙♙♙♙♙♙♙"
     },
     {
       "id": "connect4",
       "name": "Connect Four",
-      "description": "Drop discs \u2014 get four in a row.",
+      "description": "Drop discs down columns and connect four in a row before the other player does.",
       "file": "connect4.html",
-      "preview": "\u25cf \u25cf"
+      "preview": "· · · · ·\n· ● · ○ ·\n● ○ ● ○ ●\n○ ● ○ ● ○"
     },
     {
       "id": "dino",
-      "name": "T-Rex Runner",
-      "description": "Chrome dino-style jump. Space / \u2191.",
+      "name": "Block Runner",
+      "description": "Endless desert runner: jump cacti with Space or ↑ as the ground scrolls. (Formerly T-Rex-style.)",
       "file": "dino.html",
-      "preview": "  \u2660"
+      "preview": "    ■\n···/█\\···\n  ▓▓  ▓▓\n════════"
     },
     {
       "id": "flappy",
       "name": "Flappy",
-      "description": "Flap through pipes. Space / \u2191.",
+      "description": "Flappy flaps through pipe gaps. Tap Space or ↑ — one miss and you start over.",
       "file": "flappy.html",
-      "preview": "\u250c\u2510\n\u2502\u2502"
+      "preview": "║    ║\n║  ·>║\n║    ║\n╚════╝"
     },
     {
       "id": "frogger",
       "name": "Frogger",
-      "description": "Cross road and river. Arrows.",
+      "description": "Frogger crosses road and river: dodge cars, hop logs, reach the far bank with the arrows.",
       "file": "frogger.html",
-      "preview": "\ud83d\udc38"
+      "preview": "~~~≈≈≈~~~\n ▓▓  ▓▓\n···🐸···\n═══ ═══"
     },
     {
       "id": "g2048",
       "name": "2048",
-      "description": "Slide tiles \u2014 arrow keys. Reach 2048.",
+      "description": "2048 slides numbered tiles with the arrow keys. Merge equals until you reach 2048.",
       "file": "g2048.html",
-      "preview": "\u250c\u2500\u2500\u2510\n\u250216\u2502"
+      "preview": "┌──┬──┐\n│ 2│ 4│\n├──┼──┤\n│ 8│16│\n└──┴──┘"
     },
     {
       "id": "hearts",
       "name": "Hearts",
-      "description": "Card trick-avoidance lite vs 3 CPU.",
+      "description": "Hearts lite: avoid taking hearts (and the Queen of Spades) across tricks vs three CPUs.",
       "file": "hearts.html",
-      "preview": "\u2665 Q\u2660"
+      "preview": "  ♥  ♠\n ♣ A ♦\nQ♠  2♥"
     },
     {
       "id": "invaders",
       "name": "Space Invaders",
-      "description": "Shoot the grid. \u2190 \u2192 Space.",
+      "description": "Space Invaders: slide under the grid and shoot descending aliens with ← → Space.",
       "file": "invaders.html",
-      "preview": "\u25bc\u25bc\u25bc"
+      "preview": "▼▼▼▼▼▼\n ▼▼▼▼▼\n  ▼▼▼\n   ▲"
+    },
+    {
+      "id": "letter_mix",
+      "name": "Letter Mix",
+      "description": "Jumble-style anagram: unscramble shuffled letters using a short hint. Original HTML — not a licensed newspaper puzzle.",
+      "file": "letter_mix.html",
+      "preview": "T · L · E · S\nhint: what you mix\n_ _ _ _ _ _"
+    },
+    {
+      "id": "russian_roulette",
+      "name": "Russian Roulette",
+      "description": "Six-chamber waiting-room game: spin the cylinder, then fire. Original HTML/CSS — mild simulated violence, no gore. Not a fork of any ALL_RIGHTS_RESERVED remake.",
+      "file": "russian_roulette.html",
+      "preview": "  ◎◎\n ◎  ◎\n  ═╤═\nSPIN·FIRE"
     },
     {
       "id": "lightsout",
       "name": "Lights Out",
-      "description": "Toggle cells \u2014 clear the board.",
+      "description": "Lights Out toggles a cell and its neighbors — clear every light to win.",
       "file": "lightsout.html",
-      "preview": "\u25a0 \u25a1"
+      "preview": "■ □ ■\n□ ■ □\n■ □ ■"
     },
     {
       "id": "memory",
       "name": "Memory Match",
-      "description": "Find pairs. Low-cost waiting-room game.",
+      "description": "Memory Match flips cards to find pairs. Low-cost waiting-room concentration game.",
       "file": "memory.html",
-      "preview": "? ?"
+      "preview": "┌─┐ ┌─┐\n│?│ │?│\n└─┘ └─┘\n ★   ★"
     },
     {
       "id": "minesweeper",
       "name": "Minesweeper",
-      "description": "Open cells, flag mines. Left / right click.",
+      "description": "Minesweeper opens safe cells and flags mines. Left-click open, right-click flag.",
       "file": "minesweeper.html",
-      "preview": "1 \u2691"
+      "preview": "1 1 1\n1 ⚑ 1\n1 1 1"
     },
     {
       "id": "outlaw",
       "name": "Outlaw",
-      "description": "Western duel — ricochet, cover. 4 modes. A/D W/S Space.",
+      "description": "Western duel with ricochet and cover. Four modes; move with A/D W/S and fire with Space.",
       "file": "outlaw.html",
-      "preview": "\u26a1"
+      "preview": "  ☆\n /█\\\n═╤═╤═\n ⚡ ·"
     },
     {
       "id": "pacman",
       "name": "Pac-Man",
-      "description": "Eat dots, dodge the ghost. Arrows.",
+      "description": "Pac-Man eats dots in a maze while dodging a ghost. Steer with the arrow keys.",
       "file": "pacman.html",
-      "preview": "(\u00b7"
+      "preview": "╔═══╗\n║·ᗧ·║\n║···║\n╚═══╝"
     },
     {
       "id": "pingpong",
       "name": "Ping Pong",
-      "description": "Table tennis vs CPU. Mouse or \u2190 \u2192. First to 11.",
+      "description": "Table tennis vs CPU. Move with the mouse or ← →. First to eleven wins.",
       "file": "pingpong.html",
-      "preview": "\u2500 o \u2500"
+      "preview": "│     │\n│  ·  │\n│     │\n══   ══"
     },
     {
       "id": "pong",
       "name": "Pong",
-      "description": "W/S vs CPU.",
+      "description": "Classic Pong: W/S paddle vs a CPU on the far side of the court.",
       "file": "pong.html",
-      "preview": "| o |"
+      "preview": "│   │\n█ · │\n│   █\n│   │"
     },
     {
       "id": "snake",
       "name": "Snake",
-      "description": "Classic snake \u2014 arrow keys.",
+      "description": "Classic Snake grows as it eats. Steer with arrows — do not hit walls or yourself.",
       "file": "snake.html",
-      "preview": "\u25a0\u25a0\u25a0"
+      "preview": "······\n··■■■·\n····■·\n···*··"
     },
     {
       "id": "solitaire",
       "name": "Solitaire",
-      "description": "Klondike lite \u2014 stock, foundations, tableau.",
+      "description": "Klondike Solitaire lite: stock, foundations, and tableau — clear the deck patiently.",
       "file": "solitaire.html",
-      "preview": "A\u2660"
+      "preview": " A♠  2♥\n[ ] [K♦]\n 3♣  …"
     },
     {
       "id": "sudoku",
       "name": "Sudoku",
-      "description": "Classic 9\u00d79 \u2014 Check validates.",
+      "description": "Classic 9×9 Sudoku. Fill digits 1–9; Check validates the whole grid.",
       "file": "sudoku.html",
-      "preview": "5 3"
+      "preview": "5 3 ·\n· 7 ·\n· · 1"
     },
     {
       "id": "tetris",
-      "name": "Tetris",
-      "description": "Stack pieces. \u2190 \u2192 \u2193 / \u2191 rotate.",
+      "name": "Blocks",
+      "description": "Tetromino stacker (waiting-room clone). ← → ↓ move; ↑ rotates. Clear lines to score. Not affiliated with The Tetris Company.",
       "file": "tetris.html",
-      "preview": "\u25a0\u25a0"
+      "preview": "  ██\n████\n····\n■■■■"
+    },
+    {
+      "id": "word_rack",
+      "name": "Word Rack",
+      "description": "Tap rack tiles to spell words from seven letters — a waiting-room word game, not Scrabble™.",
+      "file": "word_rack.html",
+      "preview": "R · A · C · K\n[C][A][T]\nscore +3"
     },
     {
       "id": "tictactoe",
       "name": "Tic-Tac-Toe",
-      "description": "X and O \u2014 click cells.",
+      "description": "Tic-Tac-Toe is a game of Xs and Os on a 3×3 grid — click cells to place marks and get three in a row.",
       "file": "tictactoe.html",
-      "preview": "X|O"
+      "preview": "X|O|X\nX|X|O\nO|X|O"
     }
   ]
 }

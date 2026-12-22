@@ -25,21 +25,27 @@ pub mod asx_construct;
 pub mod asx_resources;
 pub mod asx_content;
 pub mod asx_crash_report;
+pub mod asx_face_events;
 pub mod asx_dark_reader;
 pub mod asx_deep_thought;
 pub mod asx_file_drop;
+pub mod asx_single_instance;
 pub mod asx_find;
 pub mod asx_reason;
 pub mod asx_restore_load;
 pub mod asx_voice;
 pub mod asx_newtab;
 pub mod asx_notes;
+pub mod asx_notify;
 pub mod asx_notifications;
 pub mod asx_reading_list;
 pub mod asx_star_system;
 pub mod asx_safety;
 pub mod asx_screenshot;
+pub mod asx_page_actions;
+pub mod asx_scorpion_review;
 pub mod asx_scroll_arrows;
+pub mod asx_tooltips;
 pub mod asx_sessions;
 pub mod asx_domain_info;
 pub mod asx_links;
@@ -50,6 +56,7 @@ pub mod asx_selection_menu;
 pub mod asx_tts;
 pub mod asx_tts_invariants;  // State machine tests (no GTK/display needed)
 pub mod fms;                 // File Memory System ingest layer
+pub mod fms_ui;              // Container Files denotation section
 pub mod tab_rename;          // Tab custom title + undo/restore
 pub mod power_state;         // Tab lifecycle and power management (Wave 2)
 pub mod dnd;                 // Drag-and-drop file handling (Wave 2)
@@ -111,7 +118,9 @@ pub fn register(shell: &Shell) {
     asx_content::register(shell);
     asx_find::register(shell);
     asx_screenshot::register(shell);
+    asx_page_actions::register(shell);
     asx_notes::register(shell);
+    asx_notify::register(shell);
     asx_notifications::register(shell);
     asx_reading_list::register(shell);
     asx_star_system::register(shell);
@@ -120,6 +129,7 @@ pub fn register(shell: &Shell) {
     asx_session_stats::register(shell);
     asx_tts::register(shell);
     asx_a11y::register(shell);
+    asx_tooltips::apply_preference(shell);
     asx_links::register(shell);
     asx_construct::register(shell);
     asx_summarize::register(shell);
@@ -129,6 +139,7 @@ pub fn register(shell: &Shell) {
     asx_connectivity::register(shell);
     asx_clear_urls::register(shell);
     asx_chrome::register(shell);
+    asx_scorpion_review::startup_verify_chain();
     asx_resources::register(shell);
     asx_flags::register(shell);
     asx_games::register(shell);
@@ -209,6 +220,7 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
     asx_flags::dress(shell, id, page);
     asx_rtl_tabs::dress_page_force_rtl(shell, page);
     asx_games::dress(shell, id, page);
+    asx_notify::dress(shell, id, page);
     asx_newtab::maybe_fill(shell, id);
     asx_warp::dress(shell, id, page);
     wire_page_context_menu(shell, page);
@@ -247,6 +259,11 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                     if name == asx_games::HANDLER =>
                 {
                     asx_games::on_message(&shell, &body);
+                }
+                PageEvent::ScriptMessage { name, body }
+                    if name == asx_notify::HANDLER =>
+                {
+                    asx_notify::on_message(&shell, &body);
                 }
                 PageEvent::ScriptMessage { name, body }
                     if name == asx_flags::HANDLER =>
@@ -474,6 +491,7 @@ fn ensure_page_context_items(shell: &Shell, menu: &webkit6::ContextMenu) {
     if asx_screenshot::screenshot_enabled(shell) {
         extras.push(("screenshot", "Screenshot".to_string()));
     }
+    extras.push(("save-page", "Save Page".to_string()));
     extras.push(("reader", "Reading Mode".to_string()));
     extras.push(("extract-links", "Extract Links".to_string()));
     if asx_session_stats::active_has_sitemap(shell) {

@@ -28,9 +28,11 @@ pub mod agents;
 pub mod app;
 pub mod canvas;
 pub mod changelog;
+pub mod drafting;
 pub mod cloud;
 pub mod features;
 pub mod i18n;
+pub mod icons;
 pub mod forms;
 pub mod memory_monitor; // Per-tab WebKitWebProcess memory monitoring
 mod net; // Issue #2: GLib-safe hop onto the dedicated Tokio runtime
@@ -88,5 +90,6 @@ pub fn main() -> std::process::ExitCode {
     }
     // Panic capture before GTK: local JSON + JSONL log (Submit copies into the repo).
     features::asx_crash_report::install_panic_hook();
+    window::mark_program_started();
     app::run(opts)
 }

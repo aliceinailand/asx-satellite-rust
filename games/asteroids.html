@@ -1,6 +1,21 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Asteroids</title>
-<style>body{margin:0;background:#000;color:#fff;font-family:system-ui;text-align:center}canvas{margin:1rem}a{color:#8af}</style></head><body>
-<p><a href="asx://games">← Games</a></p><div id="s">Score: 0 — ← → thrust ↑ fire Space</div><canvas id="c" width="400" height="400"></canvas>
+<style>body{margin:0;background:#000;color:#fff;font-family:system-ui;text-align:center}canvas{margin:1rem}a{color:#8af}
+a.asx-back, a.btn.asx-back {
+  display: inline-block !important;
+  margin: 0 0 0.75rem 0 !important;
+  padding: 0.5rem 0.95rem !important;
+  border-radius: 8px !important;
+  border: 1px solid #c4a35a !important;
+  background: #1c1f28 !important;
+  color: #e8e6e1 !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  font-size: 0.9rem !important;
+  line-height: 1.2 !important;
+}
+a.asx-back:hover, a.btn.asx-back:hover { filter: brightness(1.12); }
+</style></head><body>
+<p><a class="asx-back" href="asx://games" role="button">Back to Games Index</a></p><div id="s">Score: 0 — ← → thrust ↑ fire Space</div><canvas id="c" width="400" height="400"></canvas>
 <script>
 const C=document.getElementById('c'),X=C.getContext('2d');let ship={x:200,y:200,a:0,vx:0,vy:0},rocks=[],shots=[],score=0,keys={},dead=false;
 for(let i=0;i<5;i++)rocks.push({x:Math.random()*400,y:Math.random()*400,vx:(Math.random()-0.5)*2,vy:(Math.random()-0.5)*2,r:20+Math.random()*15});

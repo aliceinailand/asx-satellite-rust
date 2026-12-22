@@ -103,9 +103,9 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
     ),
     (
         keys::FEATURE_SPECULATIVE_WARMUP,
-        true,
+        true, // default ON — Optional in Settings copy; active tab only
         "Containers",
-        "Remember top sites and DNS-warm them when opening a container",
+        "Optional DNS Warm (default on) — when tabs launch / restore, warm DNS for the active tab only (the one you left on). Other tabs stay cold until opened.",
     ),
     // ── Page (current document tools) ───────────────────────────────────
     (

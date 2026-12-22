@@ -321,6 +321,7 @@ pub fn register_core(shell: &Shell) {
     });
     register_action(shell, "print", &["<Control>p"], print);
     register_action(shell, "home", &["<Alt>Home"], go_home);
+    register_action(shell, "dashboard", &[], go_dashboard);
     register_action(shell, "back", &["<Control>bracketleft", "<Alt>Left"], |s| {
         s.back()
     });
@@ -430,6 +431,9 @@ pub fn register_core(shell: &Shell) {
         crate::features::asx_flags::release_stay_awake();
         s.shutdown();
         s.app().quit();
+    });
+    register_action(shell, "new-window", &[], |s| {
+        crate::features::asx_single_instance::spawn_new_window(s);
     });
     register_action(shell, "restart", &[], |s| {
         // Gate relaunch behind Yes | Cancel — Cancel no-ops.
@@ -904,10 +908,14 @@ fn print(s: &Shell) {
     }
 }
 
-/// Alt+Home / nav Home: active tab → `asx://overview` (chrome hub).
+/// Alt+Home / nav Home: active tab → `asx://stats` (session home).
 fn go_home(s: &Shell) {
-    let Some(id) = s.active_id() else { return };
-    s.navigate(&id, "asx://overview");
+    crate::features::asx_chrome::show_asx_in_active(s, "asx://stats");
+}
+
+/// Foot Dashboard: `asx://dashboard` (not Stats).
+fn go_dashboard(s: &Shell) {
+    crate::features::asx_chrome::show_asx_in_active(s, "asx://dashboard");
 }
 
 /// F11: the window takes the screen, or gives it back.
