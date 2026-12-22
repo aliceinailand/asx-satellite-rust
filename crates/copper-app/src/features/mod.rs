@@ -9,6 +9,7 @@
 
 pub mod asx_a11y;
 pub mod asx_agent_registry;
+pub mod asx_ai_routing;
 pub mod asx_activity;
 pub mod asx_chrome;
 pub mod asx_settings_chrome;

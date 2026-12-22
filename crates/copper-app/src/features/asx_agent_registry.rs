@@ -16,8 +16,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const FILE_NAME: &str = "agents.json";
-const DEFAULT_ID: &str = "local-qwen";
-const DEFAULT_NAME: &str = "Qwen 3 8B";
+/// Alison Scorpion primary. Cannot be removed.
+const DEFAULT_ID: &str = "asx";
+const DEFAULT_NAME: &str = "Alison Scorpion";
 const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:11434";
 const DEFAULT_MODEL: &str = "qwen3:8b";
 const DEFAULT_CONTEXT: u32 = 32768;
@@ -65,6 +66,9 @@ pub struct AgentEntry {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// Primary Alison Scorpion entry. Removal is refused.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 fn default_context() -> u32 {
@@ -72,6 +76,20 @@ fn default_context() -> u32 {
 }
 fn default_true() -> bool {
     true
+}
+
+fn primary_entry() -> AgentEntry {
+    AgentEntry {
+        id: DEFAULT_ID.into(),
+        name: DEFAULT_NAME.into(),
+        agent_type: AgentType::Ollama,
+        endpoint: crate::features::asx_ai_routing::chat_endpoint(),
+        model: crate::features::asx_ai_routing::chat_model(),
+        context: DEFAULT_CONTEXT,
+        enabled: true,
+        api_key_env: None,
+        locked: true,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -82,19 +100,51 @@ pub struct AgentRegistry {
 
 impl AgentRegistry {
     pub fn default_qwen() -> Self {
+        Self::default_primary()
+    }
+
+    pub fn default_primary() -> Self {
         Self {
             default: DEFAULT_ID.into(),
-            agents: vec![AgentEntry {
-                id: DEFAULT_ID.into(),
-                name: DEFAULT_NAME.into(),
-                agent_type: AgentType::Ollama,
-                endpoint: DEFAULT_ENDPOINT.into(),
-                model: DEFAULT_MODEL.into(),
-                context: DEFAULT_CONTEXT,
-                enabled: true,
-                api_key_env: None,
-            }],
+            agents: vec![primary_entry()],
         }
+    }
+
+    /// Keep Alison Scorpion present and locked. If the saved default is the
+    /// smol classifier, chat moves to the primary voice model.
+    pub fn ensure_primary(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(primary) = self.get_mut(DEFAULT_ID) {
+            if !primary.locked {
+                primary.locked = true;
+                changed = true;
+            }
+            if primary.name != DEFAULT_NAME {
+                primary.name = DEFAULT_NAME.into();
+                changed = true;
+            }
+            let endpoint = crate::features::asx_ai_routing::chat_endpoint();
+            if primary.endpoint != endpoint {
+                primary.endpoint = endpoint;
+                changed = true;
+            }
+            if !primary.enabled {
+                primary.enabled = true;
+                changed = true;
+            }
+        } else {
+            self.agents.insert(0, primary_entry());
+            changed = true;
+        }
+        let default_is_classifier = self
+            .get(&self.default)
+            .map(|a| crate::features::asx_ai_routing::model_is_classifier(&a.model))
+            .unwrap_or(true);
+        if default_is_classifier || self.get(&self.default).is_none() {
+            self.default = DEFAULT_ID.into();
+            changed = true;
+        }
+        changed
     }
 
     pub fn get_default(&self) -> &AgentEntry {
@@ -126,6 +176,9 @@ impl AgentRegistry {
         let Some(entry) = self.get_mut(id) else {
             return Err(format!("unknown agent “{id}”"));
         };
+        if entry.locked || entry.id == DEFAULT_ID {
+            return Err("Alison Scorpion cannot be disabled".into());
+        }
         if entry.enabled && self.default == id {
             let others = self
                 .agents
@@ -173,6 +226,9 @@ impl AgentRegistry {
     }
 
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        if self.get(id).map(|a| a.locked).unwrap_or(false) || id == DEFAULT_ID {
+            return Err("Alison Scorpion cannot be removed".into());
+        }
         if self.default == id {
             return Err("cannot remove the default agent — set another default first".into());
         }
@@ -313,6 +369,9 @@ pub fn load_from(path: &Path) -> AgentRegistry {
                     );
                     return AgentRegistry::default_qwen();
                 }
+                if reg.ensure_primary() {
+                    let _ = atomic_write(path, &reg);
+                }
                 if reg.get(&reg.default).is_none() {
                     reg.default = reg.agents[0].id.clone();
                 }
@@ -433,6 +492,8 @@ pub fn sync_to_intelligence(shell: &Shell) {
 
 /// Startup: load registry, sync into intelligence, log.
 pub fn register(shell: &Shell) {
+    // Pull the public routing file before the registry reads the endpoint.
+    crate::features::asx_ai_routing::refresh_cache_blocking();
     let _ = live();
     sync_to_intelligence(shell);
 }
@@ -449,6 +510,36 @@ pub fn preferences_group(shell: &Shell) -> adw::PreferencesGroup {
         "LLM endpoints for Alison Scorpion (Ctrl+E). File: ~/.config/copper/agents.json. Keys live in env vars only.",
     ));
 
+    let url_row = adw::ActionRow::new();
+    url_row.set_title("Chat endpoint URL");
+    url_row.set_subtitle("Saved locally. Public default lives in asx-resources ai/routing.json.");
+    let url_entry = gtk4::Entry::new();
+    url_entry.set_hexpand(true);
+    url_entry.set_valign(gtk4::Align::Center);
+    url_entry.set_text(&crate::features::asx_ai_routing::chat_endpoint());
+    let save_url = gtk4::Button::with_label("Save URL");
+    save_url.set_valign(gtk4::Align::Center);
+    let weak = shell.downgrade();
+    let entry_for_save = url_entry.clone();
+    save_url.connect_clicked(move |_| {
+        let Some(s) = weak.upgrade() else { return };
+        let endpoint = entry_for_save.text().to_string();
+        match crate::features::asx_ai_routing::save_local_endpoint(&endpoint) {
+            Ok(()) => {
+                with_mut(Some(&s), |r| {
+                    if let Some(primary) = r.get_mut(DEFAULT_ID) {
+                        primary.endpoint = endpoint.trim().to_string();
+                    }
+                });
+                s.toast("Chat endpoint saved");
+            }
+            Err(e) => s.toast(&e),
+        }
+    });
+    url_row.add_suffix(&url_entry);
+    url_row.add_suffix(&save_url);
+    group.add(&url_row);
+
     let group_rc = Rc::new(group.clone());
     let rebuild = Rc::new(RefCell::new(None::<Rc<dyn Fn()>>));
     let rebuild_fn = {
@@ -461,6 +552,10 @@ pub fn preferences_group(shell: &Shell) -> adw::PreferencesGroup {
                 let mut child = group.first_child();
                 while let Some(c) = child {
                     child = c.next_sibling();
+                    // Keep the endpoint row. Rebuild only the agent list.
+                    if c.css_name() == "row" && c.downcast_ref::<adw::ActionRow>().is_some_and(|r| r.title() == "Chat endpoint URL") {
+                        continue;
+                    }
                     v.push(c);
                 }
                 v
@@ -547,6 +642,10 @@ fn agent_action_row(
     toggle.set_active(agent.enabled);
     toggle.set_valign(gtk::Align::Center);
     toggle.set_tooltip_text(Some("Enabled"));
+    if agent.locked {
+        toggle.set_sensitive(false);
+        toggle.set_tooltip_text(Some("Alison Scorpion stays enabled"));
+    }
     let weak = shell.downgrade();
     let rebuild_t = rebuild.clone();
     let id_t = id.clone();
@@ -576,25 +675,27 @@ fn agent_action_row(
     });
     row.add_suffix(&toggle);
 
-    let trash = gtk::Button::from_icon_name("user-trash-symbolic");
-    trash.set_valign(gtk::Align::Center);
-    trash.set_tooltip_text(Some("Remove"));
-    trash.add_css_class("flat");
-    let weak = shell.downgrade();
-    let rebuild_r = rebuild.clone();
-    let id_r = id.clone();
-    trash.connect_clicked(move |_| {
-        let Some(s) = weak.upgrade() else { return };
-        match with_mut(Some(&s), |r| r.remove(&id_r)) {
-            Ok(()) => {
-                if let Some(f) = rebuild_r.borrow().as_ref() {
-                    f();
+    if !agent.locked {
+        let trash = gtk::Button::from_icon_name("user-trash-symbolic");
+        trash.set_valign(gtk::Align::Center);
+        trash.set_tooltip_text(Some("Remove"));
+        trash.add_css_class("flat");
+        let weak = shell.downgrade();
+        let rebuild_r = rebuild.clone();
+        let id_r = id.clone();
+        trash.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            match with_mut(Some(&s), |r| r.remove(&id_r)) {
+                Ok(()) => {
+                    if let Some(f) = rebuild_r.borrow().as_ref() {
+                        f();
+                    }
                 }
+                Err(e) => s.toast(&e),
             }
-            Err(e) => s.toast(&e),
-        }
-    });
-    row.add_suffix(&trash);
+        });
+        row.add_suffix(&trash);
+    }
 
     row
 }
@@ -619,7 +720,7 @@ fn show_add_dialog(
     id.set_placeholder_text(Some("id (slug)"));
     let endpoint = gtk::Entry::new();
     endpoint.set_placeholder_text(Some("http://127.0.0.1:11434"));
-    endpoint.set_text("http://127.0.0.1:11434");
+    endpoint.set_text(&crate::features::asx_ai_routing::chat_endpoint());
     let model = gtk::Entry::new();
     model.set_placeholder_text(Some("qwen3:8b"));
     let context = gtk::SpinButton::with_range(512.0, 1_048_576.0, 1024.0);
@@ -685,6 +786,7 @@ fn show_add_dialog(
             context: context.value() as u32,
             enabled: true,
             api_key_env: (!key.is_empty()).then_some(key),
+            locked: false,
         };
         match with_mut(Some(&s), |r| r.add(entry)) {
             Ok(()) => {
@@ -743,6 +845,7 @@ mod tests {
                     context: 32768,
                     enabled: true,
                     api_key_env: None,
+                    locked: false,
                 },
                 AgentEntry {
                     id: "local-smol".into(),
@@ -753,12 +856,13 @@ mod tests {
                     context: 4096,
                     enabled: true,
                     api_key_env: None,
+                    locked: false,
                 },
             ],
         };
         save_to(&path, &reg).unwrap();
         let loaded = load_from(&path);
-        assert_eq!(loaded.agents.len(), 2);
+        assert!(loaded.get(DEFAULT_ID).is_some_and(|a| a.locked));
         assert_eq!(loaded.default, "local-smol");
         assert_eq!(loaded.get_default().model, "smollm2-135m");
         let _ = std::fs::remove_file(&path);
@@ -799,6 +903,7 @@ mod tests {
             context: 1024,
             enabled: false,
             api_key_env: None,
+            locked: false,
         });
         assert!(reg.set_default("off").is_err());
     }
@@ -815,10 +920,24 @@ mod tests {
             context: 1024,
             enabled: true,
             api_key_env: None,
+            locked: false,
         });
         assert!(reg.remove(DEFAULT_ID).is_err());
         reg.set_default("other").unwrap();
-        assert!(reg.remove(DEFAULT_ID).is_ok());
+        assert!(reg.remove(DEFAULT_ID).is_err());
+        assert!(reg.remove("other").is_err());
+        reg.agents.push(AgentEntry {
+            id: "spare".into(),
+            name: "Spare".into(),
+            agent_type: AgentType::Ollama,
+            endpoint: DEFAULT_ENDPOINT.into(),
+            model: "z".into(),
+            context: 1024,
+            enabled: true,
+            api_key_env: None,
+            locked: false,
+        });
+        assert!(reg.remove("spare").is_ok());
     }
 
     #[test]
@@ -847,6 +966,7 @@ mod tests {
             context: 4096,
             enabled: true,
             api_key_env: None,
+            locked: false,
         });
         assert_eq!(reg.pick_enabled().map(|a| a.id.as_str()), Some("local-smol"));
     }

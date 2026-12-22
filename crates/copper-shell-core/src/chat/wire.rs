@@ -286,6 +286,18 @@ fn markable(block: &Map<String, Value>) -> bool {
     }
 }
 
+/// Smol router models are classifiers. Do not send them tools.
+fn model_rejects_tools(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("smol-router") || m.contains("router-v")
+}
+
+/// Ollama 400 when the request carries tools the model cannot accept.
+fn tools_unsupported(data: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(&data[..data.len().min(4000)]).to_lowercase();
+    text.contains("does not support tools")
+}
+
 /// Whether an error answer says the marks were the problem.
 fn cache_refused(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(&data[..data.len().min(4000)]).to_lowercase();
@@ -319,8 +331,11 @@ pub async fn complete(
         endpoint(&keys.router_url).ok_or_else(|| Failure::Text("Bad router address".into()))?;
     let mut limit = OUTPUT_LIMIT;
     let mut cached = true;
+    // Classifier models reject a tools array with HTTP 400.
+    let mut send_tools = !model_rejects_tools(model);
     loop {
-        let sent = body(model, limit, words::SYSTEM, history, tools, cached);
+        let turn_tools = if send_tools { tools } else { &[] };
+        let sent = body(model, limit, words::SYSTEM, history, turn_tools, cached);
         let bytes = serde_json::to_vec(&sent).unwrap_or_default();
         let (status, data) = net
             .post(url.clone(), keys.router_key.clone(), bytes, TIMEOUT)
@@ -334,6 +349,10 @@ pub async fn complete(
             && String::from_utf8_lossy(&data[..data.len().min(2000)]).contains("max_tokens")
         {
             limit = FALLBACK_LIMIT;
+            continue;
+        }
+        if status == 400 && send_tools && !tools.is_empty() && tools_unsupported(&data) {
+            send_tools = false;
             continue;
         }
         if status != 200 {
@@ -462,6 +481,15 @@ mod tests {
             );
             assert!(b.get("tools").is_none() && b.get("tool_choice").is_none());
         }
+    }
+
+    #[test]
+    fn tools_unsupported_detects_ollama_400() {
+        let body = br#"{"error":{"message":"registry.ollama.ai/library/asx-smol-router-v3:q8 does not support tools"}}"#;
+        assert!(tools_unsupported(body));
+        assert!(!tools_unsupported(br#"{"error":{"message":"max_tokens"}}"#));
+        assert!(model_rejects_tools("asx-smol-router-v3:q8"));
+        assert!(!model_rejects_tools("qwen3:8b"));
     }
 
     #[test]
