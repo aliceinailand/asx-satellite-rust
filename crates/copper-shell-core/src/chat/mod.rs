@@ -536,8 +536,29 @@ impl<H: ChatHost> Inner<H> {
     }
 
     /// The question as it goes to the model: the page in front of it when
-    /// Settings › Agents says so.
+    /// Settings › Agents says so. A URL in the question is opened first, so
+    /// an internal `asx://` tab does not hide an external page.
     async fn question(&self, text: &str) -> String {
+        if let Some(url) = asked_http_url(text) {
+            let current = self
+                .host
+                .page()
+                .await
+                .map(|page| page.url)
+                .unwrap_or_default();
+            if !same_http_page(&current, &url) {
+                let mut args = Map::new();
+                args.insert("url".into(), Value::String(url.clone()));
+                let opened = self.host.call("browser_navigate", &args).await;
+                if opened.is_error {
+                    let note = format!(
+                        "<page>\nAsked page: {url}\nCould not open it: {}\n</page>\n\n{text}",
+                        opened.text
+                    );
+                    return note;
+                }
+            }
+        }
         if !self.host.config().page_context() {
             return text.to_string();
         }
@@ -904,5 +925,49 @@ pub fn budget(local: i64, cloud: Option<i64>) -> (i64, bool) {
     match cloud {
         Some(n) if (1..=500).contains(&n) => (n, true),
         _ => (local.clamp(1, 500), false),
+    }
+}
+
+/// The first `http://` or `https://` URL in a question, if any.
+pub fn asked_http_url(text: &str) -> Option<String> {
+    let mut best: Option<(usize, &str)> = None;
+    for scheme in ["https://", "http://"] {
+        let mut from = 0;
+        while let Some(rel) = text[from..].find(scheme) {
+            let at = from + rel;
+            if best.is_none_or(|(seen, _)| at < seen) {
+                best = Some((at, scheme));
+            }
+            from = at + scheme.len();
+        }
+    }
+    let (at, scheme) = best?;
+    let rest = &text[at..];
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']' | ','))
+        .unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(['.', ';', ':', '!', '?']);
+    (url.len() > scheme.len()).then(|| url.to_string())
+}
+
+fn same_http_page(current: &str, asked: &str) -> bool {
+    current.trim().trim_end_matches('/') == asked.trim().trim_end_matches('/')
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::{asked_http_url, same_http_page};
+
+    #[test]
+    fn finds_the_url_the_question_names() {
+        assert_eq!(
+            asked_http_url("can you summarize this page for me? https://boldjourney.com/meet-avry-griffin/"),
+            Some("https://boldjourney.com/meet-avry-griffin/".into())
+        );
+        assert_eq!(asked_http_url("summarize this page"), None);
+        assert!(same_http_page(
+            "https://example.com",
+            "https://example.com/"
+        ));
     }
 }

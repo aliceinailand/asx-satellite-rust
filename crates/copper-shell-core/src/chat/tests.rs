@@ -115,7 +115,7 @@ struct Mock {
     /// How long a tool takes.
     slow: Rc<Cell<Duration>>,
     jev_stops: Rc<Cell<u32>>,
-    page: Option<PageInFront>,
+    page: Rc<RefCell<Option<PageInFront>>>,
     claude: Option<Arc<copper_mcp::claude::Account>>,
 }
 
@@ -133,14 +133,14 @@ impl Mock {
             called: Rc::default(),
             slow: Rc::new(Cell::new(Duration::ZERO)),
             jev_stops: Rc::default(),
-            page: Some(PageInFront {
+            page: Rc::new(RefCell::new(Some(PageInFront {
                 url: "https://example.com/".into(),
                 title: "Example Domain".into(),
                 canvas: None,
                 text: Some(
                     "Example Domain\nThis domain is for use in documentation examples.".into(),
                 ),
-            }),
+            }))),
             claude: None,
         }
     }
@@ -183,7 +183,7 @@ impl ChatHost for Mock {
         copper_mcp::catalogue::catalogue(jev, true)
     }
     fn page(&self) -> copper_engine::LocalFuture<Option<PageInFront>> {
-        let page = self.page.clone();
+        let page = self.page.borrow().clone();
         Box::pin(async move { page })
     }
     fn call(
@@ -196,9 +196,28 @@ impl ChatHost for Mock {
             .push((name.to_string(), args.clone()));
         let slow = self.slow.get();
         let name = name.to_string();
+        let page = self.page.clone();
+        let url = args
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         Box::pin(async move {
             tokio::time::sleep(slow).await;
             match name.as_str() {
+                "browser_navigate" => {
+                    *page.borrow_mut() = Some(PageInFront {
+                        url: url.clone(),
+                        title: "Asked page".into(),
+                        canvas: None,
+                        text: Some(format!("Opened {url}\nAvry Griffin builds public tools.")),
+                    });
+                    ToolOutput {
+                        text: format!("Opened {url}"),
+                        line: Some("Opened the page".into()),
+                        ..ToolOutput::default()
+                    }
+                }
                 "browser_snapshot" => ToolOutput {
                     text: "### Page\n- heading \"Example Domain\" [ref=e3]".into(),
                     line: Some("Read the page".into()),
@@ -432,6 +451,46 @@ fn a_tool_call_then_the_answer() {
                 .unwrap()
                 .contains("Example Domain")
         );
+    });
+}
+
+#[test]
+fn a_named_external_url_is_opened_instead_of_the_internal_page() {
+    run(|net| async move {
+        let router = Router::start(vec![says("Avry Griffin builds public tools.")]);
+        let mock = host(&router, &net);
+        *mock.page.borrow_mut() = Some(PageInFront {
+            url: "asx://quick-links".into(),
+            title: "Quick Links".into(),
+            canvas: None,
+            text: Some("Quick Links\n74 routes".into()),
+        });
+        let chat = Chat::new(mock.clone());
+        chat.send("can you summarize this page for me? https://boldjourney.com/meet-avry-griffin/")
+            .unwrap();
+        until(&chat, "the answer", |c| {
+            c.state()["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|i| i["role"] == "assistant"))
+        })
+        .await;
+        assert_eq!(mock.called.borrow()[0].0, "browser_navigate");
+        assert_eq!(
+            mock.called.borrow()[0].1["url"],
+            "https://boldjourney.com/meet-avry-griffin/"
+        );
+        let content = &router.seen()[0].body["messages"][1]["content"];
+        let question = content
+            .as_str()
+            .or_else(|| content[0]["text"].as_str())
+            .unwrap()
+            .to_string();
+        assert!(
+            question.contains("https://boldjourney.com/meet-avry-griffin/"),
+            "{question}"
+        );
+        assert!(question.contains("Avry Griffin builds public tools."), "{question}");
+        assert!(!question.contains("74 routes"), "{question}");
     });
 }
 
