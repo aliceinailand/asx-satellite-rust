@@ -19,16 +19,16 @@ use tracing::{debug, warn};
 pub enum DndError {
     #[error("File extension .{0} not allowed (whitelist: .pdf, .txt, .json, .csv, .zip)")]
     DisallowedExtension(String),
-    
+
     #[error("Path traversal detected")]
     PathTraversal,
-    
+
     #[error("File does not exist: {0}")]
     FileNotFound(PathBuf),
-    
+
     #[error("Symlink points outside allowed zones")]
     SymlinkOutOfBounds,
-    
+
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
 }
@@ -38,10 +38,7 @@ const EXTENSION_WHITELIST: &[&str] = &[".pdf", ".txt", ".json", ".csv", ".zip"];
 
 /// True when the path's extension is in the FMS ingest whitelist.
 pub fn is_fms_whitelisted(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     is_whitelisted_extension(ext)
 }
 
@@ -62,40 +59,48 @@ pub fn get_fms_mime(path: &Path) -> String {
     }
 }
 
-/// Handle a file drop (validation, logging, ingest).
+/// Handle a file drop (validation, logging, ingest) into a Container.
 pub async fn handle_file_drop(files: &[PathBuf]) -> Result<(), DndError> {
+    handle_file_drop_into(files, None).await
+}
+
+/// Ingest dropped files into `container_id` when provided.
+pub async fn handle_file_drop_into(
+    files: &[PathBuf],
+    container_id: Option<&str>,
+) -> Result<(), DndError> {
     for file_path in files {
-        // Validate path
         validate_drop_path(file_path)?;
 
-        // Check extension
-        let ext = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("");
+        let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
         if !is_whitelisted_extension(ext) {
             return Err(DndError::DisallowedExtension(ext.to_string()));
         }
 
-        // Log the drop
         log_file_drop(file_path)?;
 
-        match crate::features::fms::fms_ingest(file_path).await {
-            Ok(payload) => {
-                debug!(
-                    path = %file_path.display(),
-                    sha256 = %payload.sha256,
-                    size = payload.size_bytes,
-                    "FMS ingest complete"
-                );
-            }
-            Err(e) => {
-                warn!(
-                    path = %file_path.display(),
-                    error = %e,
-                    "FMS ingest failed"
-                );
-                return Err(DndError::IoError(std::io::Error::other(e.to_string())));
+        if let Some(cid) = container_id {
+            let store = copper_asx_fms::FmsStore::open(
+                copper_asx_fms::FmsStore::default_root()
+                    .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?,
+            )
+            .map_err(|e| DndError::IoError(std::io::Error::other(e.to_string())))?;
+            match store.ingest_path(cid, file_path) {
+                Ok(outcome) => {
+                    debug!(
+                        path = %file_path.display(),
+                        outcome = ?outcome,
+                        "FMS ingest complete"
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        path = %file_path.display(),
+                        error = %e,
+                        "FMS ingest failed"
+                    );
+                    return Err(DndError::IoError(std::io::Error::other(e.to_string())));
+                }
             }
         }
     }

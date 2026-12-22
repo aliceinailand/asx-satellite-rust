@@ -15,6 +15,7 @@ members = [
     "crates/copper-shell-core",
     "crates/copper-app",
     "crates/asx-fact",
+    "crates/copper-asx-fms",
     "spikes/hello",
     "spikes/backstage",
 ]
@@ -67,6 +68,7 @@ copper-cloud = { path = "crates/copper-cloud" }
 copper-mcp = { path = "crates/copper-mcp" }
 copper-shell-core = { path = "crates/copper-shell-core" }
 asx-fact = { path = "crates/asx-fact" }
+copper-asx-fms = { path = "crates/copper-asx-fms" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

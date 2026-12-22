@@ -210,25 +210,7 @@ fn maybe_fms_ingest(shell: &Shell, path: &Path) {
     if !crate::features::dnd::is_fms_whitelisted(path) {
         return;
     }
-    let filename = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file")
-        .to_string();
-    let path = path.to_path_buf();
-    let weak = shell.downgrade();
-    glib::spawn_future_local(async move {
-        match crate::features::fms::fms_ingest(&path).await {
-            Ok(_) => {
-                if let Some(s) = weak.upgrade() {
-                    s.toast(&format!("Added to FMS: {filename}"));
-                }
-            }
-            Err(e) => {
-                eprintln!("FileDrop: FMS ingest failed: {e}");
-            }
-        }
-    });
+    crate::features::fms::ingest_into_active(shell, path);
 }
 
 /// Async I/O task: defer file read + base64 encoding to background thread.
@@ -247,16 +229,16 @@ fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &Drop
     // Move expensive I/O to background thread to avoid blocking GLib main thread.
     // Use a channel to send the result back (DropPayload is Send).
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        match prepare_drop_async(&validation.path, &validation) {
+    std::thread::spawn(
+        move || match prepare_drop_async(&validation.path, &validation) {
             Ok(payload) => {
                 let _ = tx.send(Ok(payload));
             }
             Err(msg) => {
                 let _ = tx.send(Err(msg));
             }
-        }
-    });
+        },
+    );
 
     // Use glib::idle_add_local_once() to call back on the main thread when result is ready.
     // This avoids blocking inside an async context.
@@ -285,8 +267,7 @@ fn inject_async(shell: &Shell, page: &WebKitPage, path: &Path, validation: &Drop
 /// Expensive I/O: read the file and encode to base64.
 /// This runs in async context after the drop handler completes.
 fn prepare_drop_async(path: &Path, validation: &DropValidation) -> Result<DropPayload, String> {
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     Ok(DropPayload {
         filename: validation.filename.clone(),
         mime: validation.mime.clone(),
@@ -297,7 +278,8 @@ fn prepare_drop_async(path: &Path, validation: &DropValidation) -> Result<DropPa
 fn inject(shell: &Shell, page: &WebKitPage, payload: &DropPayload) {
     // Escape via JSON string literals so quotes / newlines in names are safe.
     let fname = serde_json::to_string(&payload.filename).unwrap_or_else(|_| "\"file\"".into());
-    let mime = serde_json::to_string(&payload.mime).unwrap_or_else(|_| "\"application/octet-stream\"".into());
+    let mime = serde_json::to_string(&payload.mime)
+        .unwrap_or_else(|_| "\"application/octet-stream\"".into());
     let b64 = serde_json::to_string(&payload.b64).unwrap_or_else(|_| "\"\"".into());
     let js = format!(
         "(function(){{ if (typeof window.__asxFileDrop === 'function') {{ window.__asxFileDrop({fname}, {mime}, {b64}); }} else {{ console.warn('ASX FileDrop: bridge missing'); }} }})()"
@@ -526,7 +508,10 @@ mod tests {
         assert_eq!(guess_mime(Path::new("file.pdf")), "application/pdf");
         assert_eq!(guess_mime(Path::new("file.txt")), "text/plain");
         assert_eq!(guess_mime(Path::new("file.json")), "application/json");
-        assert_eq!(guess_mime(Path::new("file.unknown")), "application/octet-stream");
+        assert_eq!(
+            guess_mime(Path::new("file.unknown")),
+            "application/octet-stream"
+        );
     }
 
     #[test]
@@ -535,4 +520,3 @@ mod tests {
         assert_eq!(guess_mime(Path::new("file.PDF")), "application/pdf");
     }
 }
-
