@@ -663,6 +663,52 @@ row.copper-suggestion .detail, row.copper-suggestion .hint, row.copper-suggestio
     css
 }
 
+/// Alison Scorpion chat follows the window look with explicit colors.
+/// The transcript's scrolled window otherwise keeps the light canvas, because
+/// the palette's dark variables wait on `prefers-color-scheme` and the desktop
+/// can stay light while Satellite itself is dark.
+pub fn chat_css(dark: bool) -> String {
+    let (ground, panel, ink, muted, line) = if dark {
+        ("#19191B", "#252527", "#F2F2EF", "#CACACD", "#39393C")
+    } else {
+        ("#F4F4F1", "#FFFFFF", "#1D1D1F", "#48484C", "#E9E9E5")
+    };
+    format!(
+        r#"
+.copper-addon-pane,
+.asx-alison-chat,
+.asx-alison-chat scrolledwindow,
+.asx-alison-chat viewport,
+.asx-alison-chat scrolledwindow viewport {{
+  background-color: {ground};
+  color: {ink};
+}}
+.asx-alison-chat .panel-head {{
+  background-color: {panel};
+  color: {ink};
+  border-bottom: 1px solid {line};
+}}
+.asx-alison-chat .panel-title,
+.asx-alison-chat label {{
+  color: {ink};
+}}
+.asx-alison-chat .dim-label,
+.asx-alison-chat .caption-heading {{
+  color: {muted};
+}}
+.asx-alison-chat entry,
+.asx-alison-chat entry text {{
+  background-color: {panel};
+  color: {ink};
+  caret-color: {ink};
+}}
+.asx-alison-chat button.flat-icon {{
+  color: {muted};
+}}
+"#
+    )
+}
+
 /// Every surface of a tinted area (`scope` is a CSS selector).
 fn surface(scope: &str, t: &Tint) -> String {
     let ink = t.ink();
@@ -819,5 +865,17 @@ mod tests {
         assert!(light.contains("#f4f4f1"), "light copper_ground: {light}");
         assert!(dark.contains("#19191b"), "dark copper_ground: {dark}");
         assert!(dark.contains("#252527"), "dark card surface: {dark}");
+    }
+
+    #[test]
+    fn chat_css_follows_the_look() {
+        let dark = chat_css(true);
+        let light = chat_css(false);
+        assert!(dark.contains("#19191B"), "{dark}");
+        assert!(dark.contains("#F2F2EF"), "{dark}");
+        assert!(!dark.contains("#F4F4F1"), "{dark}");
+        assert!(light.contains("#F4F4F1"), "{light}");
+        assert!(light.contains("#1D1D1F"), "{light}");
+        assert!(dark.contains(".asx-alison-chat scrolledwindow"), "{dark}");
     }
 }

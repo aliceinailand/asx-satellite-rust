@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 /// Mac setting keys.
 pub mod keys {
-    /// `light` | `dark` | `system`. Default `light`.
+    /// `light` | `dark` | `system`. Default `dark`.
     pub const LOOK: &str = "look";
     /// Tabs down the left (true) or across the top (false). Default false;
     /// legacy `manner == "side"` means true. Prefer [`TABS_POSITION`] when set.
@@ -289,8 +289,8 @@ pub const CLOUD_SETTINGS_KEYS: [&str; 9] = [
 /// Light, dark, or follow the desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Look {
-    #[default]
     Light,
+    #[default]
     Dark,
     System,
 }
@@ -500,7 +500,7 @@ impl Settings {
         self.values.get(key).and_then(Value::as_f64)
     }
 
-    /// Light/dark/system (default light).
+    /// Light/dark/system (default dark).
     pub fn look(&self) -> Look {
         self.string(keys::LOOK)
             .and_then(Look::parse)
@@ -896,7 +896,7 @@ mod tests {
     #[test]
     fn defaults_and_round_trip() {
         let mut s = Settings::default();
-        assert_eq!(s.look(), Look::Light);
+        assert_eq!(s.look(), Look::Dark);
         assert!(s.shield());
         assert_eq!(s.tabs_position(), TabsPosition::Top);
         s.set(keys::MANNER, "side");

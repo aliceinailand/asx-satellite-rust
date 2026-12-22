@@ -442,7 +442,7 @@ fn page_appearance(shell: &Shell) -> String {
         r#"
 <p><a href="asx://settings">← Settings</a></p>
 <h1>Appearance</h1>
-<p class="lead">Theme, reading position, and zoom. Current look: <strong>{look}</strong>. Zoom tools also live on the header strip (Zoom − / Actual Size / Zoom +).</p>
+<p class="lead">Dark is the normal look. Light stays available. Current look: <strong>{look}</strong>. Zoom tools also live on the header strip (Zoom − / Actual Size / Zoom +).</p>
 <div class="card">
   <h2>Theme</h2>
   <div class="actions">

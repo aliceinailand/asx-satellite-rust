@@ -71,6 +71,9 @@ pub struct Ui {
     shortcuts: gtk::ShortcutController,
     tint: gtk::CssProvider,
     tint_key: RefCell<String>,
+    /// Chat pane colors. Loaded above the palette so the transcript follows the look.
+    chat_tint: gtk::CssProvider,
+    chat_tint_key: RefCell<String>,
     layout: Cell<TabsPosition>,
     /// Ctrl+S put the column away (this session only, like the Mac's fold).
     folded: Cell<bool>,
@@ -90,6 +93,12 @@ impl Ui {
             &gtk::gdk::Display::default().expect("a display"),
             &tint,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+        let chat_tint = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(
+            &gtk::gdk::Display::default().expect("a display"),
+            &chat_tint,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 12,
         );
 
         let column = column::Column::new(shell);
@@ -363,6 +372,8 @@ impl Ui {
             shortcuts,
             tint,
             tint_key: RefCell::default(),
+            chat_tint,
+            chat_tint_key: RefCell::default(),
             layout: Cell::new(TabsPosition::Left),
             folded: Cell::new(false),
             sidebar_collapsed: Cell::new(want_collapsed),
@@ -971,6 +982,11 @@ impl Ui {
         if *self.tint_key.borrow() != css {
             self.tint.load_from_string(&css);
             self.tint_key.replace(css);
+        }
+        let chat = crate::style::chat_css(dark);
+        if *self.chat_tint_key.borrow() != chat {
+            self.chat_tint.load_from_string(&chat);
+            self.chat_tint_key.replace(chat);
         }
     }
 
