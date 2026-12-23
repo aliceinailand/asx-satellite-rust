@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.154 — 2026-12-23
+
+- **Ignore Auto-Grouping Patterns:** Settings → Tabs blacklist (`autogroup.ignore_domains`). Exact domain, `*.example.com`, scheme prefix, or `host:port`. Not regex; whitelist not yet.
+
 ## ASX Satellite face 0.8.153 — 2026-12-23
 
 - **Auto-Group:** tabs automatically grouped by registrable domain. Toggle in Settings → Tabs (`features.auto_group_by_domain`, default on).

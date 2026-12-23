@@ -149,8 +149,24 @@ fn apply_for<P: Platform>(shell: &Shell<P>, id: &TabId) {
         .iter()
         .map(GroupSnap::from_group)
         .collect();
-    let ops = auto_group::plan(&focus, &peers, &groups, true);
+    let ignore = shell.settings().autogroup_ignore_domains();
+    let ops = auto_group::plan(&focus, &peers, &groups, true, &ignore);
     apply_ops(shell, ops);
+}
+
+/// Re-run the planner for every tab (ignore-list edits).
+pub fn replan_all<P: Platform>(shell: &Shell<P>) {
+    if !enabled(shell) {
+        return;
+    }
+    let ids: Vec<TabId> = shell
+        .browser()
+        .all_tabs()
+        .map(|t| t.id.clone())
+        .collect();
+    for id in ids {
+        apply_for(shell, &id);
+    }
 }
 
 fn apply_ops<P: Platform>(shell: &Shell<P>, ops: Vec<AutoGroupOp>) {

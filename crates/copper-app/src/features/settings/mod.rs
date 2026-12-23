@@ -13,11 +13,13 @@ pub mod privacy;
 use crate::actions::{SettingsPage, register_settings_page};
 use crate::shell::GtkShell;
 use crate::shell::Shell;
+use copper_core::auto_group::split_ignore_patterns;
 use copper_core::settings::{ArchiveAfter, Glyph, TabSwitching, TabsPosition, keys};
 use gtk4 as gtk;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 pub fn register(shell: &Shell) {
@@ -214,6 +216,101 @@ pub fn confirm(shell: &Shell, heading: &str, body: &str, act: &str, f: impl Fn(&
     d.present(Some(&parent));
 }
 
+fn persist_ignore(shell: &Shell, patterns: Vec<String>) {
+    shell.update_settings(|st| st.set_autogroup_ignore_domains(patterns));
+    crate::agents::auto_group::replan_all(shell);
+}
+
+fn fill_ignore_chips(
+    chips: &gtk::FlowBox,
+    patterns: &Rc<RefCell<Vec<String>>>,
+    shell: &Shell,
+) {
+    while let Some(child) = chips.first_child() {
+        chips.remove(&child);
+    }
+    for (i, p) in patterns.borrow().iter().cloned().enumerate() {
+        let chip = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        chip.add_css_class("ignore-tag");
+        chip.set_valign(gtk::Align::Center);
+        let label = gtk::Label::new(Some(&p));
+        let rm = gtk::Button::from_icon_name("window-close-symbolic");
+        rm.set_has_frame(false);
+        rm.set_tooltip_text(Some("Remove"));
+        rm.add_css_class("flat");
+        rm.add_css_class("ignore-tag-remove");
+        let weak = shell.downgrade();
+        let patterns = patterns.clone();
+        let chips_w = chips.clone();
+        rm.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            {
+                let mut list = patterns.borrow_mut();
+                if i < list.len() {
+                    list.remove(i);
+                }
+            }
+            persist_ignore(&s, patterns.borrow().clone());
+            fill_ignore_chips(&chips_w, &patterns, &s);
+        });
+        chip.append(&label);
+        chip.append(&rm);
+        chips.append(&chip);
+    }
+}
+
+fn ignore_patterns_editor(shell: &Shell) -> gtk::Box {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    root.add_css_class("ignore-autogroup");
+    root.set_margin_top(6);
+    root.set_margin_bottom(8);
+    let title = gtk::Label::new(Some("Ignore Auto-Grouping Patterns:"));
+    title.set_xalign(0.0);
+    title.add_css_class("heading");
+    let sub = gtk::Label::new(Some(
+        "Blacklist only — exact domain, *.example.com, asx://, or host:port. Not regex. “Only group listed domains” is not yet (0.9.x). Global, not per-container.",
+    ));
+    sub.set_wrap(true);
+    sub.set_xalign(0.0);
+    sub.add_css_class("dim-label");
+    let chips = gtk::FlowBox::new();
+    chips.set_selection_mode(gtk::SelectionMode::None);
+    chips.set_max_children_per_line(6);
+    chips.set_min_children_per_line(1);
+    chips.set_column_spacing(6);
+    chips.set_row_spacing(6);
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some("e.g., reddit.com, localhost, asx://"));
+    let patterns = Rc::new(RefCell::new(shell.settings().autogroup_ignore_domains()));
+    fill_ignore_chips(&chips, &patterns, shell);
+    let weak = shell.downgrade();
+    let patterns_c = patterns.clone();
+    let chips_c = chips.clone();
+    entry.connect_activate(move |e| {
+        let Some(s) = weak.upgrade() else { return };
+        let added = split_ignore_patterns(&e.text());
+        if added.is_empty() {
+            return;
+        }
+        {
+            let mut list = patterns_c.borrow_mut();
+            for p in added {
+                if !list.iter().any(|x| x == &p) {
+                    list.push(p);
+                }
+            }
+        }
+        e.set_text("");
+        persist_ignore(&s, patterns_c.borrow().clone());
+        fill_ignore_chips(&chips_c, &patterns_c, &s);
+    });
+    root.append(&title);
+    root.append(&sub);
+    root.append(&chips);
+    root.append(&entry);
+    root
+}
+
 fn tabs(shell: &Shell) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
 
@@ -300,6 +397,7 @@ fn tabs(shell: &Shell) -> adw::PreferencesPage {
         });
     });
     grouping.add(&auto_row);
+    grouping.add(&ignore_patterns_editor(shell));
     page.add(&grouping);
 
     let leave = group(Some("Tabs you leave"));

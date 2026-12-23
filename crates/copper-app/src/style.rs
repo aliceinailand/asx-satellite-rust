@@ -387,6 +387,12 @@ window.copper { background: transparent; }
   font-size: 9px; font-weight: 700;
 }
 .chip.big { min-width: 22px; min-height: 22px; border-radius: 6px; font-size: 12px; }
+.ignore-tag {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background-color: alpha(@copper_ink, .08);
+}
+.ignore-tag-remove { min-width: 16px; min-height: 16px; padding: 0; }
 
 .folder-head .title { font-weight: 600; }
 .folder-head .count {

@@ -60,6 +60,16 @@ pub fn url_never_auto_grouped(url: &str) -> bool {
 
 /// eTLD+1 from a tab URL, or `None` if skipped / unparseable.
 pub fn registrable_domain_from_url(url: &str) -> Option<String> {
+    grouping_host_from_url(url, false)
+}
+
+/// Domain key used to auto-group. Same as eTLD+1 when the PSL has one;
+/// otherwise the hostname (so `localhost` can group). IPs stay ungrouped.
+pub fn grouping_domain_from_url(url: &str) -> Option<String> {
+    grouping_host_from_url(url, true)
+}
+
+fn grouping_host_from_url(url: &str, fallback_host: bool) -> Option<String> {
     if url_never_auto_grouped(url) {
         return None;
     }
@@ -69,7 +79,79 @@ pub fn registrable_domain_from_url(url: &str) -> Option<String> {
         _ => return None,
     }
     let host = parsed.host_str()?;
-    registrable_domain(host)
+    if let Some(d) = registrable_domain(host) {
+        return Some(d);
+    }
+    if !fallback_host {
+        return None;
+    }
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if h.is_empty() || h.parse::<std::net::IpAddr>().is_ok() {
+        None
+    } else {
+        Some(h)
+    }
+}
+
+/// Split a typed ignore field into trimmed patterns (comma-separated).
+pub fn split_ignore_patterns(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_ascii_lowercase())
+        .collect()
+}
+
+/// True if `url` matches any Auto-Group ignore pattern (blacklist).
+pub fn url_ignored(url: &str, patterns: &[impl AsRef<str>]) -> bool {
+    patterns.iter().any(|p| ignore_pattern_matches(url, p.as_ref()))
+}
+
+/// Exact domain, `*.host` (subdomains only), scheme prefix, or `host:port`.
+/// Not regex.
+pub fn ignore_pattern_matches(url: &str, pattern: &str) -> bool {
+    let p = pattern.trim().to_ascii_lowercase();
+    if p.is_empty() {
+        return false;
+    }
+    let url_l = url.trim().to_ascii_lowercase();
+    if p.contains("://") {
+        return url_l.starts_with(&p);
+    }
+    let Ok(parsed) = Url::parse(url.trim()) else {
+        return false;
+    };
+    if let Some((host_pat, port_pat)) = host_port_pattern(&p) {
+        let host = parsed
+            .host_str()
+            .unwrap_or("")
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        return host == host_pat && parsed.port_or_known_default() == Some(port_pat);
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if let Some(rest) = p.strip_prefix("*.") {
+        if rest.is_empty() {
+            return false;
+        }
+        return host != rest && (host.ends_with(&format!(".{rest}")));
+    }
+    if host == p || host.ends_with(&format!(".{p}")) {
+        return true;
+    }
+    registrable_domain(&host).is_some_and(|d| d == p)
+}
+
+fn host_port_pattern(p: &str) -> Option<(String, u16)> {
+    let (host, port) = p.rsplit_once(':')?;
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    let port: u16 = port.parse().ok()?;
+    Some((host.to_string(), port))
 }
 
 /// Common-domain labels. Fallback is the raw registrable domain.
@@ -210,7 +292,17 @@ pub enum AutoGroupOp {
 /// `enabled` is Settings `features.auto_group_by_domain` (and callers also
 /// gate on `features.tab_groups`). When off, returns empty — existing auto
 /// groups are left as they are.
-pub fn plan(focus: &TabSnap, tabs_in_space: &[TabSnap], groups: &[GroupSnap], enabled: bool) -> Vec<AutoGroupOp> {
+///
+/// `ignore_patterns` is Settings `autogroup.ignore_domains` (blacklist).
+/// Matching tabs are skipped before `user_ungrouped` and do not count toward
+/// the two-tab threshold. System exclusion — never sets `user_ungrouped`.
+pub fn plan<S: AsRef<str>>(
+    focus: &TabSnap,
+    tabs_in_space: &[TabSnap],
+    groups: &[GroupSnap],
+    enabled: bool,
+    ignore_patterns: &[S],
+) -> Vec<AutoGroupOp> {
     if !enabled {
         return Vec::new();
     }
@@ -218,7 +310,10 @@ pub fn plan(focus: &TabSnap, tabs_in_space: &[TabSnap], groups: &[GroupSnap], en
     if focus.pinned || focus.private {
         return ops;
     }
-    let domain = registrable_domain_from_url(&focus.url);
+    if url_never_auto_grouped(&focus.url) || url_ignored(&focus.url, ignore_patterns) {
+        return skip_auto_group(focus, groups);
+    }
+    let domain = grouping_domain_from_url(&focus.url);
     if focus.user_ungrouped {
         let new_domain = domain.as_ref().is_some_and(|d| focus.seen_domain.as_ref() != Some(d));
         if new_domain {
@@ -235,18 +330,7 @@ pub fn plan(focus: &TabSnap, tabs_in_space: &[TabSnap], groups: &[GroupSnap], en
     }
 
     let Some(domain) = domain else {
-        if let Some(gid) = focus.group.as_deref()
-            && group_is_auto_for(groups, gid)
-        {
-            ops.push(AutoGroupOp::Leave {
-                tab: focus.id.clone(),
-            });
-        }
-        ops.push(AutoGroupOp::SetSeenDomain {
-            tab: focus.id.clone(),
-            domain: None,
-        });
-        return ops;
+        return skip_auto_group(focus, groups);
     };
 
     let label = humanize_domain(&domain);
@@ -307,7 +391,8 @@ pub fn plan(focus: &TabSnap, tabs_in_space: &[TabSnap], groups: &[GroupSnap], en
                     || ops.iter().any(|op| {
                         matches!(op, AutoGroupOp::ClearUserUngrouped { tab } if tab == &t.id)
                     }))
-                && registrable_domain_from_url(&t.url).as_deref() == Some(domain.as_str())
+                && !url_ignored(&t.url, ignore_patterns)
+                && grouping_domain_from_url(&t.url).as_deref() == Some(domain.as_str())
         })
         .map(|t| t.id.clone())
         .collect();
@@ -327,6 +412,22 @@ pub fn plan(focus: &TabSnap, tabs_in_space: &[TabSnap], groups: &[GroupSnap], en
     ops.push(AutoGroupOp::SetSeenDomain {
         tab: focus.id.clone(),
         domain: Some(domain),
+    });
+    ops
+}
+
+fn skip_auto_group(focus: &TabSnap, groups: &[GroupSnap]) -> Vec<AutoGroupOp> {
+    let mut ops = Vec::new();
+    if let Some(gid) = focus.group.as_deref()
+        && group_is_auto_for(groups, gid)
+    {
+        ops.push(AutoGroupOp::Leave {
+            tab: focus.id.clone(),
+        });
+    }
+    ops.push(AutoGroupOp::SetSeenDomain {
+        tab: focus.id.clone(),
+        domain: None,
     });
     ops
 }
@@ -407,6 +508,14 @@ mod tests {
             user_ungrouped: false,
             seen_domain: None,
         }
+    }
+
+    fn empty_ignore() -> &'static [&'static str] {
+        &[]
+    }
+
+    fn run(focus: &TabSnap, tabs: &[TabSnap], groups: &[GroupSnap], enabled: bool) -> Vec<AutoGroupOp> {
+        plan(focus, tabs, groups, enabled, empty_ignore())
     }
 
     fn auto_group(id: &str, domain: &str, space: &str) -> GroupSnap {
@@ -490,12 +599,12 @@ mod tests {
         let a = tab("A", "https://en.wikipedia.org/wiki/A", "S");
         let groups = [];
         assert!(
-            plan(&a, &[a.clone()], &groups, true)
+            run(&a, &[a.clone()], &groups, true)
                 .iter()
                 .all(|op| !matches!(op, AutoGroupOp::Create { .. } | AutoGroupOp::Join { .. }))
         );
         let b = tab("B", "https://en.wikipedia.org/wiki/B", "S");
-        let ops = plan(&b, &[a.clone(), b.clone()], &groups, true);
+        let ops = run(&b, &[a.clone(), b.clone()], &groups, true);
         match ops
             .iter()
             .find(|op| matches!(op, AutoGroupOp::Create { .. }))
@@ -523,7 +632,7 @@ mod tests {
             ..tab("A", "https://en.wikipedia.org/wiki/A", "S")
         };
         let b = tab("B", "https://en.wikipedia.org/wiki/B", "S");
-        let ops = plan(&b, &[a, b.clone()], &[g], true);
+        let ops = run(&b, &[a, b.clone()], &[g], true);
         assert!(
             ops.iter().any(|op| matches!(
                 op,
@@ -546,7 +655,7 @@ mod tests {
             ..tab("B", "https://en.wikipedia.org/wiki/B", "S")
         };
         let g = auto_group("G", "wikipedia.org", "S");
-        let ops = plan(&a, &[a.clone(), b], &[g], true);
+        let ops = run(&a, &[a.clone(), b], &[g], true);
         assert!(
             !ops.iter()
                 .any(|op| matches!(op, AutoGroupOp::Join { .. } | AutoGroupOp::Create { .. })),
@@ -556,7 +665,7 @@ mod tests {
         let mut c = tab("C", "https://news.ycombinator.com/", "S");
         c.user_ungrouped = true;
         c.seen_domain = Some("wikipedia.org".into());
-        let ops = plan(&c, &[c.clone()], &[], true);
+        let ops = run(&c, &[c.clone()], &[], true);
         assert!(
             ops.iter()
                 .any(|op| matches!(op, AutoGroupOp::ClearUserUngrouped { tab } if tab == "C")),
@@ -572,7 +681,7 @@ mod tests {
             seen_domain: Some("wikipedia.org".into()),
             ..tab("A", "https://en.wikipedia.org/wiki/B", "S")
         };
-        let ops = plan(&t, &[t.clone()], &[g.clone()], true);
+        let ops = run(&t, &[t.clone()], &[g.clone()], true);
         assert!(
             !ops.iter().any(|op| matches!(op, AutoGroupOp::Leave { .. })),
             "{ops:?}"
@@ -582,7 +691,7 @@ mod tests {
             url: "https://mail.google.com/".into(),
             ..t.clone()
         };
-        let ops = plan(&moved, &[moved.clone()], &[g], true);
+        let ops = run(&moved, &[moved.clone()], &[g], true);
         assert!(
             ops.iter()
                 .any(|op| matches!(op, AutoGroupOp::Leave { tab } if tab == "A")),
@@ -605,7 +714,7 @@ mod tests {
             ..tab("A", "https://en.wikipedia.org/wiki/A", "S")
         };
         let b = tab("B", "https://en.wikipedia.org/wiki/B", "S");
-        let ops = plan(&b, &[a.clone(), b.clone()], &[g.clone()], true);
+        let ops = run(&b, &[a.clone(), b.clone()], &[g.clone()], true);
         assert!(
             !ops.iter().any(|op| matches!(op, AutoGroupOp::Join { group, .. } if group == "G")),
             "{ops:?}"
@@ -615,11 +724,11 @@ mod tests {
             pinned: true,
             ..tab("P", "https://en.wikipedia.org/wiki/P", "S")
         };
-        assert!(plan(&pin, &[pin.clone(), b.clone()], &[], true).iter().all(
+        assert!(run(&pin, &[pin.clone(), b.clone()], &[], true).iter().all(
             |op| !matches!(op, AutoGroupOp::Create { .. } | AutoGroupOp::Join { .. })
         ));
 
-        let ops = plan(&b, &[a, b.clone()], &[g], false);
+        let ops = run(&b, &[a, b.clone()], &[g], false);
         assert!(ops.is_empty(), "{ops:?}");
     }
 
@@ -627,7 +736,7 @@ mod tests {
     fn other_container_tabs_do_not_count() {
         let a = tab("A", "https://en.wikipedia.org/wiki/A", "S1");
         let b = tab("B", "https://en.wikipedia.org/wiki/B", "S2");
-        let ops = plan(&b, &[b.clone()], &[], true);
+        let ops = run(&b, &[b.clone()], &[], true);
         assert!(
             !ops.iter().any(|op| matches!(op, AutoGroupOp::Create { .. })),
             "{ops:?}"
@@ -650,10 +759,154 @@ mod tests {
             auto_created: false,
             auto_domain: None,
         };
-        let ops = plan(&t, &[t.clone()], &[g], true);
+        let ops = run(&t, &[t.clone()], &[g], true);
         assert!(
             !ops.iter().any(|op| matches!(op, AutoGroupOp::Leave { .. })),
             "{ops:?}"
+        );
+    }
+
+    fn creates(ops: &[AutoGroupOp]) -> bool {
+        ops.iter()
+            .any(|op| matches!(op, AutoGroupOp::Create { .. } | AutoGroupOp::Join { .. }))
+    }
+
+    fn leaves(ops: &[AutoGroupOp], id: &str) -> bool {
+        ops.iter()
+            .any(|op| matches!(op, AutoGroupOp::Leave { tab } if tab == id))
+    }
+
+    #[test]
+    fn ignore_reddit_com_skips_www_reddit_path() {
+        let ign = ["reddit.com"];
+        let a = tab("A", "https://www.reddit.com/r/rust", "S");
+        let b = tab("B", "https://old.reddit.com/r/rust", "S");
+        let ops = plan(&b, &[a.clone(), b.clone()], &[], true, &ign);
+        assert!(!creates(&ops), "{ops:?}");
+        assert!(ignore_pattern_matches(
+            "https://www.reddit.com/r/rust",
+            "reddit.com"
+        ));
+        assert!(ignore_pattern_matches("https://reddit.com/r/rust", "reddit.com"));
+        assert!(ignore_pattern_matches("https://old.reddit.com/", "reddit.com"));
+        let w = tab("W", "https://en.wikipedia.org/wiki/A", "S");
+        let w2 = tab("W2", "https://en.wikipedia.org/wiki/B", "S");
+        let ops = plan(&w2, &[w.clone(), w2.clone()], &[], true, &ign);
+        assert!(creates(&ops), "{ops:?}");
+    }
+
+    #[test]
+    fn ignore_wildcard_subdomains_not_apex() {
+        let ign = ["*.example.com"];
+        let docs = tab("D", "https://docs.example.com/", "S");
+        let docs2 = tab("D2", "https://docs.example.com/guide", "S");
+        let ops = plan(&docs2, &[docs.clone(), docs2.clone()], &[], true, &ign);
+        assert!(!creates(&ops), "docs.example.com must not group: {ops:?}");
+        assert!(ignore_pattern_matches(
+            "https://docs.example.com/",
+            "*.example.com"
+        ));
+        assert!(!ignore_pattern_matches(
+            "https://example.com/",
+            "*.example.com"
+        ));
+        let apex = tab("A", "https://example.com/", "S");
+        let apex2 = tab("A2", "https://example.com/about", "S");
+        let ops = plan(&apex2, &[apex.clone(), apex2.clone()], &[], true, &ign);
+        assert!(creates(&ops), "example.com apex must still group: {ops:?}");
+    }
+
+    #[test]
+    fn ignore_asx_scheme_prefix() {
+        let ign = ["asx://"];
+        let a = tab("A", "asx://help", "S");
+        let b = tab("B", "asx://settings", "S");
+        let ops = plan(&b, &[a.clone(), b.clone()], &[], true, &ign);
+        assert!(!creates(&ops), "{ops:?}");
+        assert!(ignore_pattern_matches("asx://help", "asx://"));
+        assert!(!creates(&run(&b, &[a, b.clone()], &[], true)));
+    }
+
+    #[test]
+    fn ignore_localhost_port_is_exact() {
+        let ign = ["localhost:3000"];
+        let a = tab("A", "http://localhost:3000/", "S");
+        let b = tab("B", "http://localhost:3000/app", "S");
+        let ops = plan(&b, &[a.clone(), b.clone()], &[], true, &ign);
+        assert!(!creates(&ops), ":3000 ignored: {ops:?}");
+        let c = tab("C", "http://localhost:5173/", "S");
+        let d = tab("D", "http://localhost:5173/src", "S");
+        let ops = plan(&d, &[c.clone(), d.clone()], &[], true, &ign);
+        assert!(creates(&ops), ":5173 must group: {ops:?}");
+        let mixed = plan(&d, &[a, b, c, d.clone()], &[], true, &ign);
+        match mixed.iter().find(|op| matches!(op, AutoGroupOp::Create { .. })) {
+            Some(AutoGroupOp::Create { members, domain, .. }) => {
+                assert_eq!(domain, "localhost");
+                assert_eq!(members.len(), 2);
+                assert!(members.contains(&"C".into()));
+                assert!(members.contains(&"D".into()));
+            }
+            other => panic!("expected Create of :5173 tabs, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn empty_ignore_matches_current_auto_group() {
+        let a = tab("A", "https://en.wikipedia.org/wiki/A", "S");
+        let b = tab("B", "https://en.wikipedia.org/wiki/B", "S");
+        let with = plan(&b, &[a.clone(), b.clone()], &[], true, empty_ignore());
+        let without = run(&b, &[a, b.clone()], &[], true);
+        assert_eq!(with, without);
+        assert!(creates(&without));
+    }
+
+    #[test]
+    fn ignored_tabs_do_not_count_toward_threshold() {
+        let ign = ["reddit.com"];
+        let a = tab("A", "https://www.reddit.com/r/a", "S");
+        let b = tab("B", "https://www.reddit.com/r/b", "S");
+        let c = tab("C", "https://www.reddit.com/r/c", "S");
+        let ops = plan(&c, &[a, b, c.clone()], &[], true, &ign);
+        assert!(!creates(&ops), "three ignored tabs must not group: {ops:?}");
+    }
+
+    #[test]
+    fn nav_from_ignored_to_non_ignored_joins_existing_domain_group() {
+        let ign = ["reddit.com"];
+        let g = auto_group("G", "wikipedia.org", "S");
+        let peer = TabSnap {
+            group: Some("G".into()),
+            ..tab("P", "https://en.wikipedia.org/wiki/P", "S")
+        };
+        let mut focus = tab("F", "https://en.wikipedia.org/wiki/F", "S");
+        focus.seen_domain = Some("reddit.com".into());
+        let ops = plan(&focus, &[peer, focus.clone()], &[g], true, &ign);
+        assert!(
+            ops.iter().any(|op| matches!(
+                op,
+                AutoGroupOp::Join { tab, group } if tab == "F" && group == "G"
+            )),
+            "{ops:?}"
+        );
+    }
+
+    #[test]
+    fn nav_from_non_ignored_to_ignored_leaves_and_stays_ungrouped() {
+        let ign = ["reddit.com"];
+        let g = auto_group("G", "wikipedia.org", "S");
+        let t = TabSnap {
+            group: Some("G".into()),
+            seen_domain: Some("wikipedia.org".into()),
+            url: "https://www.reddit.com/r/rust".into(),
+            ..tab("A", "https://en.wikipedia.org/wiki/A", "S")
+        };
+        let ops = plan(&t, &[t.clone()], &[g], true, &ign);
+        assert!(leaves(&ops, "A"), "{ops:?}");
+        assert!(!creates(&ops), "{ops:?}");
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, AutoGroupOp::ClearUserUngrouped { .. })),
+            "ignore is a system skip, not user_ungrouped: {ops:?}"
         );
     }
 }

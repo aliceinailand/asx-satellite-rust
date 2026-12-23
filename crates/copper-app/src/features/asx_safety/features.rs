@@ -86,7 +86,7 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         keys::FEATURE_AUTO_GROUP_BY_DOMAIN,
         true,
         "Tabs",
-        "Automatically group tabs by domain — same registrable domain (eTLD+1) in this container. Off: Do not automatically group tabs (existing auto groups stay)",
+        "Automatically group tabs by domain — same registrable domain (eTLD+1) in this container. Off: Do not automatically group tabs (existing auto groups stay). Ignore list: Settings → Tabs → Ignore Auto-Grouping Patterns (`autogroup.ignore_domains`)",
     ),
     // ── Containers (whole-space / Form-scoped) ───────────────────────────
     (
@@ -315,5 +315,6 @@ mod tests {
         assert_eq!(row.2, "Tabs");
         assert!(row.3.contains("Automatically group tabs by domain"));
         assert!(row.3.contains("Do not automatically group tabs"));
+        assert!(row.3.contains("autogroup.ignore_domains"));
     }
 }

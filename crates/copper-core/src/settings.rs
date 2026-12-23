@@ -160,6 +160,10 @@ pub mod keys {
     /// Auto-group tabs in the current container by registrable domain (eTLD+1).
     /// Default on. Settings → Tabs; off leaves existing auto groups untouched.
     pub const FEATURE_AUTO_GROUP_BY_DOMAIN: &str = "features.auto_group_by_domain";
+    /// Global auto-group ignore patterns (blacklist). JSON array of strings.
+    /// Exact domain, `*.example.com`, scheme prefix (`asx://`), or `host:port`.
+    /// Not regex. Not a whitelist. Not per-container.
+    pub const AUTOGROUP_IGNORE_DOMAINS: &str = "autogroup.ignore_domains";
     /// Cloudflare WARP / free VPN per container (Compatibility Container).
     pub const FEATURE_WARP: &str = "features.warp";
     /// VPN backend: `warp` (default), `proton`, or `guardwire` (custom SOCKS).
@@ -644,6 +648,28 @@ impl Settings {
         self.shield() && !self.shield_paused_on(host)
     }
 
+    /// Patterns that skip Auto-Group (`autogroup.ignore_domains`). Empty default.
+    pub fn autogroup_ignore_domains(&self) -> Vec<String> {
+        match self.values.get(keys::AUTOGROUP_IGNORE_DOMAINS) {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .filter(|s| !s.trim().is_empty())
+                .collect(),
+            Some(Value::String(s)) => s
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_string)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_autogroup_ignore_domains(&mut self, patterns: Vec<String>) {
+        self.set(keys::AUTOGROUP_IGNORE_DOMAINS, Value::from(patterns));
+    }
+
     /// The download folder, if chosen.
     pub fn downloads_dir(&self) -> Option<&str> {
         self.string(keys::DOWNLOADS)
@@ -990,5 +1016,29 @@ mod tests {
             keys::FEATURE_AUTO_GROUP_BY_DOMAIN,
             "features.auto_group_by_domain"
         );
+    }
+
+    #[test]
+    fn autogroup_ignore_domains_default_empty_and_persists() {
+        let mut s = Settings::default();
+        assert!(s.autogroup_ignore_domains().is_empty());
+        assert_eq!(keys::AUTOGROUP_IGNORE_DOMAINS, "autogroup.ignore_domains");
+        s.set_autogroup_ignore_domains(vec![
+            "reddit.com".into(),
+            "*.example.com".into(),
+            "asx://".into(),
+            "localhost:3000".into(),
+        ]);
+        assert_eq!(
+            s.autogroup_ignore_domains(),
+            vec![
+                "reddit.com",
+                "*.example.com",
+                "asx://",
+                "localhost:3000"
+            ]
+        );
+        s.set_autogroup_ignore_domains(Vec::new());
+        assert!(s.autogroup_ignore_domains().is_empty());
     }
 }

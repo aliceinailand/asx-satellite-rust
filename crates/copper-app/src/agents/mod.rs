@@ -17,7 +17,7 @@ pub mod native_chat;
 pub mod qa;
 pub mod settings;
 
-pub use copper_shell_core::agents::{AgentsApp, cli, crashes, groups, heat, host};
+pub use copper_shell_core::agents::{AgentsApp, auto_group, cli, crashes, groups, heat, host};
 pub use mark::paint_badge;
 
 use crate::actions::{self, Command, SettingsPage};

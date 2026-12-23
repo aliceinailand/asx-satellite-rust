@@ -2783,7 +2783,7 @@ fn page_help() -> String {
 <p>Nav folder icon or tab menu <strong>Group…</strong>. Toggle: <code>asx://settings/features</code> → Tab Groups (<code>features.tab_groups</code>).</p>
 <ul class="plain">
   <li><strong>Establish Group</strong> opens a name field (this popup is kept on purpose). Confirm creates a group with a unique UUID. Every groupable tab in the <em>current container</em> sits under that label. Pinned and private tabs stay out. Satellite has no multi-select; BrowserOS groups selected tab ids — here the container's groupable tabs are the intended set.</li>
-  <li><strong>Auto-Group by domain:</strong> when a second tab in this container shares a registrable domain (eTLD+1; <code>mail.google.com</code> → Google), both sit under that label. Settings → Tabs → <strong>Automatically group tabs by domain</strong> (<code>features.auto_group_by_domain</code>, default on). Off: <strong>Do not automatically group tabs</strong> — existing auto groups stay. Pinned, <code>asx://</code>, <code>chrome://</code>, <code>about:</code>, <code>file://</code>, and <code>view-source:</code> never auto-group. Drag out of an auto group keeps the tab ungrouped until you re-group or navigate to a new domain. Manual names are not mutated.</li>
+  <li><strong>Auto-Group by domain:</strong> when a second tab in this container shares a registrable domain (eTLD+1; <code>mail.google.com</code> → Google), both sit under that label. Settings → Tabs → <strong>Automatically group tabs by domain</strong> (<code>features.auto_group_by_domain</code>, default on). Off: <strong>Do not automatically group tabs</strong> — existing auto groups stay. Pinned, <code>asx://</code>, <code>chrome://</code>, <code>about:</code>, <code>file://</code>, and <code>view-source:</code> never auto-group. <strong>Ignore Auto-Grouping Patterns</strong> (<code>autogroup.ignore_domains</code>) is a global blacklist under that toggle: exact domain (<code>reddit.com</code>), subdomain wildcard (<code>*.example.com</code> does not match the apex), scheme prefix (<code>asx://</code>), or <code>host:port</code>. Not regex. Not a rule engine. Not per-container. <em>Only group listed domains</em> (whitelist) is not yet (0.9.x). Ignored tabs do not count toward the two-tab threshold and do not set sticky ungrouped. Drag out of an auto group keeps the tab ungrouped until you re-group or navigate to a new domain. Manual names are not mutated.</li>
   <li><strong>Drag and drop:</strong> drop a tab onto a grouped tab to join; drop onto an ungrouped tab to leave. Drop on the <em>group label</em> (leader pill, collapsed chip, or sidebar folder line) snaps the tab into that group. Pull before the leader (or below the last grouped row in the column) to take it out. Same tab-drag system as reorder — not a second drag stack.</li>
   <li>Join as child, add/remove children, Make Group Parent, Move to Group, collapse chevron, Disband remain on the Group modal after a group exists.</li>
 </ul>
@@ -2802,6 +2802,11 @@ fn page_welcome(shell: &Shell) -> String {
     let seen = shell.settings().welcomed();
     // Blog: newest first, older posts at the bottom.
     let posts = [
+        (
+            "2026-12-23",
+            "Ignore Auto-Grouping Patterns",
+            "Ignore Auto-Grouping Patterns: a global blacklist under Settings → Tabs (<code>autogroup.ignore_domains</code>). Exact domain, <code>*.example.com</code>, <code>asx://</code>, or <code>host:port</code>. Not regex. Whitelist is not yet (0.9.x). Face 0.8.154.",
+        ),
         (
             "2026-12-23",
             "Auto-Group by domain",
@@ -3463,6 +3468,9 @@ mod tests {
         assert!(help.contains("Auto-Group by domain"));
         assert!(help.contains("features.auto_group_by_domain"));
         assert!(help.contains("Do not automatically group tabs"));
+        assert!(help.contains("Ignore Auto-Grouping Patterns"));
+        assert!(help.contains("autogroup.ignore_domains"));
+        assert!(help.contains("not yet"));
     }
 
     #[test]
