@@ -10,6 +10,16 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.153 — 2026-12-23
+
+- **Auto-Group:** tabs automatically grouped by registrable domain. Toggle in Settings → Tabs (`features.auto_group_by_domain`, default on).
+
+## ASX Satellite face 0.8.152 — 2026-12-23
+
+- **Establish Group** name field: UUID group label; groupable tabs in the container sit under it. Toggle `features.tab_groups` on Settings › Features. Help updated.
+- **Tab-group DnD:** join by dropping on grouped tabs or the group label; leave by dropping on an ungrouped tab or pulling off the leader.
+- **Aa strip mapping:** Reading Mode (`strip.show_reader`) hides only the reader icon. `show_aa` no longer gates the whole address-bar strip; Aa stays when `features.a11y_header_strip` is on.
+
 ## ASX Satellite face 0.8.121 — 2026-12-18
 
 - Sidebar layout and collapse controls, reading preferences, page contrast, RTL tab experiment, and scroll arrows.

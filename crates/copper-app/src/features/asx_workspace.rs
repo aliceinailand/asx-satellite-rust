@@ -4,7 +4,8 @@
 //! Nav (after Print): Note / Pin / Star / **one Group icon**.
 //! Incognito Container: column foot (Secret Agent glyph).
 //! Group modal (context-aware — no duplicate strip icons):
-//!   * Ungrouped: Establish Group Parent; Join existing (add as child)
+//!   * Ungrouped: Establish Group (name modal) — all groupable tabs in the
+//!     container sit under that label; Join existing (add as child)
 //!   * Group parent: Add children…, Remove this tab, Remove a child…,
 //!     Disband Group
 //!   * Group child: Remove this tab, Make Group Parent, Move to Group…,
@@ -208,7 +209,7 @@ fn grouped_modal_labels(
 
 /// Actions when the active tab is **not** in any group.
 fn ungrouped_modal_labels(groups: &[(usize, String)]) -> Vec<(String, String)> {
-    let mut labels = vec![("establish".into(), "Establish Group Parent".into())];
+    let mut labels = vec![("establish".into(), "Establish Group…".into())];
     for (i, name) in groups {
         labels.push((format!("join-{i}"), format!("Add as Child of “{name}”")));
     }
@@ -216,6 +217,10 @@ fn ungrouped_modal_labels(groups: &[(usize, String)]) -> Vec<(String, String)> {
 }
 
 fn show_group_modal(shell: &Shell) {
+    if !asx_safety::feature_on(shell, keys::FEATURE_TAB_GROUPS) {
+        shell.toast("Tab groups are off — enable them in Settings › Features");
+        return;
+    }
     let Some(id) = shell.active_id() else {
         shell.toast("No active tab");
         return;
@@ -313,11 +318,11 @@ fn show_group_modal(shell: &Shell) {
         ));
     } else if groups.is_empty() {
         heading = "Tab Groups";
-        body = "No groups exist yet. Establish this tab as Group Parent.";
+        body = "No groups exist yet. Establish Group names a label; groupable tabs in this container sit under it.";
         labels.extend(ungrouped_modal_labels(&[]));
     } else {
         heading = "Tab Groups";
-        body = "This tab is not in a group — join as a child, or start a new group.";
+        body = "This tab is not in a group — join as a child, or Establish Group with a name for this container's tabs.";
         let named: Vec<(usize, String)> = groups
             .iter()
             .enumerate()
@@ -357,8 +362,7 @@ fn show_group_modal(shell: &Shell) {
     dialog.connect_response(None, move |_, response| {
         match response {
             "establish" => {
-                copper_shell_core::agents::groups::establish(&shell_clone, &id_clone);
-                shell_clone.toast("Group Parent established");
+                prompt_establish_group(&shell_clone, &id_clone);
             }
             "make-parent" => {
                 if copper_shell_core::agents::groups::make_parent(&shell_clone, &id_clone) {
@@ -407,6 +411,78 @@ fn show_group_modal(shell: &Shell) {
                 }
             }
             _ => {}
+        }
+    });
+
+    let parent = shell
+        .window()
+        .visible_dialog()
+        .map(|d| d.upcast::<gtk::Widget>())
+        .unwrap_or_else(|| shell.window().clone().upcast());
+    dialog.present(Some(&parent));
+}
+
+/// Name modal for Establish Group (allowed exception while other popups retire).
+/// BrowserOS `createTabGroup({ tabIds, title })` — Satellite has no multi-select,
+/// so membership is every groupable tab in this container.
+pub fn prompt_establish_group(shell: &Shell, id: &TabId) {
+    if !asx_safety::feature_on(shell, keys::FEATURE_TAB_GROUPS) {
+        shell.toast("Tab groups are off — enable them in Settings › Features");
+        return;
+    }
+    let members = copper_shell_core::agents::groups::groupable_ids_for_leader(shell, id);
+    if members.is_empty() {
+        shell.toast("Pinned and private tabs cannot be grouped");
+        return;
+    }
+    let prefill = copper_shell_core::agents::groups::default_establish_name(shell, id);
+    let n = members.len();
+    let body = format!(
+        "{n} groupable tab{} in this container will sit under this name. Pinned and private tabs stay out.",
+        if n == 1 { "" } else { "s" }
+    );
+
+    let dialog = adw::AlertDialog::new(Some("Establish Group"), Some(&body));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("create", "Create Group");
+    dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("create"));
+    dialog.set_close_response("cancel");
+
+    let entry = gtk::Entry::new();
+    entry.set_placeholder_text(Some("Group name"));
+    entry.set_text(&prefill);
+    entry.select_region(0, -1);
+    entry.set_activates_default(true);
+    dialog.set_extra_child(Some(&entry));
+
+    let shell_clone = shell.clone();
+    let id_clone = id.clone();
+    dialog.connect_response(None, move |_, response| {
+        if response != "create" {
+            return;
+        }
+        let name = entry.text().to_string();
+        match copper_shell_core::agents::groups::establish_named(
+            &shell_clone,
+            &id_clone,
+            &name,
+        ) {
+            Some(gid) => {
+                let shown = copper_shell_core::agents::groups::names(&shell_clone)
+                    .get(&gid)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let t = name.trim();
+                        if t.is_empty() {
+                            "Group".into()
+                        } else {
+                            t.to_string()
+                        }
+                    });
+                shell_clone.toast(&format!("Grouped under “{shown}”"));
+            }
+            None => shell_clone.toast("Could not establish group"),
         }
     });
 
@@ -827,6 +903,10 @@ mod tests {
     fn ungrouped_never_offers_remove_or_make_parent() {
         let labels = ungrouped_modal_labels(&[(0, "Case".into())]);
         assert!(labels.iter().any(|(id, _)| id == "establish"));
+        assert_eq!(
+            labels.iter().find(|(id, _)| id == "establish").map(|(_, l)| l.as_str()),
+            Some("Establish Group…")
+        );
         assert!(labels.iter().any(|(id, _)| id == "join-0"));
         assert!(!labels.iter().any(|(id, _)| {
             matches!(

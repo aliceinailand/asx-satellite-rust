@@ -154,6 +154,12 @@ pub mod keys {
     pub const FEATURE_SHOW_INACTIVE_CHROME: &str = "features.show_inactive_chrome";
     /// Vimium-style keyboard shortcuts for tabs.
     pub const FEATURE_VIMIUM: &str = "features.vimium";
+    /// Tab groups (Establish Group name modal, collapse, parent/child chrome).
+    /// Default on. Off hides the Nav Group control and Group… tab menu.
+    pub const FEATURE_TAB_GROUPS: &str = "features.tab_groups";
+    /// Auto-group tabs in the current container by registrable domain (eTLD+1).
+    /// Default on. Settings → Tabs; off leaves existing auto groups untouched.
+    pub const FEATURE_AUTO_GROUP_BY_DOMAIN: &str = "features.auto_group_by_domain";
     /// Cloudflare WARP / free VPN per container (Compatibility Container).
     pub const FEATURE_WARP: &str = "features.warp";
     /// VPN backend: `warp` (default), `proton`, or `guardwire` (custom SOCKS).
@@ -177,8 +183,8 @@ pub mod keys {
     pub const FEATURE_STAR_SYSTEM: &str = "features.star_system";
     /// WCAG 2.1 AA touch targets — strip/chrome buttons ≥44×44 CSS px.
     pub const FEATURE_LARGE_TOUCH_TARGETS: &str = "features.large_touch_targets";
-    /// Show the header a11y/tool strip (Aa | tools) as a group. Per-icon
-    /// visibility lives in accessibility.json (`strip.*`).
+    /// Show the header a11y/tool strip (Aa | tools). Per-icon visibility
+    /// lives in accessibility.json (`strip.*`); one tool flag must not hide Aa.
     pub const FEATURE_A11Y_HEADER_STRIP: &str = "features.a11y_header_strip";
     /// Right-edge page scroll strip (Home / Page Up / Page Down / End). Default on.
     /// Styling stays dark ASX chrome even in light theme.
@@ -967,5 +973,22 @@ mod tests {
         s.set_reading_direction(ReadingDirection::Auto);
         assert!(s.rtl_tabs_effective_for(true));
         assert!(!s.rtl_tabs_effective_for(false));
+    }
+
+    #[test]
+    fn auto_group_by_domain_defaults_on_and_persists_off() {
+        let mut s = Settings::default();
+        assert!(
+            s.bool_or(keys::FEATURE_AUTO_GROUP_BY_DOMAIN, true),
+            "absent key → default ON"
+        );
+        s.set(keys::FEATURE_AUTO_GROUP_BY_DOMAIN, false);
+        assert!(!s.bool_or(keys::FEATURE_AUTO_GROUP_BY_DOMAIN, true));
+        s.set(keys::FEATURE_AUTO_GROUP_BY_DOMAIN, true);
+        assert!(s.bool_or(keys::FEATURE_AUTO_GROUP_BY_DOMAIN, true));
+        assert_eq!(
+            keys::FEATURE_AUTO_GROUP_BY_DOMAIN,
+            "features.auto_group_by_domain"
+        );
     }
 }

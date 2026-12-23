@@ -52,6 +52,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
                 }
                 if key == keys::FEATURE_SHOW_INACTIVE_CHROME
                     || key == keys::FEATURE_HOME_BUTTON
+                    || key == keys::FEATURE_TAB_GROUPS
                 {
                     s.ui()
                         .refresh(s, &crate::window::Refresh::spaces());
@@ -183,6 +184,8 @@ fn short_title(key: &str) -> &str {
         keys::FEATURE_HOME_BUTTON => "Home Button",
         keys::FEATURE_SHOW_INACTIVE_CHROME => "Show Inactive Buttons",
         keys::FEATURE_VIMIUM => "Vimium Keys",
+        keys::FEATURE_TAB_GROUPS => "Tab Groups",
+        keys::FEATURE_AUTO_GROUP_BY_DOMAIN => "Automatically group tabs by domain",
         keys::FEATURE_WARP => "VPN (WARP / Proton / GuardWire)",
         keys::FEATURE_PROPERTIES => "Website Properties",
         keys::FEATURE_STATS => "Local Session Stats",
@@ -194,6 +197,8 @@ fn short_title(key: &str) -> &str {
         keys::FEATURE_ALERTS => "Alerts",
         keys::FEATURE_BLOCKS => "Blocks",
         keys::FEATURE_PER_SITE_DATA => "Per-Site Data",
+        keys::FEATURE_A11Y_HEADER_STRIP => "Header accessibility strip",
+        keys::FEATURE_LARGE_TOUCH_TARGETS => "Large touch targets",
         _ => key,
     }
 }

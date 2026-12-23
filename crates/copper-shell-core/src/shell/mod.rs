@@ -846,19 +846,60 @@ impl<P: Platform> Shell<P> {
 
     /// A drag let go over another tab: land before (or after) it, in its
     /// section, pinning or unpinning on the way. Dropping onto a grouped
-    /// tab (Group Parent or child) joins that group — top-bar path for
-    /// "drag onto Group Parent to join".
+    /// tab joins that group; dropping onto an ungrouped tab leaves a group.
+    /// Dropping on the group label (`IntoLabel`) snaps into the group.
     pub fn drop_tab(&self, dragged: &TabId, target: &TabId, after: bool) {
+        self.drop_tab_at(
+            dragged,
+            target,
+            if after {
+                crate::agents::groups::TabDropHit::After
+            } else {
+                crate::agents::groups::TabDropHit::Before
+            },
+        );
+    }
+
+    /// Like [`drop_tab`], with an explicit hit (including drop-on-label).
+    pub fn drop_tab_at(
+        &self,
+        dragged: &TabId,
+        target: &TabId,
+        hit: crate::agents::groups::TabDropHit,
+    ) {
         if dragged == target {
             return;
         }
-        let (d_pinned, t_pinned, t_saved, t_group) = {
+        if matches!(hit, crate::agents::groups::TabDropHit::IntoLabel) {
+            if let Some(gid) = self.browser().tab(target).and_then(|t| t.group.clone()) {
+                self.drop_on_group(dragged, &gid);
+                return;
+            }
+        }
+        let (d_pinned, t_pinned, t_saved, t_group, t_is_leader) = {
             let b = self.browser();
             let (Some(d), Some(t)) = (b.tab(dragged), b.tab(target)) else {
                 return;
             };
-            (d.is_pinned(), t.is_pinned(), t.saved, t.group.clone())
+            let t_group = t.group.clone();
+            let t_is_leader = t_group.as_deref().is_some_and(|gid| {
+                b.row(&t.space)
+                    .iter()
+                    .find(|x| x.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
+                    .is_some_and(|first| first.id == *target)
+            });
+            (d.is_pinned(), t.is_pinned(), t.saved, t_group, t_is_leader)
         };
+        let new_group =
+            crate::agents::groups::group_after_tab_drop(t_group.as_deref(), t_is_leader, hit);
+        let after = matches!(hit, crate::agents::groups::TabDropHit::After);
+        let old_group = self.browser().tab(dragged).and_then(|t| t.group.clone());
+        crate::agents::auto_group::on_manual_membership(
+            self,
+            dragged,
+            old_group.as_deref(),
+            new_group.as_deref(),
+        );
         self.with_browser(|b| {
             if t_pinned {
                 if !d_pinned && !b.pin(dragged, None) {
@@ -878,10 +919,7 @@ impl<P: Platform> Shell<P> {
                 }
                 let space = b.current_space_id().to_string();
                 b.update_tab(dragged, |t| t.saved = t_saved && !t.private);
-                // Join the target's group when dropping onto a grouped tab.
-                if let Some(gid) = t_group.as_deref() {
-                    b.set_group(dragged, Some(gid));
-                }
+                b.set_group(dragged, new_group.as_deref());
                 let row: Vec<TabId> = b
                     .row(&space)
                     .iter()
@@ -898,6 +936,13 @@ impl<P: Platform> Shell<P> {
     /// Drop onto a collapsed group chip: join the group, place after its
     /// current members, and expand so the new member is visible.
     pub fn drop_on_group(&self, dragged: &TabId, gid: &str) {
+        let old_group = self.browser().tab(dragged).and_then(|t| t.group.clone());
+        crate::agents::auto_group::on_manual_membership(
+            self,
+            dragged,
+            old_group.as_deref(),
+            Some(gid),
+        );
         let space = self.browser().current_space_id().to_string();
         self.with_browser(|b| {
             if b.tab(dragged).is_some_and(|t| t.is_pinned()) {
@@ -1383,6 +1428,7 @@ impl<P: Platform> Shell<P> {
                     self.0.hub.send(ShellEvent::SpacesChanged);
                 }
             }
+            crate::agents::auto_group::on_browser_event(self, e);
         }
         self.view().refresh(self, &refresh);
         if show {

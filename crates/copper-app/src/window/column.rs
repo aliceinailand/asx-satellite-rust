@@ -805,6 +805,7 @@ impl Column {
     }
 
     fn show_marker(&self, target: Option<&Target>) {
+        self.clear_drop_into();
         // Over the favourites they show the drop themselves.
         let Some(Target::Spot(spot)) = target else {
             self.hide_marker();
@@ -817,6 +818,13 @@ impl Column {
             return;
         }
         self.slot.remove_css_class("armed");
+        if let sidedrop::Anchor::Into(gid) = &spot.anchor {
+            for (_, w, line) in self.lines.borrow().iter() {
+                if matches!(&line.kind, Kind::Folder { id, .. } if id.eq_ignore_ascii_case(gid)) {
+                    w.add_css_class("drop-into");
+                }
+            }
+        }
         self.marker
             .set_margin_top((spot.y - 1.5).max(0.0).round() as i32);
         self.marker
@@ -824,7 +832,14 @@ impl Column {
         self.marker.set_visible(true);
     }
 
+    fn clear_drop_into(&self) {
+        for (_, w, _) in self.lines.borrow().iter() {
+            w.remove_css_class("drop-into");
+        }
+    }
+
     fn hide_marker(&self) {
+        self.clear_drop_into();
         self.marker.set_visible(false);
         self.slot.remove_css_class("armed");
     }

@@ -815,7 +815,7 @@ fn page_accessibility(shell: &Shell) -> String {
             shell,
             keys::FEATURE_A11Y_HEADER_STRIP,
             "Enable header accessibility strip",
-            "Master feature — when off, hides Aa and every strip icon",
+            "Master feature — when off, hides Aa and every strip icon. Per-icon toggles (Reading Mode, zoom, …) never hide the whole strip.",
             true,
         ),
         &bool_row(
@@ -1013,6 +1013,7 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             }
             if key == keys::FEATURE_SHOW_INACTIVE_CHROME
                 || key == keys::FEATURE_HOME_BUTTON
+                || key == keys::FEATURE_TAB_GROUPS
             {
                 shell
                     .ui()

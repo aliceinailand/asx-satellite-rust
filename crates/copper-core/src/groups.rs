@@ -44,6 +44,23 @@ impl TabGroup {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_group_mints_uppercase_uuid_and_keeps_name() {
+        let g = TabGroup::new("Research", Some(0.73));
+        assert!(crate::ids::is_uuid(&g.id), "id={}", g.id);
+        assert_eq!(g.id, g.id.to_uppercase());
+        assert_eq!(g.name, "Research");
+        assert_eq!(g.hue, Some(0.73));
+        assert!(!g.collapsed);
+        let h = TabGroup::new("Research", None);
+        assert_ne!(g.id, h.id);
+    }
+}
+
 /// The whole of `groups.json` (`Groups.File`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct GroupsFile {

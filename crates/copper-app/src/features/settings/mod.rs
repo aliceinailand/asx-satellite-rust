@@ -276,6 +276,32 @@ fn tabs(shell: &Shell) -> adw::PreferencesPage {
     ));
     page.add(&switching);
 
+    let grouping = group(Some("Grouping"));
+    let auto_on = crate::features::asx_safety::feature_on(shell, keys::FEATURE_AUTO_GROUP_BY_DOMAIN);
+    let auto_title = if auto_on {
+        "Automatically group tabs by domain"
+    } else {
+        "Do not automatically group tabs"
+    };
+    let auto_row = switch(
+        shell,
+        auto_title,
+        "Same registrable domain (eTLD+1) in this container. The second tab from a domain starts the group. Off leaves existing auto-created groups.",
+        auto_on,
+        |s, on| {
+            crate::features::asx_safety::set_feature(s, keys::FEATURE_AUTO_GROUP_BY_DOMAIN, on);
+        },
+    );
+    auto_row.connect_active_notify(|r| {
+        r.set_title(if r.is_active() {
+            "Automatically group tabs by domain"
+        } else {
+            "Do not automatically group tabs"
+        });
+    });
+    grouping.add(&auto_row);
+    page.add(&grouping);
+
     let leave = group(Some("Tabs you leave"));
     leave.add(&switch(
         shell,

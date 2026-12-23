@@ -244,7 +244,18 @@ impl TopBar {
         for item in &items[shown.clone()] {
             match item {
                 TopItem::Tab(t) => {
-                    let p = pill(shell, t, compact);
+                    let leader_gid = t.group.as_deref().and_then(|gid| {
+                        let is_leader = row
+                            .iter()
+                            .find(|x| {
+                                x.group
+                                    .as_deref()
+                                    .is_some_and(|g| g.eq_ignore_ascii_case(gid))
+                            })
+                            .is_some_and(|first| first.id == t.id);
+                        is_leader.then_some(gid)
+                    });
+                    let p = pill(shell, t, compact, leader_gid);
                     if let Some(gid) = t.group.as_deref() {
                         let leader = row
                             .iter()
@@ -394,7 +405,8 @@ fn group_chip(shell: &Shell, id: &str, name: &str, count: usize, compact: bool) 
     let w = root.downgrade();
     drop.connect_motion(move |_, _, _| {
         if let Some(w) = w.upgrade() {
-            w.add_css_class("drop-after");
+            w.remove_css_class("drop-after");
+            w.add_css_class("drop-into");
         }
         gtk::gdk::DragAction::MOVE
     });
@@ -402,6 +414,7 @@ fn group_chip(shell: &Shell, id: &str, name: &str, count: usize, compact: bool) 
     drop.connect_leave(move |_| {
         if let Some(w) = w.upgrade() {
             w.remove_css_class("drop-after");
+            w.remove_css_class("drop-into");
         }
     });
     let w = root.downgrade();
@@ -411,6 +424,7 @@ fn group_chip(shell: &Shell, id: &str, name: &str, count: usize, compact: bool) 
         };
         if let Some(w) = w.upgrade() {
             w.remove_css_class("drop-after");
+            w.remove_css_class("drop-into");
         }
         let local = |id: &TabId| s.browser().tab(id).is_some();
         let gid = gid.clone();
@@ -453,7 +467,7 @@ pub fn fit(n: usize, live: Option<usize>, width: i32) -> (std::ops::Range<usize>
     (start..start + cap, true)
 }
 
-fn pill(shell: &Shell, t: &TabView, compact: bool) -> Pill {
+fn pill(shell: &Shell, t: &TabView, compact: bool, into_group: Option<&str>) -> Pill {
     let root = tabs::focusable_button(gtk::Orientation::Horizontal, 7);
     root.add_css_class("tab-pill");
     root.set_overflow(gtk::Overflow::Hidden);
@@ -501,7 +515,7 @@ fn pill(shell: &Shell, t: &TabView, compact: bool) -> Pill {
         root.set_size_request(-1, 30);
     }
     tabs::wire_activation(shell, root.upcast_ref(), &t.id);
-    tabs::wire_drag(shell, root.upcast_ref(), &t.id, false);
+    tabs::wire_drag_ex(shell, root.upcast_ref(), &t.id, false, into_group);
     let p = Pill {
         root,
         mark,

@@ -1235,8 +1235,9 @@ pub fn window_menu(_shell: &Shell) -> gio::Menu {
 
 /// Home | Back / Forward / Reload | Print | Tab Note | Pin | Star | Group.
 ///
-/// One Group icon opens the group modal (establish / add / remove / disband /
-/// make parent). Zoom / Aa / Audio / Stop live on the header strip (Zoom also
+/// One Group icon opens the group modal. Establish Group asks for a name
+/// (allowed popup); groupable tabs in the container sit under that label.
+/// Zoom / Aa / Audio / Stop live on the header strip (Zoom also
 /// on Settings Construct). Container load time sits on the container home label.
 /// Home is Settings → Features → Home Button (default on).
 /// Incognito / password lock live in Edit Container (not Nav / foot).
@@ -1322,11 +1323,13 @@ impl Nav {
             "Extract Links",
             "win.extract-links",
         ));
-        tab_tools.append(&crate::features::asx_workspace::action_icon(
-            "folder-new-symbolic",
-            "Group — establish, add/remove children, disband, make parent",
-            "win.group-modal-active",
-        ));
+        if crate::features::asx_safety::feature_on(shell, keys::FEATURE_TAB_GROUPS) {
+            tab_tools.append(&crate::features::asx_workspace::action_icon(
+                "folder-new-symbolic",
+                "Group — Establish Group names a label; tabs in this container sit under it",
+                "win.group-modal-active",
+            ));
+        }
         widget.append(&tab_tools);
 
         Nav {

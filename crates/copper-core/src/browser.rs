@@ -1613,6 +1613,29 @@ mod tests {
     }
 
     #[test]
+    fn set_group_assigns_uuid_membership() {
+        let mut b = Browser::new();
+        let a = b.open_tab("https://a.test/", opts(true));
+        let c = b.open_tab(
+            "https://c.test/",
+            OpenOptions {
+                at_end: true,
+                ..Default::default()
+            },
+        );
+        let gid = crate::ids::new_uuid();
+        assert!(crate::ids::is_uuid(&gid));
+        assert!(b.set_group(&a, Some(&gid)));
+        assert_eq!(b.tab(&a).unwrap().group.as_deref(), Some(gid.as_str()));
+        assert!(b.tab(&c).unwrap().group.is_none());
+        assert!(b.set_group(&c, Some(&gid)));
+        assert_eq!(b.tab(&c).unwrap().group.as_deref(), Some(gid.as_str()));
+        assert!(b.set_group(&a, None));
+        assert!(b.tab(&a).unwrap().group.is_none());
+        assert_eq!(b.tab(&c).unwrap().group.as_deref(), Some(gid.as_str()));
+    }
+
+    #[test]
     fn pins_are_global_and_put_down() {
         let mut b = Browser::new();
         let a = b.open_tab("https://a.test/", opts(true));

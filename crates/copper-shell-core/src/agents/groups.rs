@@ -125,6 +125,148 @@ pub fn list<P: Platform>(shell: &Shell<P>) -> Vec<GroupInfo> {
 /// Universe-purple hue for new ASX groups (Style Guide v2 · Indigo ≈ `#7C3AED`).
 const ASX_GROUP_HUE: f64 = 0.73;
 
+/// Where a tab drop lands on another tab or the group label.
+/// BrowserOS / Chrome: drop on the group title joins; drop before the
+/// leader leaves the group; drop on a member joins; drop on an ungrouped
+/// tab leaves the group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabDropHit {
+    Before,
+    After,
+    IntoLabel,
+}
+
+/// Group membership after dropping onto `target` (None = ungrouped).
+pub fn group_after_tab_drop(
+    target_group: Option<&str>,
+    target_is_leader: bool,
+    hit: TabDropHit,
+) -> Option<String> {
+    match hit {
+        TabDropHit::IntoLabel => target_group.map(str::to_string),
+        TabDropHit::Before if target_is_leader => None,
+        _ => target_group.map(str::to_string),
+    }
+}
+
+/// Unique display name among existing groups (case-insensitive).
+/// Empty / whitespace becomes `"Group"`.
+pub fn unique_group_name(existing: &[TabGroup], wanted: &str) -> String {
+    let base = wanted.trim();
+    let base = if base.is_empty() { "Group" } else { base };
+    let mut name = base.to_string();
+    let mut n = 2u32;
+    while existing
+        .iter()
+        .any(|g| g.name.eq_ignore_ascii_case(&name))
+    {
+        name = format!("{base} ({n})");
+        n += 1;
+    }
+    name
+}
+
+/// BrowserOS `createTabGroup` takes explicit tab ids (the selection).
+/// Satellite has no multi-select; Establish Group uses every **groupable**
+/// tab in the leader's container. Groupable = not pinned, not private.
+/// The establishing tab is first (group parent).
+pub fn members_for_establish(leader: &TabId, row: &[(TabId, bool)]) -> Vec<TabId> {
+    let mut others = Vec::new();
+    let mut leader_ok = false;
+    for (id, groupable) in row {
+        if !*groupable {
+            continue;
+        }
+        if id == leader {
+            leader_ok = true;
+        } else {
+            others.push(id.clone());
+        }
+    }
+    if !leader_ok {
+        return Vec::new();
+    }
+    let mut members = vec![leader.clone()];
+    members.extend(others);
+    members
+}
+
+/// Groupable tab ids in the leader's container, leader first.
+pub fn groupable_ids_for_leader<P: Platform>(shell: &Shell<P>, leader: &TabId) -> Vec<TabId> {
+    let b = shell.browser();
+    let Some(tab) = b.tab(leader) else {
+        return Vec::new();
+    };
+    if tab.private || tab.is_pinned() {
+        return Vec::new();
+    }
+    let row: Vec<(TabId, bool)> = b
+        .row(&tab.space)
+        .iter()
+        .map(|t| (t.id.clone(), !t.private && !t.is_pinned()))
+        .collect();
+    members_for_establish(leader, &row)
+}
+
+/// Suggested name for the Establish Group field (active tab title, else `"Group"`).
+pub fn default_establish_name<P: Platform>(shell: &Shell<P>, id: &TabId) -> String {
+    shell
+        .browser()
+        .tab(id)
+        .map(|t| {
+            let l = t.label();
+            if l.trim().is_empty() {
+                "Group".into()
+            } else {
+                l
+            }
+        })
+        .unwrap_or_else(|| "Group".into())
+}
+
+/// Create a new group (fresh UUID) named `name` and file `members` under it.
+/// Returns the group id. Empty member list is a no-op.
+pub fn create_named_group<P: Platform>(
+    shell: &Shell<P>,
+    name: &str,
+    members: &[TabId],
+) -> Option<String> {
+    if members.is_empty() {
+        return None;
+    }
+    let mut file = load(shell);
+    let name = unique_group_name(&file.groups, name);
+    let mut g = TabGroup::new(name, Some(ASX_GROUP_HUE));
+    copper_core::auto_group::write_user_named(&mut g.extra, true);
+    if let Some(first) = members.first()
+        && let Some(space) = shell.browser().tab(first).map(|t| t.space.clone())
+    {
+        g.space = Some(space);
+    }
+    let gid = g.id.clone();
+    file.groups.push(g);
+    if let Err(e) = shell.store().save(&file) {
+        tracing::warn!(error = %e, "could not write groups.json");
+        return None;
+    }
+    NAMES.with(|n| n.borrow_mut().take());
+    ALL.with(|a| a.borrow_mut().take());
+    shell.with_browser(|b| {
+        for id in members {
+            b.set_group(id, Some(&gid));
+        }
+    });
+    crate::view::ShellView::refresh(
+        shell.view(),
+        shell,
+        &crate::view::Refresh {
+            tabs: true,
+            ..Default::default()
+        },
+    );
+    Some(gid)
+}
+
 /// Put the tab in the group called `name` (any case), made if new with
 /// ASX purple (Style Guide), as the Mac does with rotating hues.
 pub fn assign<P: Platform>(shell: &Shell<P>, id: &TabId, name: &str) {
@@ -144,7 +286,8 @@ pub fn assign<P: Platform>(shell: &Shell<P>, id: &TabId, name: &str) {
             g.id.clone()
         }
         None => {
-            let g = TabGroup::new(clean, Some(ASX_GROUP_HUE));
+            let mut g = TabGroup::new(clean, Some(ASX_GROUP_HUE));
+            copper_core::auto_group::write_user_named(&mut g.extra, true);
             let gid = g.id.clone();
             file.groups.push(g);
             gid
@@ -170,32 +313,22 @@ pub fn assign<P: Platform>(shell: &Shell<P>, id: &TabId, name: &str) {
     );
 }
 
-/// Establish a group from this tab: folder named after the tab's title,
-/// tab filed into it (1-level; expands if it was collapsed).
+/// Establish a group from this tab without a UI prompt: unique name from the
+/// tab title; **all groupable tabs in the container** sit under the label.
+/// GTK callers should prompt with [`default_establish_name`] then
+/// [`establish_named`].
 pub fn establish<P: Platform>(shell: &Shell<P>, id: &TabId) {
-    let base = shell
-        .browser()
-        .tab(id)
-        .map(|t| {
-            let l = t.label();
-            if l.trim().is_empty() {
-                "Group".into()
-            } else {
-                l
-            }
-        })
-        .unwrap_or_else(|| "Group".into());
-    let existing = all(shell);
-    let mut name = base.clone();
-    let mut n = 2u32;
-    while existing
-        .iter()
-        .any(|g| g.name.eq_ignore_ascii_case(&name))
-    {
-        name = format!("{base} ({n})");
-        n += 1;
-    }
-    assign(shell, id, &name);
+    let name = default_establish_name(shell, id);
+    let _ = establish_named(shell, id, &name);
+}
+
+/// Create a named group (UUID) and file groupable tabs in the leader's
+/// container under that label. Leader becomes group parent.
+pub fn establish_named<P: Platform>(shell: &Shell<P>, id: &TabId, name: &str) -> Option<String> {
+    let members = groupable_ids_for_leader(shell, id);
+    let gid = create_named_group(shell, name, &members)?;
+    let _ = make_parent(shell, id);
+    Some(gid)
 }
 
 /// Put the tab in an existing group by id (expands the folder).
@@ -225,6 +358,107 @@ pub fn assign_id<P: Platform>(shell: &Shell<P>, id: &TabId, gid: &str) {
             ..Default::default()
         },
     );
+}
+
+/// Mark a group as user-named so auto-grouping never mutates it again.
+pub fn mark_user_named<P: Platform>(shell: &Shell<P>, gid: &str) {
+    let mut file = load(shell);
+    let Some(g) = file
+        .groups
+        .iter_mut()
+        .find(|g| g.id.eq_ignore_ascii_case(gid))
+    else {
+        return;
+    };
+    copper_core::auto_group::write_user_named(&mut g.extra, true);
+    if let Err(e) = shell.store().save(&file) {
+        tracing::warn!(error = %e, "could not write groups.json");
+        return;
+    }
+    NAMES.with(|n| n.borrow_mut().take());
+    ALL.with(|a| a.borrow_mut().take());
+}
+
+/// Rename a group (manual). Auto-grouping stops touching it.
+pub fn rename<P: Platform>(shell: &Shell<P>, gid: &str, name: &str) {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return;
+    }
+    let mut file = load(shell);
+    if !file.groups.iter().any(|g| g.id.eq_ignore_ascii_case(gid)) {
+        return;
+    }
+    let others: Vec<TabGroup> = file
+        .groups
+        .iter()
+        .filter(|x| !x.id.eq_ignore_ascii_case(gid))
+        .cloned()
+        .collect();
+    let name = unique_group_name(&others, clean);
+    let Some(g) = file
+        .groups
+        .iter_mut()
+        .find(|g| g.id.eq_ignore_ascii_case(gid))
+    else {
+        return;
+    };
+    g.name = name;
+    copper_core::auto_group::write_user_named(&mut g.extra, true);
+    if let Err(e) = shell.store().save(&file) {
+        tracing::warn!(error = %e, "could not write groups.json");
+        return;
+    }
+    NAMES.with(|n| n.borrow_mut().take());
+    ALL.with(|a| a.borrow_mut().take());
+    crate::view::ShellView::refresh(
+        shell.view(),
+        shell,
+        &crate::view::Refresh {
+            tabs: true,
+            ..Default::default()
+        },
+    );
+}
+
+/// Create an auto-domain group (not user-named) and file `members` under it.
+pub fn create_auto_domain_group<P: Platform>(
+    shell: &Shell<P>,
+    name: &str,
+    domain: &str,
+    space: &str,
+    members: &[TabId],
+) -> Option<String> {
+    if members.is_empty() {
+        return None;
+    }
+    let mut file = load(shell);
+    let name = unique_group_name(&file.groups, name);
+    let mut g = TabGroup::new(name, Some(ASX_GROUP_HUE));
+    g.space = Some(space.to_string());
+    copper_core::auto_group::write_auto_group_extra(&mut g.extra, domain, false);
+    let gid = g.id.clone();
+    file.groups.push(g);
+    if let Err(e) = shell.store().save(&file) {
+        tracing::warn!(error = %e, "could not write groups.json");
+        return None;
+    }
+    NAMES.with(|n| n.borrow_mut().take());
+    ALL.with(|a| a.borrow_mut().take());
+    shell.with_browser(|b| {
+        for id in members {
+            b.set_group(id, Some(&gid));
+        }
+    });
+    crate::view::ShellView::refresh(
+        shell.view(),
+        shell,
+        &crate::view::Refresh {
+            tabs: true,
+            ..Default::default()
+        },
+    );
+    Some(gid)
 }
 
 /// Dissolve a group: every member becomes a standalone tab; folder removed.
@@ -269,6 +503,8 @@ pub fn dissolve<P: Platform>(shell: &Shell<P>, gid: &str) {
 
 /// Take the tab out of its group.
 pub fn remove<P: Platform>(shell: &Shell<P>, id: &TabId) {
+    let old = shell.browser().tab(id).and_then(|t| t.group.clone());
+    crate::agents::auto_group::on_manual_membership(shell, id, old.as_deref(), None);
     shell.with_browser(|b| b.set_group(id, None));
     // with_browser already flushes RowChanged from set_group; explicit refresh
     // keeps column/topbar group chrome in sync if flush was coalesced.
@@ -475,6 +711,70 @@ mod tests {
         assert_eq!(under_folder(&row, 4), None);
         // A loose tab has no folder to leave.
         assert_eq!(under_folder(&row, 0), None);
+    }
+
+    #[test]
+    fn group_after_tab_drop_join_and_leave() {
+        assert_eq!(
+            group_after_tab_drop(Some("G"), true, TabDropHit::IntoLabel).as_deref(),
+            Some("G")
+        );
+        assert_eq!(
+            group_after_tab_drop(Some("G"), true, TabDropHit::Before),
+            None,
+            "pull off before the group label"
+        );
+        assert_eq!(
+            group_after_tab_drop(Some("G"), true, TabDropHit::After).as_deref(),
+            Some("G")
+        );
+        assert_eq!(
+            group_after_tab_drop(Some("G"), false, TabDropHit::Before).as_deref(),
+            Some("G"),
+            "drop on a child still joins"
+        );
+        assert_eq!(group_after_tab_drop(None, false, TabDropHit::After), None);
+        assert_eq!(group_after_tab_drop(None, false, TabDropHit::IntoLabel), None);
+    }
+
+    #[test]
+    fn unique_group_name_empty_and_collision() {
+        let existing = [
+            TabGroup {
+                id: "A".into(),
+                name: "Research".into(),
+                ..Default::default()
+            },
+            TabGroup {
+                id: "B".into(),
+                name: "Research (2)".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(unique_group_name(&[], "  "), "Group");
+        assert_eq!(unique_group_name(&existing, "research"), "research (3)");
+        assert_eq!(unique_group_name(&existing, "Case"), "Case");
+    }
+
+    #[test]
+    fn establish_members_leader_first_skips_ungroupable() {
+        let leader = TabId("L".into());
+        let a = TabId("A".into());
+        let pin = TabId("P".into());
+        let b = TabId("B".into());
+        let row = [
+            (a.clone(), true),
+            (leader.clone(), true),
+            (pin, false),
+            (b.clone(), true),
+        ];
+        assert_eq!(
+            members_for_establish(&leader, &row),
+            vec![leader.clone(), a, b]
+        );
+        assert!(members_for_establish(&TabId("missing".into()), &row).is_empty());
+        let only_pin = [(leader.clone(), false)];
+        assert!(members_for_establish(&leader, &only_pin).is_empty());
     }
 
     #[test]

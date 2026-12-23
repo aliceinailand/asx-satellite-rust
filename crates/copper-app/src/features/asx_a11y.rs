@@ -179,14 +179,22 @@ button, input, select, textarea, [role="button"] {
     }
 }
 
-/// Which header-strip icons are visible. Entire group can be off via
-/// `show_group` or `features.a11y_header_strip`.
+/// Which header-strip icons are visible.
+///
+/// `features.a11y_header_strip` owns the strip container (including Aa).
+/// `show_group` is the quick-tools master (not Aa). Each `show_*` flag maps
+/// 1:1 to one control — never hide the whole row for a single tool.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StripChrome {
-    /// Master: hide the whole header strip (Aa + tools).
+    /// Quick tools master: hide zoom/audio/reader/etc. Aa stays.
     pub show_group: bool,
+    /// Aa menu button only.
     pub show_aa: bool,
+    /// Reading Mode icon only (not Aa, not the strip).
+    pub show_reader: bool,
+    pub show_print: bool,
+    pub show_view_source: bool,
     pub show_zoom: bool,
     pub show_audio: bool,
     pub show_stop: bool,
@@ -247,6 +255,9 @@ impl Default for StripChrome {
         Self {
             show_group: true,
             show_aa: true,
+            show_reader: true,
+            show_print: true,
+            show_view_source: true,
             show_zoom: true,
             show_audio: true,
             show_stop: true,
@@ -621,18 +632,23 @@ fn widget_for_strip_id(refs: &StripWidgets, id: &str) -> Option<gtk::Widget> {
     w
 }
 
+fn tool_visible(strip: &StripChrome, flag: bool) -> bool {
+    strip.show_group && flag
+}
+
 fn strip_id_visible(id: &str, strip: &StripChrome) -> bool {
     match id {
         "aa" => strip.show_aa,
-        "print" | "view_source" => strip.show_group,
-        "reader" => strip.show_group && strip.show_aa,
-        "zoom_out" | "zoom_reset" | "zoom_in" => strip.show_group && strip.show_zoom,
-        "audio" => strip.show_group && strip.show_audio,
-        "stop" => strip.show_group && strip.show_stop,
-        "cvd" => strip.show_group && strip.show_cvd,
-        "contrast" => strip.show_group && strip.show_contrast,
-        "motion" => strip.show_group && strip.show_motion,
-        "font" => strip.show_group && strip.show_font,
+        "print" => tool_visible(strip, strip.show_print),
+        "view_source" => tool_visible(strip, strip.show_view_source),
+        "reader" => tool_visible(strip, strip.show_reader),
+        "zoom_out" | "zoom_reset" | "zoom_in" => tool_visible(strip, strip.show_zoom),
+        "audio" => tool_visible(strip, strip.show_audio),
+        "stop" => tool_visible(strip, strip.show_stop),
+        "cvd" => tool_visible(strip, strip.show_cvd),
+        "contrast" => tool_visible(strip, strip.show_contrast),
+        "motion" => tool_visible(strip, strip.show_motion),
+        "font" => tool_visible(strip, strip.show_font),
         "scroll_strip" | "tooltips" => strip.show_group,
         _ => false,
     }
@@ -642,9 +658,9 @@ fn reorder_strip_row(refs: &StripWidgets, layout: &[String], strip: &StripChrome
     let Some(row) = refs.row.upgrade() else {
         return;
     };
-    while let Some(child) = row.first_child() {
-        row.remove(&child);
-    }
+    // Never unparent: a removed child with only WeakRefs is destroyed, and
+    // the next refresh then leaves an empty strip (Aa + tools vanish).
+    let mut last: Option<gtk::Widget> = None;
     for id in layout {
         if !strip_id_visible(id, strip) {
             continue;
@@ -652,10 +668,11 @@ fn reorder_strip_row(refs: &StripWidgets, layout: &[String], strip: &StripChrome
         let Some(w) = widget_for_strip_id(refs, id) else {
             continue;
         };
-        if id == "stop" && !asx_tts::is_playing() {
-            w.set_visible(false);
+        if w.parent().is_none() {
+            row.append(&w);
         }
-        row.append(&w);
+        row.reorder_child_after(&w, last.as_ref());
+        last = Some(w);
     }
 }
 
@@ -774,6 +791,9 @@ pub fn accessibility_menu_construct_body(
     let strip = with_state(|s| s.strip.clone());
     let strip_icons = format!(
         r#"{show_aa}
+{show_reader}
+{show_print}
+{show_view_source}
 {show_zoom}
 {show_audio}
 {show_stop}
@@ -783,9 +803,27 @@ pub fn accessibility_menu_construct_body(
 {show_font}"#,
         show_aa = strip_chrome_bool_row(
             "show_aa",
-            "Reading Mode icon",
-            "Reader toggle next to Aa when the tool menu is on",
+            "Aa — Accessibility Options",
+            "Opens the Accessibility Menu. Independent of Reading Mode and other tools.",
             strip.show_aa,
+        ),
+        show_reader = strip_chrome_bool_row(
+            "show_reader",
+            "Reading Mode",
+            "Reader toggle only — does not hide Aa, zoom, CVD, or the rest of the strip",
+            strip.show_reader,
+        ),
+        show_print = strip_chrome_bool_row(
+            "show_print",
+            "Print",
+            "Print active tab on the strip",
+            strip.show_print,
+        ),
+        show_view_source = strip_chrome_bool_row(
+            "show_view_source",
+            "View Source (</>)",
+            "View Source on the strip",
+            strip.show_view_source,
         ),
         show_zoom = strip_chrome_bool_row(
             "show_zoom",
@@ -833,25 +871,21 @@ pub fn accessibility_menu_construct_body(
     let customize = strip_customize_construct_html(shell);
     format!(
         r##"
-<p><a href="asx://settings">← Settings</a></p>
+<p><a class="btn asx-back" href="asx://settings">Settings</a></p>
 <h1>Accessibility Menu</h1>
 <p class="lead">Aa on the header opens this page. Pick a section or tune the header strip below.</p>
-
-<div class="card">
-  <h2>Sections</h2>
-  <div class="actions" style="flex-wrap:wrap;gap:0.45rem">
-    <a class="btn" href="#sec-strip-menu">Header tool menu</a>
-    <a class="btn" href="#sec-strip-icons">Strip icons</a>
-    <a class="btn" href="#sec-customize">Customize strip</a>
-    <a class="btn" href="#sec-scroll">Page scroll strip</a>
-    <a class="btn" href="#sec-touch">Large touch</a>
-    <a class="btn" href="#sec-advanced">Text &amp; display</a>
-  </div>
-</div>
+<nav class="jump" aria-label="Accessibility sections">
+  <a href="#sec-strip-menu">Header tool menu</a>
+  <a href="#sec-strip-icons">Strip icons</a>
+  <a href="#sec-customize">Customize strip</a>
+  <a href="#sec-scroll">Page scroll strip</a>
+  <a href="#sec-touch">Large touch</a>
+  <a href="#sec-advanced">Text &amp; display</a>
+</nav>
 
 <div class="card" id="sec-strip-menu">
   <h2>Header tool menu</h2>
-  <p class="lead">The <strong>Aa</strong> button always opens this menu. Turn off the strip of quick tool icons without losing Aa.</p>
+  <p class="lead">The <strong>Aa</strong> button always opens this menu. Each strip icon has its own toggle. Turning off Reading Mode hides only Reading Mode.</p>
   {header_feature}
   {show_group}
 </div>
@@ -888,15 +922,15 @@ pub fn accessibility_menu_construct_body(
   <div class="actions">
     <button type="button" class="primary" onclick="asx('openA11yAdvanced',{{}})">Open advanced accessibility</button>
     <button type="button" onclick="asx('runWin',{{action:'win.look::system'}})">Match system theme</button>
+    <a class="btn" href="asx://settings/appearance">Appearance</a>
   </div>
-  <p class="mono" style="margin-top:0.75rem">Also: <a href="asx://settings/appearance">Settings › Appearance</a> for zoom shortcuts.</p>
 </div>
 "##,
         header_feature = header_feature_row,
         show_group = strip_chrome_bool_row(
             "show_group",
             "Show quick tools on the header strip",
-            "Zoom, audio, CVD, contrast, motion, font, print, view source, reading mode",
+            "Hides tool icons only. Aa stays when the header accessibility feature is on.",
             strip.show_group,
         ),
         strip_icons = strip_icons,
@@ -917,6 +951,9 @@ pub fn strip_chrome_message(shell: &Shell, body: &serde_json::Value) -> bool {
         key,
         "show_group"
             | "show_aa"
+            | "show_reader"
+            | "show_print"
+            | "show_view_source"
             | "show_zoom"
             | "show_audio"
             | "show_stop"
@@ -933,6 +970,9 @@ pub fn strip_chrome_message(shell: &Shell, body: &serde_json::Value) -> bool {
         |st| match key {
             "show_group" => st.strip.show_group = on,
             "show_aa" => st.strip.show_aa = on,
+            "show_reader" => st.strip.show_reader = on,
+            "show_print" => st.strip.show_print = on,
+            "show_view_source" => st.strip.show_view_source = on,
             "show_zoom" => st.strip.show_zoom = on,
             "show_audio" => st.strip.show_audio = on,
             "show_stop" => st.strip.show_stop = on,
@@ -979,13 +1019,22 @@ fn update_state(mut f: impl FnMut(&mut A11yState), shell: &Shell) {
 }
 
 /// Apply master group flag + per-icon visibility to the live header strip.
-/// **Aa stays visible** when the feature is on; `show_group` only hides tool icons.
+/// Feature on → Aa stays unless `show_aa` is off. `show_reader` never hides the row.
 pub fn refresh_strip_chrome(shell: &Shell) {
     use copper_core::settings::keys;
     let feature_on =
         crate::features::asx_safety::feature_on(shell, keys::FEATURE_A11Y_HEADER_STRIP);
     let strip = with_state(|s| s.strip.clone());
-    let row_visible = feature_on && strip.show_aa;
+    let layout = with_state(|s| {
+        let mut layout = if s.strip_layout.is_empty() {
+            default_strip_button_order()
+        } else {
+            s.strip_layout.clone()
+        };
+        ensure_page_tool_strip_ids(&mut layout);
+        layout
+    });
+    let row_visible = feature_on && layout.iter().any(|id| strip_id_visible(id, &strip));
     STRIP.with(|slot| {
         let slot = slot.borrow();
         let Some(refs) = slot.as_ref() else {
@@ -1004,9 +1053,9 @@ pub fn refresh_strip_chrome(shell: &Shell) {
             }
         };
         set(&refs.aa, strip.show_aa);
-        set(&refs.print, tools_on);
-        set(&refs.view_source, tools_on);
-        set(&refs.reader, tools_on && strip.show_aa); // Reading Mode lives next to Aa
+        set(&refs.print, tools_on && strip.show_print);
+        set(&refs.view_source, tools_on && strip.show_view_source);
+        set(&refs.reader, tools_on && strip.show_reader);
         set(&refs.zoom_out, tools_on && strip.show_zoom);
         set(&refs.zoom_reset, tools_on && strip.show_zoom);
         set(&refs.zoom_in, tools_on && strip.show_zoom);
@@ -1021,15 +1070,6 @@ pub fn refresh_strip_chrome(shell: &Shell) {
         set(&refs.contrast, tools_on && strip.show_contrast);
         set(&refs.motion, tools_on && strip.show_motion);
         set(&refs.font, tools_on && strip.show_font);
-        let layout = with_state(|s| {
-            let mut layout = if s.strip_layout.is_empty() {
-                default_strip_button_order()
-            } else {
-                s.strip_layout.clone()
-            };
-            ensure_page_tool_strip_ids(&mut layout);
-            layout
-        });
         set(
             &refs.scroll_strip,
             tools_on && layout.iter().any(|x| x == "scroll_strip"),
@@ -1439,21 +1479,42 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
     let chrome = adw::PreferencesGroup::new();
     chrome.set_title("Header strip icons");
     chrome.set_description(Some(
-        "Toggle the whole strip or each icon. Also: asx://flags → a11y header strip / large touch targets.",
+        "Each icon is its own toggle. Reading Mode never hides Aa or the rest of the strip. Master feature: asx://flags → a11y header strip.",
     ));
     chrome.add(&settings_ui::switch(
         shell,
-        "Show header strip (group)",
-        "Master switch — hides Aa and every tool icon in the address-bar start",
+        "Show quick tools (group)",
+        "Hides tool icons only — Aa stays when the header feature is on",
         with_state(|s| s.strip.show_group),
         |s, on| update_state(|st| st.strip.show_group = on, s),
     ));
     chrome.add(&settings_ui::switch(
         shell,
         "Aa (Accessibility Options)",
-        "Far-left menu only — not a tool",
+        "Far-left menu only — not Reading Mode",
         with_state(|s| s.strip.show_aa),
         |s, on| update_state(|st| st.strip.show_aa = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Reading Mode",
+        "Reader icon only — does not hide Aa or other tools",
+        with_state(|s| s.strip.show_reader),
+        |s, on| update_state(|st| st.strip.show_reader = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "Print",
+        "Print active tab",
+        with_state(|s| s.strip.show_print),
+        |s, on| update_state(|st| st.strip.show_print = on, s),
+    ));
+    chrome.add(&settings_ui::switch(
+        shell,
+        "View Source",
+        "</> on the strip",
+        with_state(|s| s.strip.show_view_source),
+        |s, on| update_state(|st| st.strip.show_view_source = on, s),
     ));
     chrome.add(&settings_ui::switch(
         shell,
@@ -2212,6 +2273,28 @@ pub fn a11y_strip(shell: &Shell) -> gtk::Box {
         "Accessibility Menu (Ctrl+Shift+A · Ctrl+Super+A)",
     );
 
+    // Parent every control now so WeakRefs stay valid after this function
+    // returns. Visibility/order is applied in refresh_strip_chrome.
+    for w in [
+        aa.upcast_ref::<gtk::Widget>(),
+        print_btn.upcast_ref::<gtk::Widget>(),
+        view_source_btn.upcast_ref::<gtk::Widget>(),
+        reader_btn.upcast_ref::<gtk::Widget>(),
+        zoom_out.upcast_ref::<gtk::Widget>(),
+        zoom_reset.upcast_ref::<gtk::Widget>(),
+        zoom_in.upcast_ref::<gtk::Widget>(),
+        audio.upcast_ref::<gtk::Widget>(),
+        stop.upcast_ref::<gtk::Widget>(),
+        cvd.upcast_ref::<gtk::Widget>(),
+        contrast.upcast_ref::<gtk::Widget>(),
+        motion.upcast_ref::<gtk::Widget>(),
+        font.upcast_ref::<gtk::Widget>(),
+        scroll_strip_btn.upcast_ref::<gtk::Widget>(),
+        tooltips_btn.upcast_ref::<gtk::Widget>(),
+    ] {
+        row.append(w);
+    }
+
     STRIP.with(|slot| {
         *slot.borrow_mut() = Some(StripWidgets {
             row: row.downgrade(),
@@ -2311,4 +2394,71 @@ pub fn register(shell: &Shell) {
             build: Rc::new(preferences_page),
         },
     );
+}
+
+#[cfg(test)]
+mod strip_chrome_tests {
+    use super::*;
+
+    fn layout() -> Vec<String> {
+        default_strip_button_order()
+    }
+
+    #[test]
+    fn reading_mode_off_keeps_aa_and_other_tools() {
+        let mut strip = StripChrome::default();
+        strip.show_reader = false;
+        assert!(strip_id_visible("aa", &strip));
+        assert!(!strip_id_visible("reader", &strip));
+        assert!(strip_id_visible("zoom_in", &strip));
+        assert!(strip_id_visible("cvd", &strip));
+        assert!(strip_id_visible("print", &strip));
+        assert!(
+            layout().iter().any(|id| strip_id_visible(id, &strip)),
+            "strip row must stay populated when only Reading Mode is off"
+        );
+    }
+
+    #[test]
+    fn show_aa_does_not_gate_reader_or_zoom() {
+        let mut strip = StripChrome::default();
+        strip.show_aa = false;
+        assert!(!strip_id_visible("aa", &strip));
+        assert!(strip_id_visible("reader", &strip));
+        assert!(strip_id_visible("zoom_out", &strip));
+        assert!(layout().iter().any(|id| strip_id_visible(id, &strip)));
+    }
+
+    #[test]
+    fn each_tool_flag_is_1_to_1() {
+        let d = StripChrome::default();
+        let cases: &[(&str, fn(&mut StripChrome, bool))] = &[
+            ("print", |s, v| s.show_print = v),
+            ("view_source", |s, v| s.show_view_source = v),
+            ("reader", |s, v| s.show_reader = v),
+            ("audio", |s, v| s.show_audio = v),
+            ("stop", |s, v| s.show_stop = v),
+            ("cvd", |s, v| s.show_cvd = v),
+            ("contrast", |s, v| s.show_contrast = v),
+            ("motion", |s, v| s.show_motion = v),
+            ("font", |s, v| s.show_font = v),
+        ];
+        for (id, set) in cases {
+            let mut strip = d.clone();
+            set(&mut strip, false);
+            assert!(!strip_id_visible(id, &strip), "{id} should hide itself");
+            assert!(strip_id_visible("aa", &strip), "{id} off must not hide Aa");
+            assert!(
+                strip_id_visible("zoom_in", &strip) || *id == "zoom_in",
+                "{id} off must not hide zoom unless it is zoom"
+            );
+        }
+        let mut zoom_off = d.clone();
+        zoom_off.show_zoom = false;
+        assert!(!strip_id_visible("zoom_out", &zoom_off));
+        assert!(!strip_id_visible("zoom_reset", &zoom_off));
+        assert!(!strip_id_visible("zoom_in", &zoom_off));
+        assert!(strip_id_visible("aa", &zoom_off));
+        assert!(strip_id_visible("reader", &zoom_off));
+    }
 }

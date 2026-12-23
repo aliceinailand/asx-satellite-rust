@@ -137,7 +137,7 @@ pub fn ungroup_all_menu_item(gid: &str) -> gio::MenuItem {
 /// Build **Establish Group Tab** menu item with icon.
 pub fn establish_group_menu_item(id: &TabId) -> gio::MenuItem {
     let item = gio::MenuItem::new(
-        Some("Establish Group Tab"),
+        Some("Establish Group"),
         Some(&format!("win.tab-establish-group::{id}")),
     );
     item.set_icon(&gio::ThemedIcon::new("view-list-symbolic"));
@@ -312,7 +312,10 @@ pub fn menu(shell: &Shell, id: &TabId) -> gio::Menu {
             .find(|x| x.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(gid)))
             .is_some_and(|first| first.id == *id)
     });
-    if !t.is_pinned() && !t.private {
+    if crate::features::asx_safety::feature_on(shell, keys::FEATURE_TAB_GROUPS)
+        && !t.is_pinned()
+        && !t.private
+    {
         let item = gio::MenuItem::new(Some("Group…"), Some("win.group-modal-active"));
         item.set_icon(&gio::ThemedIcon::new("folder-new-symbolic"));
         place.append_item(&item);
@@ -532,6 +535,34 @@ pub fn after_half(pos: f64, extent: i32) -> bool {
     pos > extent as f64 / 2.0
 }
 
+/// Hit test for tab pills / rows. When `allow_into` (group label), the
+/// middle half snaps into the group — same idea as BrowserOS drop-on-title.
+pub fn tab_drop_hit(
+    pos: f64,
+    extent: i32,
+    allow_into: bool,
+) -> copper_shell_core::agents::groups::TabDropHit {
+    use copper_shell_core::agents::groups::TabDropHit;
+    if extent <= 0 {
+        return TabDropHit::After;
+    }
+    if !allow_into {
+        return if after_half(pos, extent) {
+            TabDropHit::After
+        } else {
+            TabDropHit::Before
+        };
+    }
+    let t = pos / f64::from(extent);
+    if t < 0.25 {
+        TabDropHit::Before
+    } else if t > 0.75 {
+        TabDropHit::After
+    } else {
+        TabDropHit::IntoLabel
+    }
+}
+
 /// Make `widget` a drag source for tab `id`. The column hears when a drag
 /// starts and ends (to open the Saved slot while Saved is empty).
 /// Payload is `asx-tab-v1:` JSON when the URL is movable (cross-window);
@@ -599,44 +630,73 @@ pub fn wire_drag_source(shell: &Shell, widget: &gtk::Widget, id: &TabId) {
 /// favourites and the row of tabs on top. (The column's rows drop through
 /// the column's own target, which shows where they will land.)
 pub fn wire_drag(shell: &Shell, widget: &gtk::Widget, id: &TabId, vertical: bool) {
-    wire_drag_source(shell, widget, id);
+    wire_drag_ex(shell, widget, id, vertical, None);
+}
 
+/// `into_group`: this widget is a group label (leader / chip). The middle
+/// of the drop snaps the tab into that group.
+pub fn wire_drag_ex(
+    shell: &Shell,
+    widget: &gtk::Widget,
+    id: &TabId,
+    vertical: bool,
+    into_group: Option<&str>,
+) {
+    wire_drag_source(shell, widget, id);
+    wire_drop_target(shell, widget, id, vertical, into_group);
+}
+
+fn clear_drop_classes(w: &gtk::Widget) {
+    w.remove_css_class("drop-before");
+    w.remove_css_class("drop-after");
+    w.remove_css_class("drop-into");
+}
+
+/// Drop target only (column leader rows already have a drag source).
+pub fn wire_drop_target(
+    shell: &Shell,
+    widget: &gtk::Widget,
+    id: &TabId,
+    vertical: bool,
+    into_group: Option<&str>,
+) {
+    use copper_shell_core::agents::groups::TabDropHit;
     let drop = gtk::DropTarget::new(glib::types::Type::STRING, gtk::gdk::DragAction::MOVE);
     let w = widget.downgrade();
+    let allow_into = into_group.is_some();
     drop.connect_motion(move |_, x, y| {
         if let Some(w) = w.upgrade() {
-            let after = if vertical {
-                after_half(y, w.height())
-            } else {
-                after_half(x, w.width())
-            };
-            w.remove_css_class(if after { "drop-before" } else { "drop-after" });
-            w.add_css_class(if after { "drop-after" } else { "drop-before" });
+            let pos = if vertical { y } else { x };
+            let extent = if vertical { w.height() } else { w.width() };
+            let hit = tab_drop_hit(pos, extent, allow_into);
+            clear_drop_classes(&w);
+            match hit {
+                TabDropHit::Before => w.add_css_class("drop-before"),
+                TabDropHit::After => w.add_css_class("drop-after"),
+                TabDropHit::IntoLabel => w.add_css_class("drop-into"),
+            }
         }
         gtk::gdk::DragAction::MOVE
     });
     let w = widget.downgrade();
     drop.connect_leave(move |_| {
         if let Some(w) = w.upgrade() {
-            w.remove_css_class("drop-before");
-            w.remove_css_class("drop-after");
+            clear_drop_classes(&w);
         }
     });
     let weak = shell.downgrade();
     let target = id.clone();
     let w = widget.downgrade();
+    let allow_into = into_group.is_some();
     drop.connect_drop(move |_, value, x, y| {
         let (Some(s), Ok(payload)) = (weak.upgrade(), value.get::<String>()) else {
             return false;
         };
         let Some(w) = w.upgrade() else { return false };
-        w.remove_css_class("drop-before");
-        w.remove_css_class("drop-after");
-        let after = if vertical {
-            after_half(y, w.height())
-        } else {
-            after_half(x, w.width())
-        };
+        clear_drop_classes(&w);
+        let pos = if vertical { y } else { x };
+        let extent = if vertical { w.height() } else { w.width() };
+        let hit = tab_drop_hit(pos, extent, allow_into);
         let local = |id: &TabId| s.browser().tab(id).is_some();
         match super::tab_transfer::resolve_drop(&payload, local) {
             super::tab_transfer::DropKind::Ignore => false,
@@ -657,7 +717,7 @@ pub fn wire_drag(shell: &Shell, widget: &gtk::Widget, id: &TabId, vertical: bool
             }
             super::tab_transfer::DropKind::Reorder(dragged) => {
                 let target = target.clone();
-                glib::idle_add_local_once(move || s.drop_tab(&dragged, &target, after));
+                glib::idle_add_local_once(move || s.drop_tab_at(&dragged, &target, hit));
                 true
             }
         }
@@ -893,6 +953,16 @@ mod tests {
     fn halves() {
         assert!(!super::after_half(10.0, 34));
         assert!(super::after_half(20.0, 34));
+    }
+
+    #[test]
+    fn tab_drop_hit_label_uses_middle_for_into() {
+        use copper_shell_core::agents::groups::TabDropHit;
+        assert_eq!(tab_drop_hit(10.0, 100, false), TabDropHit::Before);
+        assert_eq!(tab_drop_hit(80.0, 100, false), TabDropHit::After);
+        assert_eq!(tab_drop_hit(50.0, 100, true), TabDropHit::IntoLabel);
+        assert_eq!(tab_drop_hit(10.0, 100, true), TabDropHit::Before);
+        assert_eq!(tab_drop_hit(90.0, 100, true), TabDropHit::After);
     }
 
     #[test]

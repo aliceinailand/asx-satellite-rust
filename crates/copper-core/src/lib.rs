@@ -39,6 +39,7 @@
 
 pub mod addons;
 pub mod address;
+pub mod auto_group;
 pub mod agent;
 pub mod clear_urls;
 pub mod sso;

@@ -76,6 +76,18 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         "Tabs",
         "Vim-style tab keys (Alt+J/K next/prev, Alt+T new, Alt+X close)",
     ),
+    (
+        keys::FEATURE_TAB_GROUPS,
+        true,
+        "Tabs",
+        "Tab groups — Establish Group asks for a name; drag onto the group label to join, onto an ungrouped tab to leave (pinned and private stay out)",
+    ),
+    (
+        keys::FEATURE_AUTO_GROUP_BY_DOMAIN,
+        true,
+        "Tabs",
+        "Automatically group tabs by domain — same registrable domain (eTLD+1) in this container. Off: Do not automatically group tabs (existing auto groups stay)",
+    ),
     // ── Containers (whole-space / Form-scoped) ───────────────────────────
     (
         keys::FEATURE_REMEMBER_CONTAINERS,
@@ -149,7 +161,7 @@ pub const ALL: &[(&str, bool, &str, &str)] = &[
         keys::FEATURE_A11Y_HEADER_STRIP,
         true,
         "Accessibility",
-        "Header strip group (Aa | Zoom | Audio | Stop | CVD | contrast | motion | font). Off hides the whole strip. Per-icon toggles: Aa → Header strip icons.",
+        "Header accessibility strip (Aa + tools). Off hides the whole strip. Each icon has its own toggle on Accessibility — Reading Mode never hides Aa or the rest of the strip.",
     ),
     (
         keys::FEATURE_LARGE_TOUCH_TARGETS,
@@ -275,4 +287,33 @@ pub fn ensure_defaults(shell: &Shell) {
             s.set(keys::RESTORE_LOAD_N, 3.0);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_groups_flag_is_on_by_default_under_tabs() {
+        let row = ALL
+            .iter()
+            .find(|(k, _, _, _)| *k == keys::FEATURE_TAB_GROUPS)
+            .expect("features.tab_groups");
+        assert!(row.1);
+        assert_eq!(row.2, "Tabs");
+        assert!(row.3.contains("Establish Group"));
+        assert!(row.3.contains("group label"));
+    }
+
+    #[test]
+    fn auto_group_by_domain_flag_is_on_by_default_under_tabs() {
+        let row = ALL
+            .iter()
+            .find(|(k, _, _, _)| *k == keys::FEATURE_AUTO_GROUP_BY_DOMAIN)
+            .expect("features.auto_group_by_domain");
+        assert!(row.1);
+        assert_eq!(row.2, "Tabs");
+        assert!(row.3.contains("Automatically group tabs by domain"));
+        assert!(row.3.contains("Do not automatically group tabs"));
+    }
 }

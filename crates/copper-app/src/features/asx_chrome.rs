@@ -432,11 +432,12 @@ a.btn.asx-back:hover { filter: brightness(1.1); border-color: var(--accent); }
   width: 100%; height: 0.55rem; border-radius: 999px; overflow: hidden;
   accent-color: var(--accent);
 }
-button, .btn {
+button, .btn, a.btn {
   appearance: none; border: 1px solid var(--line); background: var(--bg);
   color: var(--fg); border-radius: 6px; padding: 0.4rem 0.85rem;
-  font: inherit; cursor: pointer;
+  font: inherit; cursor: pointer; text-decoration: none;
 }
+a.btn:hover { filter: brightness(1.08); border-color: var(--accent); }
 button.primary { background: var(--accent); color: #12141a; border-color: var(--accent); font-weight: 600; }
 button:hover { filter: brightness(1.08); }
 .row {
@@ -2778,10 +2779,18 @@ fn page_help() -> String {
   <li><kbd>Ctrl</kbd>+<kbd>−</kbd> / <kbd>Ctrl</kbd>+= zoom · <kbd>Ctrl</kbd>+0 reset · also on <code>asx://settings</code> and the Aa strip</li>
   <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> hard reload · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> inspector · <kbd>Ctrl</kbd>+, Settings</li>
 </ul>
+<h2>Tab groups</h2>
+<p>Nav folder icon or tab menu <strong>Group…</strong>. Toggle: <code>asx://settings/features</code> → Tab Groups (<code>features.tab_groups</code>).</p>
+<ul class="plain">
+  <li><strong>Establish Group</strong> opens a name field (this popup is kept on purpose). Confirm creates a group with a unique UUID. Every groupable tab in the <em>current container</em> sits under that label. Pinned and private tabs stay out. Satellite has no multi-select; BrowserOS groups selected tab ids — here the container's groupable tabs are the intended set.</li>
+  <li><strong>Auto-Group by domain:</strong> when a second tab in this container shares a registrable domain (eTLD+1; <code>mail.google.com</code> → Google), both sit under that label. Settings → Tabs → <strong>Automatically group tabs by domain</strong> (<code>features.auto_group_by_domain</code>, default on). Off: <strong>Do not automatically group tabs</strong> — existing auto groups stay. Pinned, <code>asx://</code>, <code>chrome://</code>, <code>about:</code>, <code>file://</code>, and <code>view-source:</code> never auto-group. Drag out of an auto group keeps the tab ungrouped until you re-group or navigate to a new domain. Manual names are not mutated.</li>
+  <li><strong>Drag and drop:</strong> drop a tab onto a grouped tab to join; drop onto an ungrouped tab to leave. Drop on the <em>group label</em> (leader pill, collapsed chip, or sidebar folder line) snaps the tab into that group. Pull before the leader (or below the last grouped row in the column) to take it out. Same tab-drag system as reorder — not a second drag stack.</li>
+  <li>Join as child, add/remove children, Make Group Parent, Move to Group, collapse chevron, Disband remain on the Group modal after a group exists.</li>
+</ul>
 <h2>Research</h2>
 <ul class="plain">
   <li>Star System <kbd>Ctrl</kbd>+<kbd>D</kbd> · Find in page · Summarize / Reason from page tools</li>
-  <li>Header strip: <strong>Aa</strong> (Accessibility Options) far left, then tools (Zoom±, Actual Size, Audio, Stop when Playing, CVD, contrast, motion, dyslexia font)</li>
+  <li>Header strip: <strong>Aa</strong> (Accessibility Options) far left, then tools (Reading Mode, Zoom±, Actual Size, Audio, Stop when Playing, CVD, contrast, motion, dyslexia font). Each icon maps to its own toggle — unchecking Reading Mode hides only Reading Mode.</li>
   <li>Foot starts at the scorpion; Stop/eject appears only while Read-to-Me is Playing</li>
 </ul>
 "#;
@@ -2793,6 +2802,16 @@ fn page_welcome(shell: &Shell) -> String {
     let seen = shell.settings().welcomed();
     // Blog: newest first, older posts at the bottom.
     let posts = [
+        (
+            "2026-12-23",
+            "Auto-Group by domain",
+            "Tabs from the same registrable domain in a container group themselves after the second tab. Settings → Tabs toggle <code>features.auto_group_by_domain</code> (default on). Face 0.8.153.",
+        ),
+        (
+            "2026-12-23",
+            "Establish Group names a label",
+            "Establish Group opens a name field. Groupable tabs in the container sit under that UUID-backed label. Feature toggle <code>features.tab_groups</code> on <a href=\"asx://settings/features\">Settings › Features</a>. Face 0.8.152.",
+        ),
         (
             "2026-12-16",
             "Eject Play-only · ASX Privacy/Terms",
@@ -3191,7 +3210,7 @@ fn page_changelog() -> String {
   <p class="lead">Menu retirement = old Settings-as-menu GTK surface → Construct <code>asx://settings</code> labeled rows. True dialogs kept: Edit Container + confirms only.</p>
   <ul class="plain">
     <li><strong>Done (0.8.128):</strong> Features / Fixes / Accessibility on Settings hub only; Stats strip Session · Hardware; Container Info → <code>asx://stats</code> + SVG domain chart; dark scroll strip + <code>a11y.page_scroll_strip</code>; <code>ui.tooltips</code> toggle (aria-labels unchanged).</li>
-    <li><strong>Still GTK / needs Construct home or confirm-only exception:</strong> tab right-click <code>PopoverMenu</code>; Edit Container dialog (allowed); complexity / group <code>MenuButton</code> popovers; Aa accessibility options dialog; Reader style menu; Import / password / agents / cloud / extensions focused GTK editors; VPN GuardWire/Proton prompts; crash consent; privacy clear confirms; Restart uses Settings Construct button (no extra confirm yet); legacy <code>PreferencesDialog</code> helpers for vault lists.</li>
+    <li><strong>Still GTK / needs Construct home or confirm-only exception:</strong> tab right-click <code>PopoverMenu</code>; Edit Container dialog (allowed); <strong>Establish Group name field</strong> (allowed — operator exception); other group actions still on the Group modal; complexity popovers; Aa accessibility options dialog; Reader style menu; Import / password / agents / cloud / extensions focused GTK editors; VPN GuardWire/Proton prompts; crash consent; privacy clear confirms; Restart uses Settings Construct button (no extra confirm yet); legacy <code>PreferencesDialog</code> helpers for vault lists.</li>
     <li><strong>Pending asks:</strong> rr1 Russian Roulette; sz1 ELF size write-up.</li>
   </ul>
   <p class="mono">Handoff store: <code>crates/copper-app/drafting/handoff.jsonl</code> (append JSONL lines; latest surfaces in Todo above).</p>
@@ -3433,6 +3452,18 @@ fn dirs_data() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_documents_establish_group_and_dnd() {
+        let help = page_help();
+        assert!(help.contains("Establish Group"));
+        assert!(help.contains("features.tab_groups"));
+        assert!(help.contains("Drag and drop"));
+        assert!(help.contains("group label"));
+        assert!(help.contains("Auto-Group by domain"));
+        assert!(help.contains("features.auto_group_by_domain"));
+        assert!(help.contains("Do not automatically group tabs"));
+    }
 
     #[test]
     fn chrome_pages_are_nonempty_html() {

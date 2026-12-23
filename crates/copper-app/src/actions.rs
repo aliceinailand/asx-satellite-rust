@@ -525,7 +525,7 @@ pub fn register_core(shell: &Shell) {
     register_action_with_id(
         shell,
         "tab-establish-group",
-        tab(copper_shell_core::agents::groups::establish),
+        tab(crate::features::asx_workspace::prompt_establish_group),
     );
     register_action_with_id(shell, "tab-add-to-group", |s, arg| {
         if let Some((tab, gid)) = arg.split_once('|') {

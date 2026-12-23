@@ -17,6 +17,7 @@
 //! `copper_mcp::transport` (its own two-thread runtime), the tools run on
 //! the UI main loop (`Mcp::serve`).
 
+pub mod auto_group;
 pub mod cli;
 pub mod crashes;
 pub mod groups;
