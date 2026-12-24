@@ -12,8 +12,8 @@
     ]
   },
   "published_utc": "2026-12-24T15:10:27Z",
-  "git_commit": null,
-  "git_commit_note": "Filled with the satellite asx-satellite commit SHA after that commit exists. Null until then.",
+  "git_commit": "a74f863fadb0df9b45c104619b23aebf938a82fb",
+  "git_commit_note": "Satellite branch asx-satellite commit that first published the pack files. This manifest field is filled after that commit.",
   "documents": {
     "charter": {
       "path": "ASXCAIC_v1.0.md",
