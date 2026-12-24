@@ -1,0 +1,40 @@
+{
+  "schema": "asxcaic.manifest.v1",
+  "package": "ASXCAIC",
+  "version": "1.0",
+  "status": "RATIFIED",
+  "ratification": {
+    "by": "Alice",
+    "date": "2026-12-24",
+    "brave_ai_confirmed": [
+      "2026-12-24T14:57:00Z",
+      "2026-12-24T14:59:00Z"
+    ]
+  },
+  "published_utc": "2026-12-24T15:10:27Z",
+  "git_commit": null,
+  "git_commit_note": "Filled with the satellite asx-satellite commit SHA after that commit exists. Null until then.",
+  "documents": {
+    "charter": {
+      "path": "ASXCAIC_v1.0.md",
+      "sha256": "f5c8c94f4265772b9f24beed931fc42d5bdd261364a48ad7d04fa61cf213914a",
+      "bytes": 7297
+    },
+    "spec": {
+      "path": "ASXCAIC_SPEC_v1.0.md",
+      "sha256": "7db965c1223b5ead2d626c21356e4bb0175199db2e0f5318dee570cb21a62a3b"
+    }
+  },
+  "gate4_ltl_monitor": "off",
+  "gate_status": "HOLD",
+  "record_tag": ["DISPUTED", "UNRESOLVED_PREDICATE"],
+  "clearance_granted": false,
+  "training_authorized": false,
+  "runtime_self_amendment": false,
+  "blockchain_anchor": null,
+  "serve": {
+    "satellite": "asx://constitution",
+    "pack": "constitution/",
+    "not_on": "semisonic 512MB API origin"
+  }
+}

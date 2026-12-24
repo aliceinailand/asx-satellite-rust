@@ -1,0 +1,11 @@
+{
+  "package": "ASXCAIC",
+  "version": "1.0",
+  "document": "ASXCAIC_v1.0.md",
+  "algorithm": "sha256",
+  "encoding": "utf-8",
+  "charter_sha256": "f5c8c94f4265772b9f24beed931fc42d5bdd261364a48ad7d04fa61cf213914a",
+  "charter_bytes": 7297,
+  "blockchain_anchor": null,
+  "note": "Digest is sha256sum of exact UTF-8 bytes of ASXCAIC_v1.0.md. No blockchain transaction is claimed."
+}

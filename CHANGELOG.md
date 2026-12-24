@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.158 — 2026-12-24
+
+- **`asx://constitution`:** pack-only ASXCAIC v1.0 public charter with links to spec, manifest, seal, and SHA-256. Gate 4 shown OFF. No blockchain anchor.
+
 ## ASX Satellite face 0.8.157 — 2026-12-24
 
 - **FMS New File:** sidebar **New File** is no longer a stub. Native picker seals `.pdf` / `.txt` / `.json` / `.csv` / `.zip` into the current container (`activity.jsonl` context `new_file`). Files section lists seals. Drag-drop ingest unchanged.
