@@ -490,6 +490,8 @@ impl Column {
         self.nav.widget.set_margin_start(0);
         self.nav.widget.set_halign(gtk::Align::Start);
         self.nav.widget.set_hexpand(true);
+        self.nav.tab_tools.set_halign(gtk::Align::Fill);
+        self.top_bar.set_halign(gtk::Align::Fill);
         self.foot.set_halign(gtk::Align::Fill);
         self.chips.set_hexpand(true);
         // Collapse on foot, right of Dashboard (reparent off the top strip).
@@ -511,6 +513,7 @@ impl Column {
     /// Collapsed icon strip: vertical stack inside the paned start child.
     pub fn apply_side_stack_chrome(&self) {
         self.top_bar.set_orientation(gtk::Orientation::Vertical);
+        self.top_bar.set_halign(gtk::Align::Fill);
         self.nav.widget.set_orientation(gtk::Orientation::Vertical);
         self.nav.tab_tools.set_orientation(gtk::Orientation::Vertical);
         self.foot.set_orientation(gtk::Orientation::Vertical);
@@ -524,11 +527,12 @@ impl Column {
         self.collapse_spacer.set_visible(false);
         self.collapse_spacer.set_hexpand(false);
         self.nav.widget.set_margin_start(0);
-        // Flush-left icons in the 48px strip (not centered with empty padding).
-        self.nav.widget.set_halign(gtk::Align::Start);
+        // BrowserOS compact rail: one centered icon column in the 48px strip.
+        self.nav.widget.set_halign(gtk::Align::Center);
         self.nav.widget.set_hexpand(false);
-        self.foot.set_halign(gtk::Align::Start);
+        self.foot.set_halign(gtk::Align::Center);
         self.chips.set_hexpand(false);
+        self.nav.tab_tools.set_halign(gtk::Align::Center);
         // Expand control at top of the collapsed icon strip.
         if let Some(parent) = self.collapse_btn.parent() {
             if parent != self.top_bar {
@@ -543,7 +547,7 @@ impl Column {
         } else {
             self.top_bar.prepend(&self.collapse_btn);
         }
-        self.collapse_btn.set_halign(gtk::Align::Start);
+        self.collapse_btn.set_halign(gtk::Align::Center);
         self.collapse_btn.set_visible(self.collapse_allowed.get() || self.collapsed.get());
     }
 
@@ -1574,7 +1578,7 @@ fn pin_letter(t: &TabView) -> String {
 }
 
 /// Split row: **New Container** | **New Tab** | **New File** — one row.
-/// Between Saved and Today. New File is a stub for the FMS phase.
+/// Between Saved and Today. New File opens an FMS seal picker.
 fn new_tab_row(shell: &Shell) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     root.add_css_class("new-tab-row");
@@ -1664,7 +1668,7 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     });
     tab.add_controller(t_keys);
 
-    // New File — right of New Tab. Stub until FMS New File lands.
+    // New File — right of New Tab. Seals a whitelist file into this container.
     let file = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
     file.add_css_class("copper-row");
     file.add_css_class("new-file-cell");
@@ -1679,8 +1683,31 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     f_label.set_xalign(0.0);
     f_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     file.append(&f_label);
-    file.set_tooltip_text(Some("New File"));
+    file.set_tooltip_text(Some(
+        "New File — seal .pdf / .txt / .json / .csv / .zip into this container (FMS)",
+    ));
     file.update_property(&[gtk::accessible::Property::Label("New File")]);
+    let weak = shell.downgrade();
+    let f_click = gtk::GestureClick::new();
+    f_click.connect_released(move |_, _, _, _| {
+        if let Some(s) = weak.upgrade() {
+            crate::features::fms_ui::prompt_new_file(&s);
+        }
+    });
+    file.add_controller(f_click);
+    let weak = shell.downgrade();
+    let f_keys = gtk::EventControllerKey::new();
+    f_keys.connect_key_pressed(move |_, key, _, _| {
+        use gtk::gdk::Key;
+        if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
+            if let Some(s) = weak.upgrade() {
+                crate::features::fms_ui::prompt_new_file(&s);
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    file.add_controller(f_keys);
 
     root.append(&container);
     root.append(&tab);

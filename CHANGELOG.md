@@ -10,6 +10,18 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.157 — 2026-12-24
+
+- **FMS New File:** sidebar **New File** is no longer a stub. Native picker seals `.pdf` / `.txt` / `.json` / `.csv` / `.zip` into the current container (`activity.jsonl` context `new_file`). Files section lists seals. Drag-drop ingest unchanged.
+
+## ASX Satellite face 0.8.156 — 2026-12-23
+
+- **Collapsed icon rail:** BrowserOS compact-tabs pattern — 48px panel, 40px hit targets, 20px glyphs, all centered on one vertical axis (not flush-left nav vs centered chips).
+
+## ASX Satellite face 0.8.155 — 2026-12-23
+
+- **Force dark (ASX theme):** Accessibility overlay injects universe-purple glass (`#3C2446` / `#4A179E` / `#7E27ED`) into every WebKit page. Skips pages already dark. No `filter: invert(1)`. Default off.
+
 ## ASX Satellite face 0.8.154 — 2026-12-23
 
 - **Ignore Auto-Grouping Patterns:** Settings → Tabs blacklist (`autogroup.ignore_domains`). Exact domain, `*.example.com`, scheme prefix, or `host:port`. Not regex; whitelist not yet.

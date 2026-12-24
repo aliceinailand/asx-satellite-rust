@@ -1,0 +1,3 @@
+# Single workspace target tree for all local/agent builds (see scripts/asx_satellite_clean_build_cache.sh).
+[build]
+target-dir = "target"

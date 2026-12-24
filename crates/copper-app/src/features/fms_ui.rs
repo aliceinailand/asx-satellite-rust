@@ -5,8 +5,12 @@
 //! panel — not denotation badges on the container name chip itself.
 
 use crate::features::fms;
+use crate::shell::{GtkShell, Shell};
 use gtk4 as gtk;
+use gtk4::gio;
+use gtk4::glib;
 use gtk4::prelude::*;
+use std::path::Path;
 
 /// Files section under the container home (sidebar).
 pub fn container_files_section(space_id: &str) -> gtk::Widget {
@@ -42,4 +46,90 @@ pub fn container_files_section(space_id: &str) -> gtk::Widget {
         }
     }
     box_.upcast()
+}
+
+/// New File: native picker → FMS seal on the current container.
+pub fn prompt_new_file(shell: &Shell) {
+    if crate::features::asx_container_lock::refuse_current(shell, "seal files into it") {
+        return;
+    }
+    let dialog = gtk::FileDialog::new();
+    dialog.set_title("New File — seal into this container");
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("FMS files (pdf, txt, json, csv, zip)"));
+    filter.add_suffix("pdf");
+    filter.add_suffix("txt");
+    filter.add_suffix("json");
+    filter.add_suffix("csv");
+    filter.add_suffix("zip");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    dialog.set_filters(Some(&filters));
+    dialog.set_default_filter(Some(&filter));
+    let weak = shell.downgrade();
+    dialog.open(Some(shell.window()), gio::Cancellable::NONE, move |r| {
+        let (Some(s), Ok(f)) = (weak.upgrade(), r) else {
+            return;
+        };
+        let Some(path) = f.path() else { return };
+        ingest_path(&s, &path, "new_file");
+    });
+}
+
+/// Seal `path` into the current container's FMS library.
+pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
+    if crate::features::asx_container_lock::refuse_current(shell, "seal files into it") {
+        return;
+    }
+    if !crate::features::dnd::is_fms_whitelisted(path) {
+        shell.toast("FMS accepts .pdf, .txt, .json, .csv, .zip");
+        return;
+    }
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let path = path.to_path_buf();
+    let space_id = shell.browser().current_space_id().to_string();
+    let context = context.to_string();
+    let weak = shell.downgrade();
+    glib::spawn_future_local(async move {
+        let root = match crate::features::fms::default_fms_root() {
+            Ok(root) => root,
+            Err(e) => {
+                tracing::warn!("FMS root unavailable: {e}");
+                return;
+            }
+        };
+        match crate::features::fms::fms_ingest_for_space(
+            &root,
+            &path.to_string_lossy(),
+            None,
+            &context,
+            Some(&space_id),
+        )
+        .await
+        {
+            Ok(status) if status == "accepted" => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast(&format!("Added to FMS: {filename}"));
+                    s.ui().refresh(&s, &crate::window::Refresh::spaces());
+                }
+            }
+            Ok(status) if status == "rejected_duplicate" => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast("Duplicate rejected: already in FMS");
+                }
+            }
+            Ok(other) => {
+                tracing::debug!("FMS ingest status={other}");
+            }
+            Err(e) => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast(&format!("FMS ingest failed: {e}"));
+                }
+            }
+        }
+    });
 }

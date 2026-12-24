@@ -104,7 +104,7 @@ fn hub(shell: &Shell) -> String {
     // this hub — About strip, Games chrome, Stats (Session · Hardware).
     let extras: Vec<(&str, &str, &str)> = vec![
         ("accounts", "Accounts", "Local user accounts on this machine"),
-        ("accessibility", "Accessibility", "Accessibility Menu — Aa, strip, scroll"),
+        ("accessibility", "Accessibility", "Aa strip, Force dark (ASX theme), scroll"),
         ("agents", "Agents", "Agent bridge helpers"),
         ("appearance", "Appearance", "Theme, look, zoom"),
         ("cloud", "Cloud", "Optional cloud helpers"),
@@ -1046,6 +1046,10 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
         }
         "openA11yAdvanced" => {
             crate::features::asx_a11y::present_advanced_dialog(shell);
+            true
+        }
+        "a11yForceDark" => {
+            crate::features::asx_a11y::force_dark_message(shell, body);
             true
         }
         "setString" => {

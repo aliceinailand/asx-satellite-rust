@@ -14,7 +14,8 @@ use crate::features::ui;
 use crate::shell::{GtkShell, Shell};
 use copper_core::TabId;
 use copper_engine::{
-    Frames, PageView, StyleLevel, StyleSheetId, UserStyleSheet, WeakPage, World,
+    Frames, InjectionTime, PageView, ScriptId, StyleLevel, StyleSheetId, UserScript,
+    UserStyleSheet, WeakPage, World,
 };
 use copper_engine_webkitgtk::WebKitPage;
 use gtk4 as gtk;
@@ -29,6 +30,163 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const FILE: &str = "accessibility.json";
+
+/// Class JS adds only after the skip-if-dark heuristic; CSS is gated on it.
+const FORCE_DARK_CLASS: &str = "asx-force-dark";
+
+/// Universe-purple glass (style-guide / ASX Satellite). No `filter: invert`.
+const FORCE_DARK_CSS: &str = r#"
+html.asx-force-dark {
+  --asx-fd-canvas: #3C2446;
+  --asx-fd-panel: #4A179E;
+  --asx-fd-accent: #7E27ED;
+  color-scheme: dark !important;
+  background-color: #3C2446 !important;
+  background-image: none !important;
+  color: #F2F2EF !important;
+}
+html.asx-force-dark body {
+  background-color: rgba(60, 36, 70, 0.94) !important;
+  color: #F2F2EF !important;
+}
+html.asx-force-dark :where(p, li, h1, h2, h3, h4, h5, h6, span, label, td, th, dt, dd) {
+  color: #F2F2EF;
+}
+html.asx-force-dark a { color: #A78BFA !important; }
+html.asx-force-dark a:visited { color: #c4b5fd !important; }
+html.asx-force-dark :where(
+  header, nav, aside, footer,
+  [role="dialog"], [role="menu"], [role="navigation"],
+  [class*="modal"], [class*="card"], [class*="panel"],
+  [class*="popover"], [class*="dropdown"]
+) {
+  background-color: rgba(74, 23, 158, 0.32) !important;
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  border-color: rgba(126, 39, 237, 0.45) !important;
+  color: #F2F2EF !important;
+}
+html.asx-force-dark :where(input, textarea, select, button, [role="button"]) {
+  background-color: rgba(60, 36, 70, 0.78) !important;
+  color: #F2F2EF !important;
+  border-color: rgba(126, 39, 237, 0.5) !important;
+}
+html.asx-force-dark :where(img, video, picture, canvas, svg, embed, object) {
+  filter: none !important;
+  isolation: isolate;
+  background-color: transparent !important;
+  mix-blend-mode: normal !important;
+}
+html.asx-force-dark ::selection {
+  background: #7E27ED !important;
+  color: #F2F2EF !important;
+}
+"#;
+
+/// Clear overlay: drop class and any per-element tweaks we wrote.
+const FORCE_DARK_CLEAR_JS: &str = r#"(function(){
+  var html=document.documentElement;
+  if(!html) return;
+  html.classList.remove('asx-force-dark');
+  html.removeAttribute('data-asx-force-dark');
+  try{
+    document.querySelectorAll('[data-asx-fd]').forEach(function(el){
+      el.style.removeProperty('background-color');
+      el.style.removeProperty('color');
+      el.removeAttribute('data-asx-fd');
+    });
+  }catch(_){}
+})();"#;
+
+/// Skip-if-dark then add `html.asx-force-dark`. Darkens light computed backgrounds
+/// without `filter:invert(1)`. Protects media.
+const FORCE_DARK_APPLY_JS: &str = r#"(function(){
+  var CLASS='asx-force-dark';
+  function parseRgb(s){
+    if(!s || s==='transparent' || s==='none') return null;
+    var m=String(s).match(/rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)/i);
+    if(!m) return null;
+    return {r:+m[1],g:+m[2],b:+m[3],a:m[4]==null?1:+m[4]};
+  }
+  function luminance(c){
+    function lin(v){ v/=255; return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4); }
+    return 0.2126*lin(c.r)+0.7152*lin(c.g)+0.0722*lin(c.b);
+  }
+  function isMedia(el){
+    if(!el||!el.tagName) return false;
+    return /^(IMG|VIDEO|PICTURE|CANVAS|SVG|EMBED|OBJECT)$/.test(el.tagName);
+  }
+  function alreadyDark(){
+    var html=document.documentElement;
+    var body=document.body;
+    if(!html) return false;
+    var cls=(html.className||'')+' '+((body&&body.className)||'');
+    if(/\b(dark|theme-dark|night|dark-mode)\b/i.test(cls)) return true;
+    var theme=(html.getAttribute('data-theme')||html.getAttribute('data-color-mode')||html.getAttribute('data-bs-theme')||html.getAttribute('data-color-scheme')||'').toLowerCase();
+    if(theme==='dark'||theme==='night') return true;
+    var scheme='';
+    try{ scheme=((getComputedStyle(html).colorScheme)||(body?getComputedStyle(body).colorScheme:'')||'').toLowerCase(); }catch(_){}
+    if(/\bdark\b/.test(scheme) && !/\blight\b/.test(scheme)) return true;
+    function bgOf(el){
+      if(!el) return null;
+      try{ return parseRgb(getComputedStyle(el).backgroundColor); }catch(_){ return null; }
+    }
+    var hb=bgOf(html), bb=bgOf(body);
+    var solid=(hb && hb.a>0.4)?hb:(bb && bb.a>0.4)?bb:(hb||bb);
+    if(solid && solid.a>0.4 && luminance(solid)<0.35) return true;
+    var prefersDark=false;
+    try{ prefersDark=window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches; }catch(_){}
+    if(prefersDark){
+      if(solid && solid.a>0.4 && luminance(solid)<0.45) return true;
+      var color=null;
+      try{ color=parseRgb(getComputedStyle(body||html).color); }catch(_){}
+      if(color && luminance(color)>0.62 && (!solid || solid.a<0.15)) return true;
+    }
+    return false;
+  }
+  function protectMedia(root){
+    try{
+      root.querySelectorAll('img,video,picture,canvas,svg,embed,object').forEach(function(el){
+        el.style.setProperty('filter','none','important');
+        el.style.setProperty('background-color','transparent','important');
+        el.style.isolation='isolate';
+      });
+    }catch(_){}
+  }
+  function darkenLightBackgrounds(root){
+    if(!root) return;
+    var n, count=0;
+    var walker;
+    try{ walker=document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT); }catch(_){ return; }
+    while((n=walker.nextNode()) && count<3500){
+      if(isMedia(n)){
+        n.style.setProperty('filter','none','important');
+        n.style.setProperty('background-color','transparent','important');
+        n.style.isolation='isolate';
+        continue;
+      }
+      var cs, bg;
+      try{ cs=getComputedStyle(n); bg=parseRgb(cs.backgroundColor); }catch(_){ continue; }
+      if(bg && bg.a>0.08 && luminance(bg)>0.55){
+        n.style.setProperty('background-color','rgba(60, 36, 70, 0.92)','important');
+        n.style.setProperty('color','#F2F2EF','important');
+        n.setAttribute('data-asx-fd','1');
+        count++;
+      }
+    }
+  }
+  var html=document.documentElement;
+  if(!html) return;
+  html.classList.remove(CLASS);
+  html.removeAttribute('data-asx-force-dark');
+  if(alreadyDark()) return;
+  html.classList.add(CLASS);
+  html.setAttribute('data-asx-force-dark','1');
+  if(document.body){
+    protectMedia(document);
+    darkenLightBackgrounds(document.body);
+  }
+})();"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -371,6 +529,13 @@ impl A11yState {
             || self.announce_tab_changes
     }
 
+    /// Overlay CSS is injected, but the class is added only if the page is not already dark.
+    fn wants_force_dark_overlay(&self) -> bool {
+        self.force_dark
+            && self.color_filter == ColorFilter::None
+            && self.effective_high_contrast() == HighContrastMode::Off
+    }
+
     fn build_css(&self) -> String {
         let mut rules = String::new();
         // Optional bundled fonts (XDG data) as data: URLs — not in the ELF.
@@ -433,12 +598,7 @@ impl A11yState {
             if hc != HighContrastMode::Off {
                 rules.push_str(hc.css());
             } else if self.force_dark {
-                rules.push_str(
-                    "html { background-color: #111 !important; filter: invert(1) hue-rotate(180deg) !important; }\n\
-                     img, video, picture, canvas, svg, embed, object, iframe, [style*=\"background-image\"] {\n\
-                       filter: invert(1) hue-rotate(180deg) !important;\n\
-                     }\n",
-                );
+                rules.push_str(FORCE_DARK_CSS);
             }
         }
         if self.reduce_motion {
@@ -561,6 +721,7 @@ struct StripWidgets {
 thread_local! {
     static STATE: RefCell<A11yState> = RefCell::new(A11yState::default());
     static SHEETS: RefCell<HashMap<String, StyleSheetId>> = RefCell::new(HashMap::new());
+    static FORCE_DARK_SCRIPTS: RefCell<HashMap<String, ScriptId>> = RefCell::new(HashMap::new());
     static BUTTONS: RefCell<Vec<glib::WeakRef<gtk::Button>>> = const { RefCell::new(Vec::new()) };
     static STRIP: RefCell<Option<StripWidgets>> = const { RefCell::new(None) };
     static SAVE_GEN: Cell<u64> = const { Cell::new(0) };
@@ -852,7 +1013,7 @@ pub fn accessibility_menu_construct_body(
         show_contrast = strip_chrome_bool_row(
             "show_contrast",
             "Dark / high contrast",
-            "Cycle contrast modes on the strip",
+            "Cycle: Force dark (ASX theme) → high contrast → off",
             strip.show_contrast,
         ),
         show_motion = strip_chrome_bool_row(
@@ -868,6 +1029,14 @@ pub fn accessibility_menu_construct_body(
             strip.show_font,
         ),
     );
+    let force_dark_on = with_state(|s| s.force_dark);
+    let force_dark_row = format!(
+        r#"<label class="settings-toggle">
+  <input type="checkbox" onchange="asx('a11yForceDark',{{on:this.checked}})" {checked} />
+  <span><strong>Force dark (ASX theme)</strong><br/><span class="mono" style="opacity:0.8">Universe-purple glass (#3C2446 / #4A179E / #7E27ED) on light pages. Skips pages already dark. Media is not inverted. Toggle also lives on the Aa contrast cycle. Default off.</span></span>
+</label>"#,
+        checked = if force_dark_on { "checked" } else { "" },
+    );
     let customize = strip_customize_construct_html(shell);
     format!(
         r##"
@@ -880,6 +1049,7 @@ pub fn accessibility_menu_construct_body(
   <a href="#sec-customize">Customize strip</a>
   <a href="#sec-scroll">Page scroll strip</a>
   <a href="#sec-touch">Large touch</a>
+  <a href="#sec-force-dark">Force dark (ASX theme)</a>
   <a href="#sec-advanced">Text &amp; display</a>
 </nav>
 
@@ -916,6 +1086,12 @@ pub fn accessibility_menu_construct_body(
   {touch}
 </div>
 
+<div class="card" id="sec-force-dark">
+  <h2>Force dark (ASX theme)</h2>
+  <p class="lead">WebKit user stylesheet + page JS on every frame. Not CSS invert. Pages that are already dark (luminance, <code>prefers-color-scheme</code>, <code>color-scheme</code>, <code>html.dark</code>, <code>data-theme=dark</code>) are left alone.</p>
+  {force_dark}
+</div>
+
 <div class="card" id="sec-advanced">
   <h2>Text &amp; display (advanced)</h2>
   <p class="lead">Sliders and deep options — same matrix as before, in a focused window.</p>
@@ -938,7 +1114,20 @@ pub fn accessibility_menu_construct_body(
         scroll_strip = scroll_strip_row,
         tooltips = tooltips_row,
         touch = large_touch_row,
+        force_dark = force_dark_row,
     )
+}
+
+/// Construct toggle for `force_dark` (`a11yForceDark` message).
+pub fn force_dark_message(shell: &Shell, body: &serde_json::Value) -> bool {
+    let on = body.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+    update_state(|st| st.force_dark = on, shell);
+    shell.toast(if on {
+        "Force dark (ASX theme) on"
+    } else {
+        "Force dark off"
+    });
+    true
 }
 
 /// `accessibility.json` strip chrome toggles from Construct (`a11yStrip` message).
@@ -1166,6 +1355,41 @@ fn apply_css(state: &A11yState, page: &impl PageView) {
     });
 }
 
+fn force_dark_page_js(want: bool) -> &'static str {
+    if want {
+        FORCE_DARK_APPLY_JS
+    } else {
+        FORCE_DARK_CLEAR_JS
+    }
+}
+
+fn inject_force_dark(state: &A11yState, page: &WebKitPage) {
+    let want = state.wants_force_dark_overlay();
+    let page_key = format!("{}", page.page_id());
+    FORCE_DARK_SCRIPTS.with(|m| {
+        if let Some(sid) = m.borrow_mut().remove(&page_key) {
+            let _ = page.remove_user_script(sid);
+        }
+    });
+    let js = force_dark_page_js(want);
+    if want {
+        let script = UserScript::new(js)
+            .at(InjectionTime::DocumentEnd)
+            .frames(Frames::All)
+            .world(World::Page);
+        let sid = page.add_user_script(&script);
+        FORCE_DARK_SCRIPTS.with(|m| {
+            m.borrow_mut().insert(page_key, sid);
+        });
+    }
+    let weak = page.downgrade();
+    let js = js.to_string();
+    glib::spawn_future_local(async move {
+        let Some(page) = weak.upgrade() else { return };
+        let _ = page.eval(&js, &World::Page).await;
+    });
+}
+
 fn inject_page_js(state: &A11yState, page: &WebKitPage) {
     let matrix = state.color_matrix();
     let want_cvd = state.color_filter != ColorFilter::None;
@@ -1173,6 +1397,7 @@ fn inject_page_js(state: &A11yState, page: &WebKitPage) {
     let want_focus = state.focus_not_obscured;
     let want_aria = state.force_aria;
     let want_announce = state.announce_tab_changes;
+    inject_force_dark(state, page);
 
     let mut js = String::from(
         r#"(function(){
@@ -1764,8 +1989,8 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
     ));
     display.add(&settings_ui::switch(
         shell,
-        "Force dark mode",
-        "CSS invert (may stack with Dark Mode)",
+        "Force dark (ASX theme)",
+        "Universe-purple glass on light pages. Skips pages already dark. Not invert.",
         with_state(|s| s.force_dark),
         |s, on| update_state(|st| st.force_dark = on, s),
     ));
@@ -2028,7 +2253,7 @@ pub fn cycle_contrast(shell: &Shell) {
     let label = with_state(|s| {
         let hc = s.effective_high_contrast() != HighContrastMode::Off;
         if !s.force_dark && !hc {
-            "Dark"
+            "Force dark (ASX theme)"
         } else if s.force_dark && !hc {
             "High contrast (White on black)"
         } else {
@@ -2460,5 +2685,52 @@ mod strip_chrome_tests {
         assert!(!strip_id_visible("zoom_in", &zoom_off));
         assert!(strip_id_visible("aa", &zoom_off));
         assert!(strip_id_visible("reader", &zoom_off));
+    }
+}
+
+#[cfg(test)]
+mod force_dark_tests {
+    use super::*;
+
+    #[test]
+    fn force_dark_false_by_default() {
+        let s = A11yState::default();
+        assert!(!s.force_dark);
+        assert!(!s.wants_force_dark_overlay());
+        assert!(!s.build_css().contains("invert(1)"));
+        assert!(!s.build_css().contains("#3C2446"));
+    }
+
+    #[test]
+    fn force_dark_css_uses_asx_palette_not_invert() {
+        let mut s = A11yState::default();
+        s.force_dark = true;
+        let css = s.build_css();
+        assert!(css.contains("#3C2446"), "canvas {css}");
+        assert!(css.contains("#4A179E") || css.contains("74, 23, 158"), "brand {css}");
+        assert!(css.contains("#7E27ED"), "accent {css}");
+        assert!(css.contains("#A78BFA"));
+        assert!(css.contains("#c4b5fd"));
+        assert!(css.contains("html.asx-force-dark"));
+        assert!(css.contains("color-scheme: dark"));
+        assert!(!css.contains("invert(1)"));
+        assert!(!css.contains("#121212"));
+        assert!(!css.contains("#111"));
+        assert!(FORCE_DARK_CSS.contains("isolation: isolate"));
+        assert!(FORCE_DARK_CLASS == "asx-force-dark");
+    }
+
+    #[test]
+    fn force_dark_js_skip_if_dark_heuristic() {
+        let apply = force_dark_page_js(true);
+        assert!(apply.contains("asx-force-dark"));
+        assert!(apply.contains("alreadyDark"));
+        assert!(apply.contains("prefers-color-scheme"));
+        assert!(apply.contains("color-scheme") || apply.contains("colorScheme"));
+        assert!(apply.contains("data-theme"));
+        assert!(apply.contains("luminance"));
+        assert!(!apply.contains("invert(1)"));
+        let clear = force_dark_page_js(false);
+        assert!(clear.contains("classList.remove('asx-force-dark')"));
     }
 }

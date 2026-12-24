@@ -179,8 +179,9 @@ window.copper { background: transparent; }
 /* Collapsed: generic tab glyph; site favicon hidden. */
 .copper-column.sidebar-collapsed .tab-icon-generic {
   opacity: 1;
-  min-width: 16px;
-  max-width: 16px;
+  min-width: 20px;
+  max-width: 20px;
+  min-height: 20px;
 }
 .copper-column.sidebar-collapsed .tab-icon-site {
   opacity: 0;
@@ -209,12 +210,13 @@ window.copper { background: transparent; }
 }
 .copper-column.sidebar-collapsed .copper-row,
 .copper-column.sidebar-collapsed .folder-head.tab-chip {
-  min-height: 32px;
+  min-height: 40px;
+  max-height: 40px;
   max-width: 40px;
-  min-width: 32px;
+  min-width: 40px;
   margin-left: auto;
   margin-right: auto;
-  padding: 2px;
+  padding: 0;
   border-radius: 8px;
   justify-content: center;
 }
@@ -226,9 +228,14 @@ window.copper { background: transparent; }
 }
 .copper-column.sidebar-collapsed .copper-row .favicon,
 .copper-column.sidebar-collapsed .copper-row.tab-chip .mark,
-.copper-column.sidebar-collapsed .copper-row > .mark {
+.copper-column.sidebar-collapsed .copper-row > .mark,
+.copper-column.sidebar-collapsed .nav button image,
+.copper-column.sidebar-collapsed .foot-button image,
+.copper-column.sidebar-collapsed .space-chip image {
   margin-left: auto;
   margin-right: auto;
+  min-width: 20px;
+  min-height: 20px;
 }
 .copper-column.sidebar-collapsed .group-chevron,
 .copper-column.sidebar-collapsed .group-parent-mark,
@@ -240,21 +247,29 @@ window.copper { background: transparent; }
   margin: 0;
 }
 .copper-column.sidebar-collapsed .column-collapse {
-  margin: 4px 0 6px 0;
+  margin: 4px auto 6px auto;
   min-width: 40px;
+  max-width: 40px;
   min-height: 40px;
-  padding: 4px;
-  -gtk-icon-size: large;
+  max-height: 40px;
+  padding: 0;
+  -gtk-icon-size: 20px;
 }
 .copper-column.sidebar-collapsed .column-collapse image {
-  min-width: 22px;
-  min-height: 22px;
+  min-width: 20px;
+  min-height: 20px;
 }
 .copper-column.sidebar-collapsed .nav button,
 .copper-column.sidebar-collapsed .foot-button,
-.copper-column.sidebar-collapsed .space-chip {
-  min-width: 32px;
-  min-height: 32px;
+.copper-column.sidebar-collapsed .space-chip,
+.copper-column.sidebar-collapsed .nav-tab-tools button {
+  min-width: 40px;
+  max-width: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 0;
 }
 /* One icon per row in the mini bar (nav, tools, containers). */
 .copper-column.sidebar-collapsed .nav,

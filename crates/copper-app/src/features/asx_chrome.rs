@@ -2490,7 +2490,7 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
         ),
         (
             "Settings › Accessibility".into(),
-            "Aa strip + scroll strip".into(),
+            "Aa strip, Force dark (ASX theme), scroll".into(),
             "asx://settings/accessibility".into(),
         ),
         (
@@ -2753,7 +2753,7 @@ fn page_help() -> String {
   <li><code>asx://stats</code> — Home (Alt+Home): Session · Hardware · live container stats</li>
   <li><code>asx://settings/fixes</code> (alias <code>asx://fixes</code>) — live-session remedies</li>
   <li><code>asx://settings/features</code> (alias <code>asx://features</code> / <code>asx://flags</code>) — feature toggles</li>
-  <li><code>asx://settings/accessibility</code> — Aa strip + scroll strip prefs</li>
+  <li><code>asx://settings/accessibility</code> — Aa strip, Force dark (ASX theme), scroll strip</li>
   <li><code>asx://settings/vps</code> (alias <code>asx://vps</code>) — container VPS / VPN on one page</li>
   <li><code>asx://settings</code> — all preference toggles</li>
   <li><code>asx://tools</code> — utilities card grid (Open vs Coming)</li>
@@ -2791,6 +2791,7 @@ fn page_help() -> String {
 <ul class="plain">
   <li>Star System <kbd>Ctrl</kbd>+<kbd>D</kbd> · Find in page · Summarize / Reason from page tools</li>
   <li>Header strip: <strong>Aa</strong> (Accessibility Options) far left, then tools (Reading Mode, Zoom±, Actual Size, Audio, Stop when Playing, CVD, contrast, motion, dyslexia font). Each icon maps to its own toggle — unchecking Reading Mode hides only Reading Mode.</li>
+  <li><strong>Force dark (ASX theme):</strong> Settings › Accessibility + Aa contrast cycle. User stylesheet (User, all frames) gated on <code>html.asx-force-dark</code>; page JS in World::Page skips already-dark sites (luminance / <code>prefers-color-scheme</code> / <code>color-scheme</code> / <code>html.dark</code> / <code>data-theme=dark</code>). Universe-purple glass (#3C2446, #4A179E, #7E27ED) — not invert, not #121212. Default off. Face 0.8.155.</li>
   <li>Foot starts at the scorpion; Stop/eject appears only while Read-to-Me is Playing</li>
 </ul>
 "#;
@@ -2802,6 +2803,11 @@ fn page_welcome(shell: &Shell) -> String {
     let seen = shell.settings().welcomed();
     // Blog: newest first, older posts at the bottom.
     let posts = [
+        (
+            "2026-12-23",
+            "Force dark (ASX theme)",
+            "Accessibility force-dark uses universe-purple glass on every WebKit page, skips sites already dark, and never <code>filter:invert(1)</code>. Settings › Accessibility. Face 0.8.155.",
+        ),
         (
             "2026-12-23",
             "Ignore Auto-Grouping Patterns",
