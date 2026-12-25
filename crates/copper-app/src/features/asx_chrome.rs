@@ -10,6 +10,8 @@
 //! `asx://quick-links` — directory of asx:// routes (Open + Copy).
 //! `asx://constitution` — ASXCAIC pack-only charter.
 //! `asx://disclaimer` — pack-only companion to constitution Section VIII.
+//! `asx://fms/{container-id}` — File Memory System page for that container
+//! (alias `asx://container/{id}/fms`). Not a modal.
 //!
 //! Also accepts bare `asx:fixes` (normalized to `asx://fixes`).
 //! Nav Home / Alt+Home opens `asx://stats`.
@@ -246,6 +248,18 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             let page = body.get("page").and_then(|v| v.as_str());
             crate::features::asx_settings_chrome::open(&shell, page);
         }
+        "fmsNewFile" => {
+            let space_id = body
+                .get("spaceId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let space_id = if space_id.is_empty() {
+                shell.browser().current_space_id().to_string()
+            } else {
+                space_id.to_string()
+            };
+            crate::features::fms_ui::prompt_new_file_for_space(shell, &space_id);
+        }
         other => {
             let _ = crate::features::asx_settings_chrome::on_message(&shell, other, body);
         }
@@ -334,9 +348,19 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "hardware" => page_stats_family(&shell, "hardware"),
         "constitution" | "asxcaic" => crate::features::asx_constitution::page(&path),
         "disclaimer" => crate::features::asx_disclaimer::page(&path),
+        "fms" => crate::features::asx_fms::page(&shell, uri),
+        "container" => {
+            if crate::features::asx_fms::parse_fms_route(uri).is_some() {
+                crate::features::asx_fms::page(&shell, uri)
+            } else {
+                return Err(format!(
+                    "nothing at asx://container/{path} — FMS is asx://container/{{id}}/fms or asx://fms/{{id}}"
+                ));
+            }
+        }
         other => {
             return Err(format!(
-                "nothing at asx://{other} — try dashboard, quick-links, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version, constitution, disclaimer"
+                "nothing at asx://{other} — try dashboard, quick-links, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version, constitution, disclaimer, fms/{{container-id}}"
             ));
         }
     };
@@ -2239,6 +2263,7 @@ fn page_dashboard_static() -> String {
     <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
     <li><a href="asx://constitution"><code>asx://constitution</code></a> — ASXCAIC charter (pack-only)</li>
     <li><a href="asx://disclaimer"><code>asx://disclaimer</code></a> — Disclaimer &amp; Safety Contract (pack-only)</li>
+    <li><code>asx://fms/{container-id}</code> — FMS page for that container (alias <code>asx://container/{id}/fms</code>; not a modal)</li>
   </ul>
 </div>
 "#;
@@ -2522,6 +2547,14 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "Safety contract companion (pack-only)".into(),
             "asx://disclaimer".into(),
         ),
+        {
+            let sid = shell.browser().current_space_id().to_string();
+            (
+                "FMS (this container)".into(),
+                "File Memory System page for the current container — not a modal".into(),
+                crate::features::asx_fms::fms_url_for_space(&sid),
+            )
+        },
         (
             "About › Changelog".into(),
             "Face notes".into(),
@@ -2792,6 +2825,7 @@ fn page_help() -> String {
   <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Version · Welcome · Privacy · Terms</li>
   <li><code>asx://constitution</code> — ASXCAIC charter (pack-only; spec / manifest / SHA-256)</li>
   <li><code>asx://disclaimer</code> — Disclaimer &amp; Safety Contract (pack-only; companion to constitution Section VIII)</li>
+  <li><code>asx://fms/{container-id}</code> — FMS files for that container (sidebar New File / Files). Alias <code>asx://container/{id}/fms</code>. Not a modal.</li>
   <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
 <h2>Tabs &amp; navigation</h2>
@@ -3517,6 +3551,9 @@ mod tests {
         assert!(page_help().contains("asx://settings"));
         assert!(page_help().contains("asx://constitution"));
         assert!(page_help().contains("asx://disclaimer"));
+        assert!(page_help().contains("asx://fms/{container-id}"));
+        assert!(page_help().contains("Not a modal"));
+        assert!(page_dashboard_static().contains("asx://fms/{container-id}"));
         assert!(page_dashboard_static().contains("asx://disclaimer"));
         assert!(!page_help().contains("asx://overview"));
         assert!(page_help().contains("about-sub"));

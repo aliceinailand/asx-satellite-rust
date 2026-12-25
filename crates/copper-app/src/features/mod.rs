@@ -14,6 +14,7 @@ pub mod asx_activity;
 pub mod asx_chrome;
 pub mod asx_constitution;
 pub mod asx_disclaimer;
+pub mod asx_fms;
 pub mod asx_settings_chrome;
 pub mod asx_flags;
 pub mod asx_rtl_tabs;

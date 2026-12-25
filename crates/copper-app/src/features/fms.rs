@@ -255,14 +255,33 @@ pub async fn fms_ingest_at_for_space(
     activity_file.write_all(content.as_bytes())?;
     activity_file.sync_all()?;
 
-    Ok(FmsPayload {
+    let payload = FmsPayload {
         path: path.to_path_buf(),
         sha256,
         size_bytes,
         mime,
         added_at,
         space_id: space_id.map(str::to_string),
-    })
+    };
+    upsert_index_entry(&fms_dir, &payload)?;
+    Ok(payload)
+}
+
+fn upsert_index_entry(root: &Path, payload: &FmsPayload) -> Result<(), FmsError> {
+    let index_path = root.join("index.json");
+    let mut index: HashMap<String, FmsPayload> = if index_path.exists() {
+        std::fs::read_to_string(&index_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    index.insert(payload.sha256.clone(), payload.clone());
+    let tmp = root.join(".index.json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&index)?)?;
+    std::fs::rename(&tmp, &index_path)?;
+    Ok(())
 }
 
 /// Public status API with an injectable FMS root.
@@ -301,6 +320,15 @@ pub fn list_seal_denotations_for_space(space_id: &str, include_unscoped: bool) -
     let Ok(fms_dir) = get_fms_dir() else {
         return Vec::new();
     };
+    list_seal_denotations_for_space_at(&fms_dir, space_id, include_unscoped)
+}
+
+/// Same as [`list_seal_denotations_for_space`] with an injectable FMS root.
+pub fn list_seal_denotations_for_space_at(
+    fms_dir: &Path,
+    space_id: &str,
+    include_unscoped: bool,
+) -> Vec<SealDenotation> {
     let index_path = fms_dir.join("index.json");
     let index: HashMap<String, FmsPayload> = if index_path.exists() {
         std::fs::read_to_string(&index_path)
@@ -791,6 +819,34 @@ mod tests {
     fn test_extract_pdf_rejects_non_pdf() {
         let err = extract_pdf_text(b"not a pdf").unwrap_err();
         assert!(err.to_string().contains("Not a valid PDF"));
+    }
+
+    #[test]
+    fn list_denotations_is_scoped_to_space() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let a = FmsPayload {
+            path: PathBuf::from("/tmp/a.txt"),
+            sha256: "aa".repeat(32),
+            size_bytes: 1,
+            mime: "text/plain".into(),
+            added_at: "2026-12-25T00:00:00Z".into(),
+            space_id: Some("SPACE-A".into()),
+        };
+        let b = FmsPayload {
+            path: PathBuf::from("/tmp/b.txt"),
+            sha256: "bb".repeat(32),
+            size_bytes: 1,
+            mime: "text/plain".into(),
+            added_at: "2026-12-25T00:00:00Z".into(),
+            space_id: Some("SPACE-B".into()),
+        };
+        upsert_index_entry(root, &a).unwrap();
+        upsert_index_entry(root, &b).unwrap();
+        let listed = list_seal_denotations_for_space_at(root, "SPACE-A", false);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].display_name, "a.txt");
+        assert!(listed.iter().all(|d| d.sha256 == a.sha256));
     }
 }
 

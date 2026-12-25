@@ -1,19 +1,26 @@
-//! Container Files UI — FMS seal denotations under the container home.
+//! Container Files UI — FMS seal denotations under the container home,
+//! plus navigation to the per-container FMS **page** (not a modal).
 //!
 //! Decision (Alice 2026-12-21 + CONTAINER_MODEL_LOCKED): seals are **members of
 //! the Container**, shown as a Files section attached under the container
 //! panel — not denotation badges on the container name chip itself.
+//!
+//! Decision (Alice 2026-12-25): FMS is `asx://fms/{container-id}`. Sidebar
+//! **New File** and **Files** open that page. The native picker runs from the
+//! page for *that* container id.
 
+use crate::features::asx_fms;
 use crate::features::fms;
 use crate::shell::{GtkShell, Shell};
+use crate::window::Refresh;
 use gtk4 as gtk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::path::Path;
 
-/// Files section under the container home (sidebar).
-pub fn container_files_section(space_id: &str) -> gtk::Widget {
+/// Files section under the container home (sidebar). Click opens the FMS page.
+pub fn container_files_section(shell: &Shell, space_id: &str) -> gtk::Widget {
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 2);
     box_.add_css_class("container-files");
     box_.set_margin_start(8);
@@ -24,7 +31,7 @@ pub fn container_files_section(space_id: &str) -> gtk::Widget {
     head.add_css_class("dim-label");
     head.set_xalign(0.0);
     head.set_tooltip_text(Some(
-        "FMS seals for this container — file denotations, not the container chip",
+        "FMS page for this container — file denotations, not the container chip",
     ));
     box_.append(&head);
 
@@ -45,12 +52,34 @@ pub fn container_files_section(space_id: &str) -> gtk::Widget {
             box_.append(&row);
         }
     }
+
+    let weak = shell.downgrade();
+    let sid = space_id.to_string();
+    let click = gtk::GestureClick::new();
+    click.connect_released(move |_, _, _, _| {
+        if let Some(s) = weak.upgrade() {
+            open_for_space(&s, &sid);
+        }
+    });
+    box_.add_controller(click);
     box_.upcast()
 }
 
-/// New File: native picker → FMS seal on the current container.
-pub fn prompt_new_file(shell: &Shell) {
-    if crate::features::asx_container_lock::refuse_current(shell, "seal files into it") {
+/// Open the FMS page for the current container (sidebar New File / Files).
+pub fn open_for_current(shell: &Shell) {
+    let id = shell.browser().current_space_id().to_string();
+    open_for_space(shell, &id);
+}
+
+/// Navigate a tab to `asx://fms/{space_id}` — not a GTK dialog.
+pub fn open_for_space(shell: &Shell, space_id: &str) {
+    let url = asx_fms::fms_url_for_space(space_id);
+    crate::features::asx_chrome::show_asx_in_active(shell, &url);
+}
+
+/// New File on the FMS page: native OS picker, then seal into `space_id`.
+pub fn prompt_new_file_for_space(shell: &Shell, space_id: &str) {
+    if crate::features::asx_container_lock::refuse_if_locked(shell, space_id, "seal files into it") {
         return;
     }
     let dialog = gtk::FileDialog::new();
@@ -67,18 +96,19 @@ pub fn prompt_new_file(shell: &Shell) {
     dialog.set_filters(Some(&filters));
     dialog.set_default_filter(Some(&filter));
     let weak = shell.downgrade();
+    let space_id = space_id.to_string();
     dialog.open(Some(shell.window()), gio::Cancellable::NONE, move |r| {
         let (Some(s), Ok(f)) = (weak.upgrade(), r) else {
             return;
         };
         let Some(path) = f.path() else { return };
-        ingest_path(&s, &path, "new_file");
+        ingest_path_for_space(&s, &path, "new_file", &space_id);
     });
 }
 
-/// Seal `path` into the current container's FMS library.
-pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
-    if crate::features::asx_container_lock::refuse_current(shell, "seal files into it") {
+/// Seal `path` into a specific container's FMS library.
+pub fn ingest_path_for_space(shell: &Shell, path: &Path, context: &str, space_id: &str) {
+    if crate::features::asx_container_lock::refuse_if_locked(shell, space_id, "seal files into it") {
         return;
     }
     if !crate::features::dnd::is_fms_whitelisted(path) {
@@ -91,7 +121,7 @@ pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
         .unwrap_or("file")
         .to_string();
     let path = path.to_path_buf();
-    let space_id = shell.browser().current_space_id().to_string();
+    let space_id = space_id.to_string();
     let context = context.to_string();
     let weak = shell.downgrade();
     glib::spawn_future_local(async move {
@@ -114,7 +144,8 @@ pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
             Ok(status) if status == "accepted" => {
                 if let Some(s) = weak.upgrade() {
                     s.toast(&format!("Added to FMS: {filename}"));
-                    s.ui().refresh(&s, &crate::window::Refresh::spaces());
+                    s.ui().refresh(&s, &Refresh::spaces());
+                    reload_fms_tab_if_open(&s, &space_id);
                 }
             }
             Ok(status) if status == "rejected_duplicate" => {
@@ -132,4 +163,25 @@ pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
             }
         }
     });
+}
+
+/// Drag-drop / legacy: seal into the **current** container.
+pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
+    let space_id = shell.browser().current_space_id().to_string();
+    ingest_path_for_space(shell, path, context, &space_id);
+}
+
+fn reload_fms_tab_if_open(shell: &Shell, space_id: &str) {
+    let needle = asx_fms::fms_url_for_space(space_id);
+    let alias = asx_fms::fms_alias_url_for_space(space_id);
+    if let Some(id) = shell.active_id() {
+        let url = shell
+            .browser()
+            .tab(&id)
+            .map(|t| t.url.clone())
+            .unwrap_or_default();
+        if url == needle || url == alias || url.starts_with(&format!("{needle}?")) {
+            shell.reload(&id);
+        }
+    }
 }

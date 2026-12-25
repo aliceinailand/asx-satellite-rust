@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.163 — 2026-12-25
+
+- **FMS page:** sidebar **New File** and **Files** open `asx://fms/{container-id}` (alias `asx://container/{id}/fms`) in a tab. Not a GTK FMS modal. The page lists seals for that container only; **New File** on the page seals into that id via the existing ingest store.
+
 ## ASX Satellite face 0.8.162 — 2026-12-25
 
 - **Aa restore default actually un-zooms:** Regular / Restore default writes `text_size: 1.0` (and text-only / min-font defaults) to `accessibility.json` and always applies WebKit zoom, including 1.0. Previously restore skipped `set_zoom(1.0)`, so leftover 300% stayed on `asx://` and next launch re-read `text_size: 3.0`.

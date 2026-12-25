@@ -927,7 +927,7 @@ impl Column {
         // FMS denotations: Files section under the container home — not a badge
         // on the container name (CONTAINER_MODEL + AREAD/FMS seal members).
         self.head
-            .append(&crate::features::fms_ui::container_files_section(&space.id));
+            .append(&crate::features::fms_ui::container_files_section(shell, &space.id));
         clear(&self.chips);
         self.chips.append(&crate::spaces::ui::chips(shell));
         self.sync_space_chips_orientation(self.collapsed.get());
@@ -1581,7 +1581,7 @@ fn pin_letter(t: &TabView) -> String {
 }
 
 /// Split row: **New Container** | **New Tab** | **New File** — one row.
-/// Between Saved and Today. New File opens an FMS seal picker.
+/// Between Saved and Today. New File opens this container's FMS page.
 fn new_tab_row(shell: &Shell) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     root.add_css_class("new-tab-row");
@@ -1671,7 +1671,7 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     });
     tab.add_controller(t_keys);
 
-    // New File — right of New Tab. Seals a whitelist file into this container.
+    // New File — right of New Tab. Opens asx://fms/{this container}.
     let file = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
     file.add_css_class("copper-row");
     file.add_css_class("new-file-cell");
@@ -1687,14 +1687,14 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     f_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     file.append(&f_label);
     file.set_tooltip_text(Some(
-        "New File — seal .pdf / .txt / .json / .csv / .zip into this container (FMS)",
+        "New File — open FMS page for this container (asx://fms/{id})",
     ));
     file.update_property(&[gtk::accessible::Property::Label("New File")]);
     let weak = shell.downgrade();
     let f_click = gtk::GestureClick::new();
     f_click.connect_released(move |_, _, _, _| {
         if let Some(s) = weak.upgrade() {
-            crate::features::fms_ui::prompt_new_file(&s);
+            crate::features::fms_ui::open_for_current(&s);
         }
     });
     file.add_controller(f_click);
@@ -1704,7 +1704,7 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
         use gtk::gdk::Key;
         if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
             if let Some(s) = weak.upgrade() {
-                crate::features::fms_ui::prompt_new_file(&s);
+                crate::features::fms_ui::open_for_current(&s);
             }
             return glib::Propagation::Stop;
         }
