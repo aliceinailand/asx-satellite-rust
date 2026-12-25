@@ -535,8 +535,18 @@ impl A11yState {
             && self.effective_high_contrast() == HighContrastMode::Off
     }
 
+    fn restore_text_defaults(&mut self) {
+        self.text_size = 1.0;
+        self.text_only_zoom = false;
+        self.default_font_size = default_font_size_val();
+        self.min_font_size = default_min_font_size_val();
+    }
+
     fn build_css(&self) -> String {
-        let mut rules = String::new();
+        let sz = self.text_size.clamp(0.5, 3.0);
+        // Shared user stylesheet on every WebView, including asx:// pack HTML.
+        // Size itself is WebKit zoom (apply_native always sets it, including 1.0).
+        let mut rules = format!(":root, html {{ --asx-text-size: {sz:.3}; }}\n");
         // Optional bundled fonts (XDG data) as data: URLs — not in the ELF.
         if matches!(
             self.font_family.as_str(),
@@ -1089,11 +1099,12 @@ pub fn accessibility_menu_construct_body(
         let current = with_state(|s| s.text_size);
         let mut btns = String::new();
         for (v, label) in [
-            (1.0_f64, "100%"),
+            (1.0_f64, "Regular (default)"),
             (1.25, "125%"),
             (1.5, "150%"),
             (1.75, "175%"),
             (2.0, "200%"),
+            (3.0, "300%"),
         ] {
             let sel = if (current - v).abs() < 0.04 {
                 " class=\"primary\""
@@ -1107,6 +1118,9 @@ pub fn accessibility_menu_construct_body(
                 sel = sel,
             ));
         }
+        btns.push_str(
+            r#"<button type="button" onclick="asx('a11yPref',{key:'text_size',value:'default'})">Restore default</button>"#,
+        );
         btns
     };
     let force_dark_on = with_state(|s| s.force_dark);
@@ -1143,7 +1157,7 @@ pub fn accessibility_menu_construct_body(
 
 <div class="card" id="sec-text-size">
   <h2>Text size</h2>
-  <p class="lead">Accessibility zoom for every page. Distinct from per-site Zoom − / +.</p>
+  <p class="lead">Accessibility size for every page including <code>asx://</code>. Saved in <code>accessibility.json</code>. Restore default writes regular (100%) and applies it now.</p>
   <div class="actions">{text_size}</div>
 </div>
 
@@ -1239,7 +1253,10 @@ pub fn pref_message(shell: &Shell, body: &serde_json::Value) -> bool {
             }
         }
         "text_size" => {
-            if let Ok(n) = value.parse::<f64>() {
+            if value == "default" || value == "regular" {
+                update_state(|st| st.restore_text_defaults(), shell);
+                shell.toast("Text size restored to default");
+            } else if let Ok(n) = value.parse::<f64>() {
                 let n = n.clamp(0.5, 3.0);
                 update_state(|st| st.text_size = n, shell);
                 shell.toast("Text size saved");
@@ -1411,7 +1428,18 @@ fn view_of(page: &WebKitPage) -> Option<webkit6::WebView> {
     page.widget().downcast::<webkit6::WebView>().ok()
 }
 
-fn apply_native(state: &A11yState, page: &WebKitPage) {
+/// WebKit zoom for this page. `asx://` always follows Aa. Other sites use Aa
+/// when it is not Regular; Regular (1.0) keeps per-site zoom.
+pub fn effective_webkit_zoom(text_size: f64, chrome: bool, site_zoom: f64) -> f64 {
+    let a11y = text_size.clamp(0.5, 3.0);
+    if chrome || (a11y - 1.0).abs() > 0.01 {
+        a11y
+    } else {
+        site_zoom.clamp(0.5, 3.0)
+    }
+}
+
+fn apply_native(state: &A11yState, page: &WebKitPage, chrome: bool, site_zoom: f64) {
     let Some(view) = view_of(page) else { return };
     let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) else {
         return;
@@ -1423,11 +1451,9 @@ fn apply_native(state: &A11yState, page: &WebKitPage) {
         settings.set_default_font_size(state.default_font_size);
     }
     settings.set_minimum_font_size(state.min_font_size);
-    // Text size: only nudge when a11y zoom differs from default; leave
-    // per-site zoom alone when text_size is 1.0.
-    if (state.text_size - 1.0).abs() > 0.01 {
-        page.set_zoom(state.text_size.clamp(0.5, 3.0));
-    }
+    // Always set zoom, including Regular (1.0). Skipping 1.0 left leftover 300%
+    // on asx:// after the user picked default / Actual Size.
+    page.set_zoom(effective_webkit_zoom(state.text_size, chrome, site_zoom));
 }
 
 fn user_stylesheet_paths() -> Vec<PathBuf> {
@@ -1624,12 +1650,25 @@ fn inject_page_js(state: &A11yState, page: &WebKitPage) {
     });
 }
 
-fn apply(shell: &Shell, _id: &TabId, page: &WebKitPage) {
+fn page_url(shell: &Shell, id: &TabId, page: &WebKitPage) -> Option<String> {
+    page.url()
+        .or_else(|| shell.browser().tab(id).map(|t| t.url.clone()))
+}
+
+fn apply(shell: &Shell, id: &TabId, page: &WebKitPage) {
     let state = with_state(|s| s.clone());
-    apply_native(&state, page);
+    let url = page_url(shell, id, page);
+    let chrome = url
+        .as_deref()
+        .is_some_and(copper_shell_core::shell::is_internal_chrome);
+    let site_zoom = url
+        .as_deref()
+        .and_then(copper_shell_core::shell::zoom_host)
+        .map(|h| shell.settings().zoom_for(&h))
+        .unwrap_or(1.0);
+    apply_native(&state, page, chrome, site_zoom);
     apply_css(&state, page);
     inject_page_js(&state, page);
-    let _ = shell; // reserved for future toast/debug
 }
 
 fn refresh_all(shell: &Shell) {
@@ -1796,6 +1835,22 @@ pub fn dress(shell: &Shell, id: &TabId, page: &WebKitPage) {
 pub fn on_navigated(shell: &Shell, id: &TabId) {
     let Some(page) = shell.page(id) else { return };
     apply(shell, id, &page);
+}
+
+/// Re-apply after load finished so remembered per-site zoom cannot leave
+/// asx:// stuck at an old WebKit zoom.
+pub fn on_load_finished(shell: &Shell, id: &TabId) {
+    on_navigated(shell, id);
+}
+
+/// Header / Ctrl+0 Actual Size: persist Regular in accessibility.json too.
+pub fn on_actual_size(shell: &Shell) {
+    update_state(
+        |st| {
+            st.text_size = 1.0;
+        },
+        shell,
+    );
 }
 
 fn open_system_a11y() {
@@ -2804,6 +2859,40 @@ mod force_dark_tests {
         let back: A11yState = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(back.font_family, "OpenDyslexic");
         assert!((back.text_size - 1.25).abs() < 0.001);
+    }
+
+    #[test]
+    fn restore_text_defaults_writes_regular_not_leftover_large() {
+        let leftover = r#"{"text_size":3.0,"text_only_zoom":true,"default_font_size":18,"min_font_size":16,"font_family":"system"}"#;
+        let mut s: A11yState = serde_json::from_str(leftover).unwrap();
+        assert!((s.text_size - 3.0).abs() < 0.001);
+        s.restore_text_defaults();
+        assert!((s.text_size - 1.0).abs() < 0.001);
+        assert!(!s.text_only_zoom);
+        assert_eq!(s.default_font_size, 18);
+        assert_eq!(s.min_font_size, 14);
+        let back: serde_json::Value = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(back["text_size"], 1.0);
+        assert_eq!(back["text_only_zoom"], false);
+        assert_eq!(back["min_font_size"], 14);
+    }
+
+    #[test]
+    fn effective_zoom_always_applies_a11y_on_asx_pages() {
+        assert_eq!(effective_webkit_zoom(1.0, true, 1.25), 1.0);
+        assert_eq!(effective_webkit_zoom(3.0, true, 1.0), 3.0);
+        assert_eq!(effective_webkit_zoom(1.5, false, 1.25), 1.5);
+        assert_eq!(effective_webkit_zoom(1.0, false, 1.25), 1.25);
+    }
+
+    #[test]
+    fn build_css_always_emits_asx_text_size_including_regular() {
+        let d = A11yState::default();
+        let css = d.build_css();
+        assert!(css.contains("--asx-text-size: 1.000"), "{css}");
+        let mut large = A11yState::default();
+        large.text_size = 3.0;
+        assert!(large.build_css().contains("--asx-text-size: 3.000"));
     }
 
     #[test]

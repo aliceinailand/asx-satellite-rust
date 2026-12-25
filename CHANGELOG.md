@@ -10,6 +10,15 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.162 — 2026-12-25
+
+- **Aa restore default actually un-zooms:** Regular / Restore default writes `text_size: 1.0` (and text-only / min-font defaults) to `accessibility.json` and always applies WebKit zoom, including 1.0. Previously restore skipped `set_zoom(1.0)`, so leftover 300% stayed on `asx://` and next launch re-read `text_size: 3.0`.
+- **`asx://` follows Aa, not per-site zoom:** pack pages (constitution, disclaimer, about, stats, help, settings) no longer keep `zoom.<host>` in `settings.json`. Shared `--asx-text-size` user stylesheet is injected on every WebView. Actual Size (Ctrl+0) also persists Regular in `accessibility.json`.
+
+## ASX Satellite face 0.8.161 — 2026-12-24
+
+- **Alison answers ordinary questions:** `asx://` chrome is not a research document. Direct answers for facts/math/how-to. Brave Search is optional. Qwen3 `<think>` tags stripped; requests send `think: false`.
+
 ## ASX Satellite face 0.8.160 — 2026-12-24
 
 - **Aa persistence:** typeface and accessibility text size save immediately to `accessibility.json`. Invalid GTK combo index no longer resets the font.

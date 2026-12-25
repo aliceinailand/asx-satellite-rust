@@ -539,14 +539,15 @@ impl<P: Platform> Shell<P> {
                 self.uncover(id, crate::cover::AFTER_COMMIT);
                 // Whatever you last set this site to, before it draws a
                 // frame at the wrong size (Mac `applyRememberedZoom`).
-                let host = url
+                let page_url = url
                     .clone()
-                    .or_else(|| self.browser().tab(id).map(|t| t.url.clone()))
-                    .and_then(|u| super::zoom_host(&u));
-                if let Some(host) = host {
-                    let kept = self.settings().zoom_for(&host);
-                    if (kept - slot.page.zoom()).abs() > 0.004 {
-                        slot.page.set_zoom(kept);
+                    .or_else(|| self.browser().tab(id).map(|t| t.url.clone()));
+                if let Some(u) = page_url.as_deref().filter(|u| super::remembers_page_zoom(u)) {
+                    if let Some(host) = super::zoom_host(u) {
+                        let kept = self.settings().zoom_for(&host);
+                        if (kept - slot.page.zoom()).abs() > 0.004 {
+                            slot.page.set_zoom(kept);
+                        }
                     }
                 }
                 if let Some(url) = url

@@ -300,6 +300,7 @@ pub fn page_created(shell: &Shell, id: &TabId, page: &WebKitPage) {
                 PageEvent::Load(LoadState::Finished { .. }) => {
                     asx_speculative::record_visit(&shell, &tab);
                     crate::window::tabs::restore_scroll_if_waking(&shell, &tab);
+                    asx_a11y::on_load_finished(&shell, &tab);
                     if let Some(page) = shell.ensure_page(&tab) {
                         asx_waf::on_load_finished(&shell, &tab, &page);
                         asx_session_stats::on_load_finished(&shell, &tab, &page);

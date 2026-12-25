@@ -353,7 +353,8 @@ pub fn register_core(shell: &Shell) {
         |s| s.zoom(Some(false)),
     );
     register_action(shell, "zoom-reset", &["<Control>0", "<Control>KP_0"], |s| {
-        s.zoom(None)
+        s.zoom(None);
+        crate::features::asx_a11y::on_actual_size(s);
     });
     register_action(shell, "inspector", &["<Control><Shift>i", "<Control><Shift>j", "F12"], |s| {
         s.show_inspector()

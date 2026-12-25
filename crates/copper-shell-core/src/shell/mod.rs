@@ -1136,15 +1136,12 @@ impl<P: Platform> Shell<P> {
         };
         p.set_zoom(next);
         // Kept for the site, not the tab (Mac `Tab.rememberZoom`); never
-        // from a private tab.
-        let site = self
-            .browser()
-            .active()
-            .filter(|t| !t.private)
-            .and_then(|t| zoom_host(&t.url));
-        if let Some(host) = site {
-            if self.settings().remembers_geometry() {
-                self.update_settings(|s| s.set_zoom_for(&host, next));
+        // from a private tab. Never for asx:// — those follow Aa text size.
+        if let Some(tab) = self.browser().active().filter(|t| !t.private) {
+            if remembers_page_zoom(&tab.url) && self.settings().remembers_geometry() {
+                if let Some(host) = zoom_host(&tab.url) {
+                    self.update_settings(|s| s.set_zoom_for(&host, next));
+                }
             }
         }
         if (next - 1.0).abs() > 0.001 {
@@ -1714,6 +1711,18 @@ pub fn zoom_host(url: &str) -> Option<String> {
         .map(|h| h.trim_matches(['[', ']']).to_string())
 }
 
+/// Per-site `zoom.<host>` is for http(s) pages. `asx://` / `copper://` follow
+/// Accessibility text size only — remembering `zoom.constitution` fought Aa.
+pub fn remembers_page_zoom(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    !u.starts_with("asx:") && !u.starts_with("copper:")
+}
+
+/// Internal Construct / pack pages loaded in a WebView (`asx://stats`, …).
+pub fn is_internal_chrome(url: &str) -> bool {
+    !remembers_page_zoom(url)
+}
+
 /// Ask tab `id`'s page whether it holds anything typed, then let it go —
 /// looking again after each step, since each takes a moment and the tab
 /// may have been picked meanwhile (Mac `Browser.sleep`).
@@ -1773,5 +1782,10 @@ mod tests {
             Some("www.example.com")
         );
         assert_eq!(super::zoom_host("about:blank"), None);
+        assert!(!super::remembers_page_zoom("asx://constitution"));
+        assert!(!super::remembers_page_zoom("asx://settings/accessibility"));
+        assert!(!super::remembers_page_zoom("copper://canvas"));
+        assert!(super::remembers_page_zoom("https://example.com"));
+        assert!(super::is_internal_chrome("asx://disclaimer"));
     }
 }
