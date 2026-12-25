@@ -185,6 +185,10 @@ pub fn body(
         "model": model,
         "max_tokens": max_tokens,
         "messages": messages,
+        // Qwen3-class models otherwise fill `reasoning` and leave `content` empty
+        // (or spend the whole turn on brave_search). Ollama native /api/chat
+        // honors this; OpenAI-compat may ignore it.
+        "think": false,
     });
     if !tools.is_empty() {
         out["tools"] = Value::Array(tools);
@@ -405,6 +409,20 @@ pub async fn complete_claude(
     })
 }
 
+fn strip_think_tags(s: &str) -> String {
+    let mut out = s.to_string();
+    while let Some(a) = out.find("<think>") {
+        if let Some(rel) = out[a..].find("</think>") {
+            let b = a + rel + "</think>".len();
+            out.replace_range(a..b, "");
+        } else {
+            out.replace_range(a.., "");
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
 /// The first choice of a chat-completions answer.
 pub fn parse(data: &[u8]) -> Result<Reply, Failure> {
     let none = || Failure::Text("router answered with no choices".into());
@@ -414,8 +432,9 @@ pub fn parse(data: &[u8]) -> Result<Reply, Failure> {
         .get("message")
         .and_then(Value::as_object)
         .ok_or_else(none)?;
+    let content = strip_think_tags(&super::history::text_of(message.get("content")));
     Ok(Reply {
-        content: super::history::text_of(message.get("content")),
+        content,
         tool_calls: message
             .get("tool_calls")
             .and_then(Value::as_array)
@@ -467,6 +486,14 @@ mod tests {
         assert_eq!(b["tool_choice"], "auto");
         assert!(b.get("temperature").is_none());
         assert_eq!(b["max_tokens"], 16_000);
+        assert_eq!(b["think"], false);
+    }
+
+    #[test]
+    fn think_tags_are_stripped_from_content() {
+        let raw = br#"{"choices":[{"message":{"content":"<think>plan</think>\nParis."},"finish_reason":"stop"}]}"#;
+        let reply = parse(raw).unwrap();
+        assert_eq!(reply.content, "Paris.");
     }
 
     #[test]

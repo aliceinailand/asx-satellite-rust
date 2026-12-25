@@ -537,7 +537,9 @@ impl<H: ChatHost> Inner<H> {
 
     /// The question as it goes to the model: the page in front of it when
     /// Settings › Agents says so. A URL in the question is opened first, so
-    /// an internal `asx://` tab does not hide an external page.
+    /// an internal `asx://` tab does not hide an external page. Chrome tabs
+    /// (`asx://`, `copper://`) are not research documents — they must not
+    /// swallow ordinary questions.
     async fn question(&self, text: &str) -> String {
         if let Some(url) = asked_http_url(text) {
             let current = self
@@ -565,6 +567,12 @@ impl<H: ChatHost> Inner<H> {
         let Some(page) = self.host.page().await else {
             return text.to_string();
         };
+        if is_operator_chrome(&page.url) {
+            return format!(
+                "<chrome>\nThe operator is in Satellite chrome ({}) — not a research document. Answer the question. Use brave_search or browser_navigate only if they asked for the live web or named an http(s) URL.\n</chrome>\n\n{text}",
+                page.url
+            );
+        }
         let mut context = format!("Current page: {}\nTitle: {}", page.url, page.title);
         if let Some((id, name)) = &page.canvas {
             context.push_str(&format!(
@@ -954,6 +962,12 @@ fn same_http_page(current: &str, asked: &str) -> bool {
     current.trim().trim_end_matches('/') == asked.trim().trim_end_matches('/')
 }
 
+/// Satellite / Copper internal chrome — not a page to “answer from”.
+pub fn is_operator_chrome(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("asx:") || u.starts_with("copper:")
+}
+
 #[cfg(test)]
 mod url_tests {
     use super::{asked_http_url, same_http_page};
@@ -965,6 +979,9 @@ mod url_tests {
             Some("https://boldjourney.com/meet-avry-griffin/".into())
         );
         assert_eq!(asked_http_url("summarize this page"), None);
+        assert!(super::is_operator_chrome("asx://stats"));
+        assert!(super::is_operator_chrome("copper://canvas"));
+        assert!(!super::is_operator_chrome("https://example.com"));
         assert!(same_http_page(
             "https://example.com",
             "https://example.com/"

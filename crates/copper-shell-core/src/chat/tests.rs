@@ -495,6 +495,38 @@ fn a_named_external_url_is_opened_instead_of_the_internal_page() {
 }
 
 #[test]
+fn chrome_tab_does_not_swallow_ordinary_questions() {
+    run(|net| async move {
+        let router = Router::start(vec![says("Paris.")]);
+        let mock = host(&router, &net);
+        *mock.page.borrow_mut() = Some(PageInFront {
+            url: "asx://stats".into(),
+            title: "Session".into(),
+            canvas: None,
+            text: Some("Session stats garbage that must not block the answer".into()),
+        });
+        let chat = Chat::new(mock.clone());
+        chat.send("What is the capital of France?").unwrap();
+        until(&chat, "the answer", |c| {
+            c.state()["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|i| i["role"] == "assistant"))
+        })
+        .await;
+        assert!(mock.called.borrow().is_empty(), "no navigate for a fact question");
+        let content = &router.seen()[0].body["messages"][1]["content"];
+        let question = content
+            .as_str()
+            .or_else(|| content[0]["text"].as_str())
+            .unwrap()
+            .to_string();
+        assert!(question.contains("What is the capital of France?"), "{question}");
+        assert!(!question.contains("Session stats garbage"), "{question}");
+        assert!(question.contains("asx://stats"), "{question}");
+    });
+}
+
+#[test]
 fn jev_tools_with_a_key_and_no_page_context_when_off() {
     run(|net| async move {
         let router = Router::start(vec![says("ok")]);

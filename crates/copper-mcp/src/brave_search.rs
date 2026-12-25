@@ -46,7 +46,7 @@ pub fn api_key() -> Option<String> {
 pub fn schema() -> Value {
     json!({
         "name": "brave_search",
-        "description": "Search the web with Brave Search API. Returns titled results with URLs and snippets. Use when you need information not on the current page. Requires a Brave API key (Settings › Agents › Brave Search, or BRAVE_SEARCH_API_KEY). Results include attribution: Powered by Brave Search API.",
+        "description": "Search the web with Brave Search API. Returns titled results with URLs and snippets. Use for current events, unknown URLs, or when the user wants sources — not for ordinary facts you already know. Requires a Brave API key. If the key is missing, answer in words without this tool. Attribution: Powered by Brave Search API.",
         "inputSchema": {
             "type": "object",
             "properties": {
