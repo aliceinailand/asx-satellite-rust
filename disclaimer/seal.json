@@ -1,0 +1,11 @@
+{
+  "package": "ASX_DISCLAIMER",
+  "version": "1.0",
+  "document": "ASX_DISCLAIMER_v1.0.md",
+  "algorithm": "sha256",
+  "encoding": "utf-8",
+  "disclaimer_sha256": "1bb7e104118385005c6864dc203321fa4264936433b86bc512d64d7f3cabf172",
+  "disclaimer_bytes": 7797,
+  "blockchain_anchor": null,
+  "note": "Digest is sha256sum of exact UTF-8 bytes of ASX_DISCLAIMER_v1.0.md. No blockchain transaction is claimed."
+}

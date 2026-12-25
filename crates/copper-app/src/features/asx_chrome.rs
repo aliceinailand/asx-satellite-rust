@@ -9,6 +9,7 @@
 //! `asx://hardware` → stats/hardware.
 //! `asx://quick-links` — directory of asx:// routes (Open + Copy).
 //! `asx://constitution` — ASXCAIC pack-only charter.
+//! `asx://disclaimer` — pack-only companion to constitution Section VIII.
 //!
 //! Also accepts bare `asx:fixes` (normalized to `asx://fixes`).
 //! Nav Home / Alt+Home opens `asx://stats`.
@@ -332,9 +333,10 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "stats" => page_stats_family(&shell, &path),
         "hardware" => page_stats_family(&shell, "hardware"),
         "constitution" | "asxcaic" => crate::features::asx_constitution::page(&path),
+        "disclaimer" => crate::features::asx_disclaimer::page(&path),
         other => {
             return Err(format!(
-                "nothing at asx://{other} — try dashboard, quick-links, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version, constitution"
+                "nothing at asx://{other} — try dashboard, quick-links, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version, constitution, disclaimer"
             ));
         }
     };
@@ -2233,6 +2235,7 @@ fn page_dashboard_static() -> String {
     <li><a href="asx://games"><code>asx://games</code></a> — games pack</li>
     <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
     <li><a href="asx://constitution"><code>asx://constitution</code></a> — ASXCAIC charter (pack-only)</li>
+    <li><a href="asx://disclaimer"><code>asx://disclaimer</code></a> — Disclaimer &amp; Safety Contract (pack-only)</li>
   </ul>
 </div>
 "#;
@@ -2512,6 +2515,11 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "asx://constitution".into(),
         ),
         (
+            "Disclaimer".into(),
+            "Safety contract companion (pack-only)".into(),
+            "asx://disclaimer".into(),
+        ),
+        (
             "About › Changelog".into(),
             "Face notes".into(),
             "asx://about/changelog".into(),
@@ -2644,6 +2652,7 @@ fn page_about_alison(shell: &Shell) -> String {
   <li><code>asx://games</code> — Games</li>
   <li><code>asx://about/…</code> — this About strip (Changelog · Help · Version · Welcome · Privacy · Terms)</li>
   <li><code>asx://constitution</code> — ASXCAIC public charter (pack-only)</li>
+  <li><code>asx://disclaimer</code> — Disclaimer &amp; Safety Contract (pack-only)</li>
   <li><code>asx://settings/accounts</code> — local user accounts (not cloud signup)</li>
   <li><code>copper://canvas/…</code> — canvases (engine scheme URL; product name is ASX)</li>
 </ul>
@@ -2779,6 +2788,7 @@ fn page_help() -> String {
   <li><code>asx://games</code> — offline HTML games pack</li>
   <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Version · Welcome · Privacy · Terms</li>
   <li><code>asx://constitution</code> — ASXCAIC charter (pack-only; spec / manifest / SHA-256)</li>
+  <li><code>asx://disclaimer</code> — Disclaimer &amp; Safety Contract (pack-only; companion to constitution Section VIII)</li>
   <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
 <h2>Tabs &amp; navigation</h2>
@@ -3503,6 +3513,8 @@ mod tests {
         assert!(page_help().contains("asx://settings/features"));
         assert!(page_help().contains("asx://settings"));
         assert!(page_help().contains("asx://constitution"));
+        assert!(page_help().contains("asx://disclaimer"));
+        assert!(page_dashboard_static().contains("asx://disclaimer"));
         assert!(!page_help().contains("asx://overview"));
         assert!(page_help().contains("about-sub"));
         assert!(page_changelog().contains("0.8."));

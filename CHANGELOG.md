@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.159 — 2026-12-24
+
+- **`asx://disclaimer`:** pack-only Disclaimer & Safety Contract, companion to constitution Section VIII. Charter bytes unchanged.
+
 ## ASX Satellite face 0.8.158 — 2026-12-24
 
 - **`asx://constitution`:** pack-only ASXCAIC v1.0 public charter with links to spec, manifest, seal, and SHA-256. Gate 4 shown OFF. No blockchain anchor.

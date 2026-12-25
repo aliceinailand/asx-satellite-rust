@@ -180,6 +180,7 @@ mod tests {
         assert!(html.contains("asx://constitution/spec"));
         assert!(html.contains("asx://constitution/manifest"));
         assert!(html.contains("asx://constitution/sha256"));
+        assert!(html.contains("asx://disclaimer"));
         assert!(html.contains("clearance not asserted"));
         assert!(!html.to_lowercase().contains("clearance_granted: true"));
         assert!(!html.contains("SV65H"));
