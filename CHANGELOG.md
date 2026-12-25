@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.164 — 2026-12-25
+
+- **FMS is not Settings:** Dashboard, Help page-list, and Quick Links no longer treat FMS as global chrome. Open FMS from the container sidebar (**New File** / **Files**).
+
 ## ASX Satellite face 0.8.163 — 2026-12-25
 
 - **FMS page:** sidebar **New File** and **Files** open `asx://fms/{container-id}` (alias `asx://container/{id}/fms`) in a tab. Not a GTK FMS modal. The page lists seals for that container only; **New File** on the page seals into that id via the existing ingest store.

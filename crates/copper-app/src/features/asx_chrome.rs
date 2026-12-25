@@ -2263,7 +2263,6 @@ fn page_dashboard_static() -> String {
     <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
     <li><a href="asx://constitution"><code>asx://constitution</code></a> — ASXCAIC charter (pack-only)</li>
     <li><a href="asx://disclaimer"><code>asx://disclaimer</code></a> — Disclaimer &amp; Safety Contract (pack-only)</li>
-    <li><code>asx://fms/{container-id}</code> — FMS page for that container (alias <code>asx://container/{id}/fms</code>; not a modal)</li>
   </ul>
 </div>
 "#;
@@ -2547,14 +2546,6 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "Safety contract companion (pack-only)".into(),
             "asx://disclaimer".into(),
         ),
-        {
-            let sid = shell.browser().current_space_id().to_string();
-            (
-                "FMS (this container)".into(),
-                "File Memory System page for the current container — not a modal".into(),
-                crate::features::asx_fms::fms_url_for_space(&sid),
-            )
-        },
         (
             "About › Changelog".into(),
             "Face notes".into(),
@@ -2825,9 +2816,10 @@ fn page_help() -> String {
   <li><code>asx://about</code> — Alison Scorpion · Changelog · Help · Version · Welcome · Privacy · Terms</li>
   <li><code>asx://constitution</code> — ASXCAIC charter (pack-only; spec / manifest / SHA-256)</li>
   <li><code>asx://disclaimer</code> — Disclaimer &amp; Safety Contract (pack-only; companion to constitution Section VIII)</li>
-  <li><code>asx://fms/{container-id}</code> — FMS files for that container (sidebar New File / Files). Alias <code>asx://container/{id}/fms</code>. Not a modal.</li>
   <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
+<h2>File Memory System (container, not Settings)</h2>
+<p>FMS is not a Settings page and is not in top chrome. Open it from the <strong>container</strong> sidebar: <strong>New File</strong> or <strong>Files</strong> → <code>asx://fms/{that-container-id}</code> (alias <code>asx://container/{id}/fms</code>). Not a modal.</p>
 <h2>Tabs &amp; navigation</h2>
 <ul class="plain">
   <li><kbd>Ctrl</kbd>+<kbd>T</kbd> new tab · <kbd>Ctrl</kbd>+<kbd>W</kbd> close</li>
@@ -3537,6 +3529,18 @@ mod tests {
     }
 
     #[test]
+    fn fms_is_not_settings_or_dashboard_chrome() {
+        let help = page_help();
+        assert!(help.contains("asx://fms/{that-container-id}"));
+        assert!(help.contains("not a Settings page"));
+        assert!(help.contains("Not a modal"));
+        assert!(
+            !page_dashboard_static().contains("asx://fms"),
+            "FMS is container-scoped; Dashboard must not list it as app chrome"
+        );
+    }
+
+    #[test]
     fn chrome_pages_are_nonempty_html() {
         // Static generators that do not need a live Shell.
         assert!(page_help().contains("asx://settings/fixes"));
@@ -3551,9 +3555,6 @@ mod tests {
         assert!(page_help().contains("asx://settings"));
         assert!(page_help().contains("asx://constitution"));
         assert!(page_help().contains("asx://disclaimer"));
-        assert!(page_help().contains("asx://fms/{container-id}"));
-        assert!(page_help().contains("Not a modal"));
-        assert!(page_dashboard_static().contains("asx://fms/{container-id}"));
         assert!(page_dashboard_static().contains("asx://disclaimer"));
         assert!(!page_help().contains("asx://overview"));
         assert!(page_help().contains("about-sub"));
