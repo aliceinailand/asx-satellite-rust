@@ -4,7 +4,8 @@
   "version": "1.0",
   "status": "PUBLISHED",
   "published_utc": "2026-12-25T05:20:00Z",
-  "git_commit_note": "Satellite branch asx-satellite commit that first published the pack files. This manifest field is filled after that commit.",
+  "git_commit": "9c1b827e645902dd4ca35608732dd8569c24c5d2",
+  "git_commit_note": "Satellite branch asx-satellite commit that first published the pack files.",
   "documents": {
     "disclaimer": {
       "path": "ASX_DISCLAIMER_v1.0.md",
