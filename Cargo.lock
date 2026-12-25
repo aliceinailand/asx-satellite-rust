@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "copper-app"
-version = "0.8.166"
+version = "0.8.167"
 dependencies = [
  "anyhow",
  "arboard",

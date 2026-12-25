@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.167 — 2026-12-25
+
+- **FMS payload:** ingest MISS copies bytes to `fms/{sha256}/payload.bin`. The File Memory System page **Open** uses that copy, not only the original OS path. Legacy seals without a copy stay UNVERIFIED. VersionedSegmentVault still HOLD.
+
 ## ASX Satellite face 0.8.166 — 2026-12-25
 
 - **File Cabinet** is a foot icon immediately **left of Quick Links** (same visual family: icon, not a New* label). Opens `asx://fms/{container-id}` with tab reuse. New Container / New Tab / New File stay create actions in the sidebar strip.

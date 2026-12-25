@@ -59,7 +59,7 @@ fn handle_file_list(shell: &Shell, files: &gdk::FileList) -> bool {
     let mut handled = false;
     for file in files.files() {
         if let Some(path) = file.path() {
-            open_dropped_file(shell, &path);
+            open_local_file(shell, &path);
             handled = true;
         }
     }
@@ -98,7 +98,8 @@ pub fn register(shell: &Shell) {
     );
 }
 
-fn open_dropped_file(shell: &Shell, path: &Path) {
+/// Open a local file in Satellite (PDF viewer, tab, or default app).
+pub(crate) fn open_local_file(shell: &Shell, path: &Path) {
     let Ok(meta) = std::fs::metadata(path) else {
         shell.toast("Could not open dropped file");
         return;
@@ -192,7 +193,7 @@ pub fn dress(shell: &Shell, page: &WebKitPage) {
 
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             if matches!(ext.as_str(), "pdf" | "mp4" | "webm" | "mkv" | "mp3" | "ogg" | "flac" | "wav" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "zip") {
-                open_dropped_file(&shell, &path);
+                open_local_file(&shell, &path);
                 handled = true;
                 continue;
             }
@@ -213,7 +214,7 @@ pub fn dress(shell: &Shell, page: &WebKitPage) {
                     eprintln!("FileDrop: rejected — {}", rejection.reason);
                     // Show user-facing error only if not a spurious entry.
                     if !rejection.silent {
-                        open_dropped_file(&shell, &path);
+                        open_local_file(&shell, &path);
                     }
                 }
             }
@@ -433,13 +434,13 @@ fn inject(shell: &Shell, page: &WebKitPage, path: &Path, payload: &DropPayload) 
             }
             Ok(_) => {
                 if let Some(s) = weak.upgrade() {
-                    open_dropped_file(&s, &path);
+                    open_local_file(&s, &path);
                 }
             }
             Err(error) => {
                 if let Some(s) = weak.upgrade() {
                     eprintln!("FileDrop: page attachment failed: {error}");
-                    open_dropped_file(&s, &path);
+                    open_local_file(&s, &path);
                 }
             }
         }

@@ -94,8 +94,17 @@ pub fn render_page(space_id: &str, space_name: Option<&str>, seals: &[SealDenota
             let short = asx_chrome::html_escape_lite_public(&d.short_hash);
             let sha = asx_chrome::html_escape_attr_public(&d.sha256);
             let mime = asx_chrome::html_escape_lite_public(&d.mime);
+            let open = if d.has_payload {
+                format!(
+                    r#"<p><button type="button" class="btn" data-fms-open="{sha}">Open</button></p>"#
+                )
+            } else {
+                format!(
+                    r#"<p class="muted" data-fms-missing-payload="{sha}">UNVERIFIED: no sealed payload copy — original path may be gone; bytes are not invented.</p>"#
+                )
+            };
             files.push_str(&format!(
-                r#"<li class="card" data-sha256="{sha}" data-space-id="{id_attr}"><strong>{name}</strong> · <code>{short}</code><div class="muted">{mime}</div></li>"#
+                r#"<li class="card" data-sha256="{sha}" data-space-id="{id_attr}"><strong>{name}</strong> · <code>{short}</code><div class="muted">{mime}</div>{open}</li>"#
             ));
         }
         files.push_str("</ul>");
@@ -128,18 +137,26 @@ pub fn render_page(space_id: &str, space_name: Option<&str>, seals: &[SealDenota
 <div class="card">
   <h2>HOLD / UNVERIFIED</h2>
   <ul class="plain">
-    <li><strong>HOLD</strong> — VersionedSegmentVault is not in this Satellite face. Listing uses existing <code>fms/{{sha256}}/</code> seals + <code>index.json</code> only.</li>
-    <li><strong>UNVERIFIED</strong> — reconstructable payload copy is not claimed here; ingest still records path + hash (and PDF extract when that path already exists).</li>
+    <li><strong>HOLD</strong> — VersionedSegmentVault is not in this Satellite face. Listing uses existing <code>fms/{{sha256}}/</code> seals + <code>index.json</code> + <code>payload.bin</code> on MISS. Do not invent APPEND_VERSION_BYTE_EXACT.</li>
+    <li><strong>payload.bin</strong> is present after ingest MISS; reconstruct Open uses that copy, not only the original OS path. Legacy 0.8.163 seals without a copy stay <strong>UNVERIFIED</strong>.</li>
+    <li><strong>HOLD</strong> — cross-container edges on HIT (PLAN Task 4: Alice must pick membership vs single space_id). AREAD L0–L4, ASX Assist Log UI, ASXP-### mapping, Merkle, Evidence Display, TAR, GDPR erasure cascade: not this face (<code>FMS_FILE_MEMORY_SYSTEM_PLAN.md</code> Tasks 6–9).</li>
     <li>ASXP-### display ids are a monorepo FMS lock; this page binds Satellite <code>Space.id</code>.</li>
   </ul>
 </div>
 <script>
 (function(){{
   var btn=document.getElementById('fms-new-file');
-  if(!btn) return;
-  btn.addEventListener('click', function(){{
-    var sid=btn.getAttribute('data-space-id')||'';
-    asx('fmsNewFile', {{spaceId: sid}});
+  if(btn){{
+    btn.addEventListener('click', function(){{
+      var sid=btn.getAttribute('data-space-id')||'';
+      asx('fmsNewFile', {{spaceId: sid}});
+    }});
+  }}
+  document.querySelectorAll('[data-fms-open]').forEach(function(el){{
+    el.addEventListener('click', function(){{
+      var sha=el.getAttribute('data-fms-open')||'';
+      asx('fmsOpenSeal', {{sha256: sha}});
+    }});
   }});
 }})();
 </script>
@@ -190,6 +207,7 @@ mod tests {
             sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
             short_hash: "aaaaaaaa".into(),
             mime: "text/plain".into(),
+            has_payload: true,
         }];
         let html = render_page(id, Some("Work"), &seals);
         let lower = html.to_lowercase();
@@ -202,6 +220,8 @@ mod tests {
         assert!(html.contains(&format!("data-space-id=\"{id}\"")));
         assert!(html.contains("brief.txt"));
         assert!(html.contains("fmsNewFile"));
+        assert!(html.contains("fmsOpenSeal"));
+        assert!(html.contains("data-fms-open="));
         assert!(html.contains("this container id"));
         assert!(html.contains("Work"));
         assert!(html.contains("<h1>File Memory System</h1>"));
@@ -217,11 +237,28 @@ mod tests {
             sha256: "11".repeat(32),
             short_hash: "11111111".into(),
             mime: "text/plain".into(),
+            has_payload: true,
         };
         let html = render_page("SPACE-A", Some("A"), &[a]);
         assert!(html.contains("only-a.txt"));
         assert!(!html.contains("only-b.txt"));
         assert!(html.contains("data-space-id=\"SPACE-A\""));
+        assert!(html.contains(&format!("data-fms-open=\"{}\"", "11".repeat(32))));
+    }
+
+    #[test]
+    fn page_marks_legacy_seals_missing_payload() {
+        let a = SealDenotation {
+            display_name: "old.txt".into(),
+            sha256: "22".repeat(32),
+            short_hash: "22222222".into(),
+            mime: "text/plain".into(),
+            has_payload: false,
+        };
+        let html = render_page("SPACE-A", Some("A"), &[a]);
+        assert!(html.contains("data-fms-missing-payload="));
+        assert!(!html.contains("data-fms-open="));
+        assert!(html.contains("UNVERIFIED: no sealed payload copy"));
     }
 
     #[test]

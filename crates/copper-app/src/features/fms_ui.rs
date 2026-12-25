@@ -179,6 +179,47 @@ pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
     ingest_path_for_space(shell, path, context, &space_id);
 }
 
+/// Open reconstructed bytes from `{sha256}/payload.bin`. Not the original OS path.
+/// Legacy seals without a copy toast UNVERIFIED (do not invent bytes).
+pub fn open_sealed_payload(shell: &Shell, sha256: &str) {
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        shell.toast("UNVERIFIED: no sealed payload copy");
+        return;
+    }
+    let sha256 = sha256.to_string();
+    let weak = shell.downgrade();
+    glib::spawn_future_local(async move {
+        let root = match crate::features::fms::default_fms_root() {
+            Ok(root) => root,
+            Err(_) => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast("UNVERIFIED: no sealed payload copy");
+                }
+                return;
+            }
+        };
+        match crate::features::fms::open_payload_at(&root, &sha256) {
+            Err(_) => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast("UNVERIFIED: no sealed payload copy");
+                }
+            }
+            Ok(_) => match crate::features::fms::reconstruct_named_copy_at(&root, &sha256).await {
+                Ok(path) => {
+                    if let Some(s) = weak.upgrade() {
+                        crate::features::asx_file_drop::open_local_file(&s, &path);
+                    }
+                }
+                Err(e) => {
+                    if let Some(s) = weak.upgrade() {
+                        s.toast(&format!("UNVERIFIED: {e}"));
+                    }
+                }
+            },
+        }
+    });
+}
+
 fn reload_fms_tab_if_open(shell: &Shell, space_id: &str) {
     let needle = asx_fms::fms_url_for_space(space_id);
     let id = crate::features::asx_chrome::find_open_chrome_tab(&shell.browser(), &needle);

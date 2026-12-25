@@ -326,6 +326,10 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             };
             crate::features::fms_ui::prompt_new_file_for_space(shell, &space_id);
         }
+        "fmsOpenSeal" => {
+            let sha256 = body.get("sha256").and_then(|v| v.as_str()).unwrap_or("");
+            crate::features::fms_ui::open_sealed_payload(shell, sha256);
+        }
         other => {
             let _ = crate::features::asx_settings_chrome::on_message(&shell, other, body);
         }

@@ -6,8 +6,11 @@
 //! Files are inducted via `fms_ingest(path)`:
 //! 1. Compute SHA-256 hash
 //! 2. Create ~/.local/share/asx-satellite/fms/{sha256}/ directory
-//! 3. Write seal.json with metadata
-//! 4. Append to activity.jsonl (append-only audit log)
+//! 3. On MISS: copy raw bytes to payload.bin (reconstructable seal)
+//! 4. Write seal.json with metadata + payload_ref
+//! 5. Append to activity.jsonl (append-only audit log)
+//!
+//! On HIT (seal.json already exists): do not copy bytes again.
 //!
 //! Lookup is O(1) via index.json (cached HashMap).
 
@@ -34,6 +37,10 @@ pub struct FmsPayload {
     /// legacy seals; denotations list under that container's Files section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_id: Option<String>,
+    /// Relative name under `{sha256}/` (doctrine: reconstructable payload).
+    /// `"payload.bin"` after 0.8.167 MISS ingest. Absent on 0.8.163 path-only seals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_ref: Option<String>,
 }
 
 /// Errors during FMS operations.
@@ -53,9 +60,14 @@ pub enum FmsError {
     
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
+
+    #[error("UNVERIFIED: no sealed payload copy for {0}")]
+    MissingPayload(String),
 }
 
 const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+/// Local object dialect: raw bytes under the hash directory.
+pub const PAYLOAD_BIN: &str = "payload.bin";
 
 struct IngestLock(PathBuf);
 
@@ -160,15 +172,27 @@ pub async fn fms_ingest_at_for_space(
 
     let seal_path = hash_dir.join("seal.json");
     if seal_path.exists() {
+        let first_seen = std::fs::read_to_string(&seal_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| {
+                v.get("added_at")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string)
+            });
         let activity_path = hash_dir.join("activity.jsonl");
-        let duplicate_entry = serde_json::json!({
+        let mut duplicate_entry = serde_json::json!({
             "at": rfc3339_now(),
             "disposition": "rejected_duplicate",
+            "sha256": &sha256,
             "chat_id": chat_id,
             "size_bytes": size_bytes,
             "mime": &mime,
             "context": context,
         });
+        if let Some(fsn) = first_seen {
+            duplicate_entry["first_seen"] = serde_json::json!(fsn);
+        }
         let mut activity_file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -178,6 +202,17 @@ pub async fn fms_ingest_at_for_space(
         return Err(FmsError::FileUnreadable(format!("Duplicate content already sealed: {sha256}")));
     }
 
+    // Reconstructable seal: copy raw bytes once (doctrine §3.4). HIT skipped above.
+    let payload_dest = hash_dir.join(PAYLOAD_BIN);
+    fs::copy(path, &payload_dest).await?;
+    let copied_hash = sha256_file(&payload_dest).await?;
+    if copied_hash != sha256 {
+        let _ = fs::remove_file(&payload_dest).await;
+        return Err(FmsError::FileUnreadable(
+            "payload.bin re-hash does not match source sha256".into(),
+        ));
+    }
+
     // For PDFs: extract text via unpdf and seal quality honesty alongside metadata.
     let mut seal = serde_json::json!({
         "path": path.to_string_lossy(),
@@ -185,13 +220,14 @@ pub async fn fms_ingest_at_for_space(
         "size_bytes": size_bytes,
         "mime": &mime,
         "added_at": &added_at,
+        "payload_ref": PAYLOAD_BIN,
     });
     if let Some(sid) = space_id {
         seal["space_id"] = serde_json::json!(sid);
     }
 
     if mime == "application/pdf" {
-        match extract_pdf_report(&fs::read(path).await?) {
+        match extract_pdf_report(&fs::read(&payload_dest).await?) {
             Ok(report) => {
                 fs::write(hash_dir.join("extract.txt"), &report.text).await?;
                 seal["extraction"] = serde_json::json!({
@@ -237,6 +273,7 @@ pub async fn fms_ingest_at_for_space(
         "mime": &mime,
         "chat_id": chat_id,
         "context": context,
+        "payload_ref": PAYLOAD_BIN,
     });
     if let Some(sid) = space_id {
         activity_entry["space_id"] = serde_json::json!(sid);
@@ -262,6 +299,7 @@ pub async fn fms_ingest_at_for_space(
         mime,
         added_at,
         space_id: space_id.map(str::to_string),
+        payload_ref: Some(PAYLOAD_BIN.to_string()),
     };
     upsert_index_entry(&fms_dir, &payload)?;
     Ok(payload)
@@ -312,6 +350,8 @@ pub struct SealDenotation {
     pub sha256: String,
     pub short_hash: String,
     pub mime: String,
+    /// True when `{sha256}/payload.bin` exists (openable from the FMS page).
+    pub has_payload: bool,
 }
 
 /// Sync list of seals tagged for `space_id` (plus unscoped legacy seals when
@@ -352,11 +392,13 @@ pub fn list_seal_denotations_for_space_at(
                 .unwrap_or("sealed-file")
                 .to_string();
             let short_hash = p.sha256.chars().take(8).collect();
+            let has_payload = fms_dir.join(&p.sha256).join(PAYLOAD_BIN).is_file();
             SealDenotation {
                 display_name,
                 sha256: p.sha256,
                 short_hash,
                 mime: p.mime,
+                has_payload,
             }
         })
         .collect();
@@ -416,6 +458,10 @@ pub async fn fms_index_rebuild_at(fms_dir: &Path) -> Result<HashMap<String, FmsP
                         .get("space_id")
                         .and_then(|v| v.as_str())
                         .map(str::to_string);
+                    let payload_ref = entry
+                        .get("payload_ref")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
                     index.insert(
                         sha256.to_string(),
                         FmsPayload {
@@ -425,6 +471,7 @@ pub async fn fms_index_rebuild_at(fms_dir: &Path) -> Result<HashMap<String, FmsP
                             mime: mime.to_string(),
                             added_at: added_at.to_string(),
                             space_id,
+                            payload_ref,
                         },
                     );
                 }
@@ -469,6 +516,62 @@ async fn sha256_file(path: &Path) -> Result<String, FmsError> {
 }
 
 pub async fn hash_for_path(path: &Path) -> Result<String, FmsError> { sha256_file(path).await }
+
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Path to `{root}/{sha256}/payload.bin` when the sealed copy exists.
+/// Does not fall back to the original OS path (legacy 0.8.163 seals return Err).
+pub fn open_payload_at(root: &Path, sha256: &str) -> Result<PathBuf, FmsError> {
+    if !is_sha256_hex(sha256) {
+        return Err(FmsError::FileUnreadable("invalid sha256".into()));
+    }
+    let p = root.join(sha256).join(PAYLOAD_BIN);
+    if p.is_file() {
+        Ok(p)
+    } else {
+        Err(FmsError::MissingPayload(sha256.to_string()))
+    }
+}
+
+/// Same as [`open_payload_at`] using the default `~/.local/share/asx-satellite/fms/` root.
+pub fn open_payload(sha256: &str) -> Result<PathBuf, FmsError> {
+    open_payload_at(&get_fms_dir()?, sha256)
+}
+
+/// Copy sealed `payload.bin` to a temp file named from the original basename so
+/// the OS can open it. Verifies re-hash == sha256. Never returns the source path.
+pub async fn reconstruct_named_copy_at(root: &Path, sha256: &str) -> Result<PathBuf, FmsError> {
+    let payload = open_payload_at(root, sha256)?;
+    let hashed = sha256_file(&payload).await?;
+    if hashed != sha256 {
+        return Err(FmsError::FileUnreadable(
+            "payload.bin hash does not match seal sha256".into(),
+        ));
+    }
+    let seal_path = root.join(sha256).join("seal.json");
+    let orig_name = std::fs::read_to_string(&seal_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| {
+            v.get("path")
+                .and_then(|p| p.as_str())
+                .map(Path::new)
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+        })
+        .filter(|n| !n.is_empty() && !n.contains('/') && !n.contains('\\'))
+        .unwrap_or_else(|| PAYLOAD_BIN.to_string());
+    let dest_dir = std::env::temp_dir()
+        .join("asx-satellite-fms-open")
+        .join(&sha256[..16]);
+    fs::create_dir_all(&dest_dir).await?;
+    let dest = dest_dir.join(&orig_name);
+    fs::copy(&payload, &dest).await?;
+    Ok(dest)
+}
 
 /// SHA-256 of in-memory bytes (tests + small helpers).
 fn sha256_bytes(data: &[u8]) -> String {
@@ -832,6 +935,7 @@ mod tests {
             mime: "text/plain".into(),
             added_at: "2026-12-25T00:00:00Z".into(),
             space_id: Some("SPACE-A".into()),
+            payload_ref: None,
         };
         let b = FmsPayload {
             path: PathBuf::from("/tmp/b.txt"),
@@ -840,6 +944,7 @@ mod tests {
             mime: "text/plain".into(),
             added_at: "2026-12-25T00:00:00Z".into(),
             space_id: Some("SPACE-B".into()),
+            payload_ref: None,
         };
         upsert_index_entry(root, &a).unwrap();
         upsert_index_entry(root, &b).unwrap();
@@ -847,6 +952,101 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].display_name, "a.txt");
         assert!(listed.iter().all(|d| d.sha256 == a.sha256));
+        assert!(!listed[0].has_payload);
+    }
+
+    #[tokio::test]
+    async fn ingest_copies_payload_bytes_under_hash_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("src.txt");
+        std::fs::write(&src, b"hello-fms-bytes").unwrap();
+        let payload = fms_ingest_at_for_space(root.path(), &src, None, "test", Some("SPACE"))
+            .await
+            .unwrap();
+        std::fs::remove_file(&src).unwrap();
+        let copy = root.path().join(&payload.sha256).join(PAYLOAD_BIN);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"hello-fms-bytes");
+        assert_eq!(sha256_file(&copy).await.unwrap(), payload.sha256);
+        assert_eq!(payload.payload_ref.as_deref(), Some(PAYLOAD_BIN));
+        let seal: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.path().join(&payload.sha256).join("seal.json")).unwrap())
+                .unwrap();
+        assert_eq!(seal["payload_ref"].as_str(), Some(PAYLOAD_BIN));
+    }
+
+    #[tokio::test]
+    async fn open_payload_uses_copy_not_source_path() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("gone.txt");
+        std::fs::write(&src, b"sealed-not-original-path").unwrap();
+        let payload = fms_ingest_at_for_space(root.path(), &src, None, "test", Some("SPACE"))
+            .await
+            .unwrap();
+        let original = payload.path.clone();
+        std::fs::remove_file(&src).unwrap();
+        let opened = open_payload_at(root.path(), &payload.sha256).unwrap();
+        assert_eq!(opened.file_name().unwrap(), PAYLOAD_BIN);
+        assert_ne!(opened, original);
+        assert!(!original.exists());
+        assert_eq!(
+            std::fs::read(&opened).unwrap(),
+            b"sealed-not-original-path"
+        );
+        let named = reconstruct_named_copy_at(root.path(), &payload.sha256)
+            .await
+            .unwrap();
+        assert_eq!(named.file_name().unwrap(), "gone.txt");
+        assert_eq!(std::fs::read(&named).unwrap(), b"sealed-not-original-path");
+    }
+
+    #[tokio::test]
+    async fn open_payload_missing_is_unverified() {
+        let root = tempfile::tempdir().unwrap();
+        let sha = "aa".repeat(32);
+        let err = open_payload_at(root.path(), &sha).unwrap_err();
+        assert!(err.to_string().contains("UNVERIFIED"));
+    }
+
+    #[tokio::test]
+    async fn two_spaces_same_bytes_reject_duplicate_first_space_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("same.txt");
+        std::fs::write(&src, b"shared-bytes").unwrap();
+        let first = fms_ingest_at_for_space(root.path(), &src, None, "test", Some("SPACE-A"))
+            .await
+            .unwrap();
+        let second = fms_ingest_at_for_space(root.path(), &src, None, "test", Some("SPACE-B"))
+            .await;
+        assert!(second.unwrap_err().to_string().contains("Duplicate"));
+        let seal: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.path().join(&first.sha256).join("seal.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(seal["space_id"].as_str(), Some("SPACE-A"));
+        let events = fs::read_to_string(root.path().join(&first.sha256).join("activity.jsonl"))
+            .await
+            .unwrap();
+        let reject = events.lines().nth(1).unwrap();
+        assert!(reject.contains("rejected_duplicate"));
+        assert!(reject.contains(&first.sha256));
+        assert!(reject.contains("first_seen"));
+        assert!(!root.path().join("SPACE-B").exists());
+    }
+
+    #[tokio::test]
+    async fn hit_does_not_rewrite_payload() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("once.txt");
+        std::fs::write(&src, b"once-only").unwrap();
+        let first = fms_ingest_at_for_space(root.path(), &src, None, "test", Some("A"))
+            .await
+            .unwrap();
+        let copy = root.path().join(&first.sha256).join(PAYLOAD_BIN);
+        let before = std::fs::metadata(&copy).unwrap().modified().unwrap();
+        let _ = fms_ingest_at_for_space(root.path(), &src, None, "test", Some("B")).await;
+        let after = std::fs::metadata(&copy).unwrap().modified().unwrap();
+        assert_eq!(before, after);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"once-only");
     }
 }
 
