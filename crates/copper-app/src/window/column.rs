@@ -335,10 +335,7 @@ impl Column {
         let weak_vpn = shell.downgrade();
         vpn_badge.connect_clicked(move |_| {
             if let Some(s) = weak_vpn.upgrade() {
-                s.open(
-                    "asx://settings/vps",
-                    crate::features::asx_chrome::user_open_tab(&s),
-                );
+                crate::features::asx_chrome::show_asx_in_active(&s, "asx://settings/vps");
             }
         });
         foot.append(&vpn_badge);
@@ -382,10 +379,7 @@ impl Column {
         let weak_ql = shell.downgrade();
         quick_links.connect_clicked(move |_| {
             if let Some(s) = weak_ql.upgrade() {
-                s.open(
-                    "asx://quick-links",
-                    crate::features::asx_chrome::user_open_tab(&s),
-                );
+                crate::features::asx_chrome::show_asx_in_active(&s, "asx://quick-links");
             }
         });
         let dashboard = gtk::Button::from_icon_name("view-grid-symbolic");
@@ -1580,8 +1574,9 @@ fn pin_letter(t: &TabView) -> String {
     }
 }
 
-/// Split row: **New Container** | **New Tab** | **New File** — one row.
-/// Between Saved and Today. New File opens this container's FMS page.
+/// Split row: **New Container** | **New Tab** | **New File** | **File Cabinet**.
+/// Between Saved and Today. New File is ingest (OS chooser). File Cabinet
+/// opens this container's File Memory System page (`asx://fms/{id}`).
 fn new_tab_row(shell: &Shell) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     root.add_css_class("new-tab-row");
@@ -1671,7 +1666,7 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     });
     tab.add_controller(t_keys);
 
-    // New File — right of New Tab. Opens asx://fms/{this container}.
+    // New File — right of New Tab. OS chooser seals into this container.
     let file = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
     file.add_css_class("copper-row");
     file.add_css_class("new-file-cell");
@@ -1687,14 +1682,14 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     f_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     file.append(&f_label);
     file.set_tooltip_text(Some(
-        "New File — open FMS page for this container (asx://fms/{id})",
+        "New File — add a file to this container (OS chooser)",
     ));
     file.update_property(&[gtk::accessible::Property::Label("New File")]);
     let weak = shell.downgrade();
     let f_click = gtk::GestureClick::new();
     f_click.connect_released(move |_, _, _, _| {
         if let Some(s) = weak.upgrade() {
-            crate::features::fms_ui::open_for_current(&s);
+            crate::features::fms_ui::prompt_new_file_for_current(&s);
         }
     });
     file.add_controller(f_click);
@@ -1704,7 +1699,7 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
         use gtk::gdk::Key;
         if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
             if let Some(s) = weak.upgrade() {
-                crate::features::fms_ui::open_for_current(&s);
+                crate::features::fms_ui::prompt_new_file_for_current(&s);
             }
             return glib::Propagation::Stop;
         }
@@ -1712,9 +1707,53 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     });
     file.add_controller(f_keys);
 
+    // File Cabinet — File Memory System page for this container (not Settings).
+    let cabinet = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
+    cabinet.add_css_class("copper-row");
+    cabinet.add_css_class("file-cabinet-cell");
+    cabinet.set_hexpand(true);
+    let cab_icon = gtk::Image::from_icon_name("system-file-manager-symbolic");
+    cab_icon.set_pixel_size(14);
+    cab_icon.set_size_request(16, 16);
+    cabinet.append(&cab_icon);
+    let cab_label = gtk::Label::new(Some("File Cabinet"));
+    cab_label.add_css_class("title");
+    cab_label.set_hexpand(true);
+    cab_label.set_xalign(0.0);
+    cab_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    cabinet.append(&cab_label);
+    cabinet.set_tooltip_text(Some(
+        "File Cabinet — File Memory System for this container (asx://fms/{id})",
+    ));
+    cabinet.update_property(&[gtk::accessible::Property::Label(
+        "File Cabinet / File Memory System",
+    )]);
+    let weak = shell.downgrade();
+    let cab_click = gtk::GestureClick::new();
+    cab_click.connect_released(move |_, _, _, _| {
+        if let Some(s) = weak.upgrade() {
+            crate::features::fms_ui::open_for_current(&s);
+        }
+    });
+    cabinet.add_controller(cab_click);
+    let weak = shell.downgrade();
+    let cab_keys = gtk::EventControllerKey::new();
+    cab_keys.connect_key_pressed(move |_, key, _, _| {
+        use gtk::gdk::Key;
+        if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
+            if let Some(s) = weak.upgrade() {
+                crate::features::fms_ui::open_for_current(&s);
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    cabinet.add_controller(cab_keys);
+
     root.append(&container);
     root.append(&tab);
     root.append(&file);
+    root.append(&cabinet);
     // A tab dropped on this strip lands through the column's own target:
     // upper half ends Saved, lower half starts Today.
     root

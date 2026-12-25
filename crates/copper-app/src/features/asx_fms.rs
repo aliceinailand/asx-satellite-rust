@@ -111,8 +111,8 @@ pub fn render_page(space_id: &str, space_name: Option<&str>, seals: &[SealDenota
 
     let body = format!(
         r#"
-<h1>FMS</h1>
-<p class="lead">File Memory System for this container — a page, not a dialog. Seals listed here belong only to <code data-fms-space-id="{id_attr}">{id_esc}</code>.</p>
+<h1>File Memory System</h1>
+<p class="lead">FMS for this container — a page, not a dialog. Seals listed here belong only to <code data-fms-space-id="{id_attr}">{id_esc}</code>.</p>
 <div class="card">
   <p><strong>{title_name}</strong></p>
   <p class="mono"><code>{url_esc}</code></p>
@@ -152,7 +152,7 @@ pub fn render_page(space_id: &str, space_name: Option<&str>, seals: &[SealDenota
         missing = missing,
         files = files,
     );
-    asx_chrome::page_shell_public("FMS", "fms", &body)
+    asx_chrome::page_shell_public("File Memory System", "fms", &body)
 }
 
 #[cfg(test)]
@@ -204,6 +204,10 @@ mod tests {
         assert!(html.contains("fmsNewFile"));
         assert!(html.contains("this container id"));
         assert!(html.contains("Work"));
+        assert!(html.contains("<h1>File Memory System</h1>"));
+        assert!(html.contains("<title>File Memory System — ASX Satellite</title>"));
+        assert!(html.contains("FMS for this container"));
+        assert!(!html.contains("<h1>FMS</h1>"));
     }
 
     #[test]

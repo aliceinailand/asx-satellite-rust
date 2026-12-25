@@ -10,6 +10,11 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.165 — 2026-12-25
+
+- **Chrome tab reuse:** clicking Quick Links (or Help, About, Dashboard, Settings, constitution, disclaimer, this container’s FMS) focuses the existing tab of the same `asx://` / `copper://` host/path identity instead of opening another.
+- **File Cabinet** beside sidebar **New File** opens `asx://fms/{container-id}`. New File remains ingest (OS chooser). FMS page header is **File Memory System**.
+
 ## ASX Satellite face 0.8.164 — 2026-12-25
 
 - **FMS is not Settings:** Dashboard, Help page-list, and Quick Links no longer treat FMS as global chrome. Open FMS from the container sidebar (**New File** / **Files**).

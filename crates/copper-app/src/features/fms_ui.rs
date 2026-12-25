@@ -6,8 +6,9 @@
 //! panel — not denotation badges on the container name chip itself.
 //!
 //! Decision (Alice 2026-12-25): FMS is `asx://fms/{container-id}`. Sidebar
-//! **New File** and **Files** open that page. The native picker runs from the
-//! page for *that* container id.
+//! **File Cabinet** and **Files** open that page (reuse the tab if open).
+//! **New File** is the OS chooser (ingest). The page **New File** button
+//! uses the same picker for *that* container id. Not Settings. Not a modal.
 
 use crate::features::asx_fms;
 use crate::features::fms;
@@ -31,7 +32,7 @@ pub fn container_files_section(shell: &Shell, space_id: &str) -> gtk::Widget {
     head.add_css_class("dim-label");
     head.set_xalign(0.0);
     head.set_tooltip_text(Some(
-        "FMS page for this container — file denotations, not the container chip",
+        "File Cabinet — File Memory System for this container",
     ));
     box_.append(&head);
 
@@ -65,16 +66,22 @@ pub fn container_files_section(shell: &Shell, space_id: &str) -> gtk::Widget {
     box_.upcast()
 }
 
-/// Open the FMS page for the current container (sidebar New File / Files).
+/// Open the FMS page for the current container (sidebar File Cabinet / Files).
 pub fn open_for_current(shell: &Shell) {
     let id = shell.browser().current_space_id().to_string();
     open_for_space(shell, &id);
 }
 
-/// Navigate a tab to `asx://fms/{space_id}` — not a GTK dialog.
+/// Navigate to `asx://fms/{space_id}` — reuse that container’s tab if open.
 pub fn open_for_space(shell: &Shell, space_id: &str) {
     let url = asx_fms::fms_url_for_space(space_id);
     crate::features::asx_chrome::show_asx_in_active(shell, &url);
+}
+
+/// Sidebar **New File**: native OS picker, then seal into the current container.
+pub fn prompt_new_file_for_current(shell: &Shell) {
+    let id = shell.browser().current_space_id().to_string();
+    prompt_new_file_for_space(shell, &id);
 }
 
 /// New File on the FMS page: native OS picker, then seal into `space_id`.
@@ -173,15 +180,8 @@ pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
 
 fn reload_fms_tab_if_open(shell: &Shell, space_id: &str) {
     let needle = asx_fms::fms_url_for_space(space_id);
-    let alias = asx_fms::fms_alias_url_for_space(space_id);
-    if let Some(id) = shell.active_id() {
-        let url = shell
-            .browser()
-            .tab(&id)
-            .map(|t| t.url.clone())
-            .unwrap_or_default();
-        if url == needle || url == alias || url.starts_with(&format!("{needle}?")) {
-            shell.reload(&id);
-        }
+    let id = crate::features::asx_chrome::find_open_chrome_tab(&shell.browser(), &needle);
+    if let Some(id) = id {
+        shell.reload(&id);
     }
 }

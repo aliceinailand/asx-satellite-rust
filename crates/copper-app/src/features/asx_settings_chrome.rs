@@ -34,7 +34,7 @@ pub fn open(shell: &Shell, page: Option<&str>) {
             }
         }
     };
-    shell.open(&url, crate::features::asx_chrome::user_open_tab(shell));
+    crate::features::asx_chrome::show_asx_in_active(shell, &url);
 }
 
 /// Route path under host `settings` (`""` = hub, `"privacy"` = subpage).

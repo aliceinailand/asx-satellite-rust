@@ -24,11 +24,11 @@ use crate::shell::GtkShell;
 use crate::shell::Shell;
 use copper_shell_core::shell::OpenTab;
 use copper_core::settings::keys;
-use copper_core::TabId;
+use copper_core::{Browser, TabId};
 use copper_engine::{Engine, PageView, SchemeBody, SchemeRequest, World};
 use copper_engine_webkitgtk::WebKitPage;
 use glib::prelude::*;
-use gtk4::prelude::WidgetExt;
+use gtk4::prelude::{GtkWindowExt, WidgetExt};
 use serde_json::Value as JsonValue;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -52,23 +52,89 @@ pub fn user_open_tab(shell: &Shell) -> OpenTab {
     }
 }
 
-/// Open an `asx://` Construct as a real page.
+/// Host/path identity for `asx://` and `copper://` chrome pages.
 ///
-/// - Already on that URL → stay.
-/// - Another tab is active → new tab; focus follows `tabs.focus_on_open`.
-/// - No tabs → open the page as the first tab.
-pub fn show_asx_in_active(shell: &Shell, url: &str) {
-    if let Some(id) = shell.active_id() {
-        let same = shell
-            .browser()
-            .tab(&id)
-            .map(|t| t.url == url)
-            .unwrap_or(false);
-        if same {
-            return;
+/// Aliases collapse (`quicklinks`/`links` → `quick-links`; `asx://fms/{id}`
+/// and `asx://container/{id}/fms` → one FMS identity). Query and fragment
+/// are ignored. `http(s)` returns `None` (those tabs are never reused here).
+pub fn chrome_page_identity(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let scheme = u.scheme().to_ascii_lowercase();
+    if scheme != "asx" && scheme != "copper" {
+        return None;
+    }
+    if scheme == "asx" {
+        if let Some(id) = crate::features::asx_fms::parse_fms_route(url) {
+            return Some(format!("asx://fms/{}", id.to_ascii_lowercase()));
         }
     }
+    let host = u.host_str()?.to_ascii_lowercase();
+    let path = u.path().trim_matches('/').to_ascii_lowercase();
+    let (host, path) = if scheme == "asx" {
+        match host.as_str() {
+            "quick-links" | "quicklinks" | "links" => ("quick-links", String::new()),
+            "overview" | "home" | "" => ("stats", String::new()),
+            "hardware" => ("stats", "hardware".into()),
+            "help" => ("about", "help".into()),
+            "welcome" => ("about", "welcome".into()),
+            "changelog" => ("about", "changelog".into()),
+            "version" => ("about", "version".into()),
+            "calculator" => ("tools", "calculator".into()),
+            "vps" | "vpn" => ("settings", "vps".into()),
+            "fixes" => ("settings", "fixes".into()),
+            "features" => ("settings", "features".into()),
+            "flags" if path.is_empty() || path == "features" => ("settings", "features".into()),
+            "accessibility" | "a11y" => ("settings", "accessibility".into()),
+            "constitution" | "asxcaic" => ("constitution", path),
+            other => (other, path),
+        }
+    } else {
+        (host.as_str(), path)
+    };
+    if path.is_empty() {
+        Some(format!("{scheme}://{host}"))
+    } else {
+        Some(format!("{scheme}://{host}/{path}"))
+    }
+}
+
+/// Existing tab showing the same chrome identity, if any.
+///
+/// Matches canvas `tab_showing`: the active tab wins when it is a hit.
+pub fn find_open_chrome_tab(browser: &Browser, url: &str) -> Option<TabId> {
+    let want = chrome_page_identity(url)?;
+    let active = browser.active_id();
+    let mut hits: Vec<TabId> = browser
+        .all_tabs()
+        .filter(|t| chrome_page_identity(&t.url).as_deref() == Some(want.as_str()))
+        .map(|t| t.id.clone())
+        .collect();
+    if let Some(a) = active
+        && hits.contains(&a)
+    {
+        return Some(a);
+    }
+    hits.sort_by(|x, y| x.0.cmp(&y.0));
+    hits.into_iter().next()
+}
+
+/// Open an `asx://` / `copper://` chrome page, reusing a tab when one
+/// already has the same host/path identity (canvas `show` pattern).
+///
+/// - Matching tab open → select it and present the window.
+/// - Already on that identity → stay, still present.
+/// - None → new tab; focus follows `tabs.focus_on_open`.
+pub fn show_asx_in_active(shell: &Shell, url: &str) {
+    let existing = find_open_chrome_tab(&shell.browser(), url);
+    if let Some(id) = existing {
+        shell.select(&id);
+        shell.window().present();
+        return;
+    }
     shell.open(url, user_open_tab(shell));
+    if shell.settings().focus_tabs_on_open() {
+        shell.window().present();
+    }
 }
 
 pub fn dress(_shell: &Shell, _id: &TabId, page: &WebKitPage) {
@@ -108,10 +174,10 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             shell.toast("Welcome noted");
         }
         "openFixes" => {
-            shell.open("asx://settings/fixes", OpenTab::default());
+            show_asx_in_active(&shell, "asx://settings/fixes");
         }
         "openFlags" | "openFeatures" => {
-            shell.open("asx://settings/features", OpenTab::default());
+            show_asx_in_active(&shell, "asx://settings/features");
         }
         "statsCopy" | "statsExport" | "exportSessionStats" | "clearSessionStats" => {
             let _ = crate::features::asx_session_stats::chrome_message(shell, op, body);
@@ -226,7 +292,7 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             match copper_mcp::local_profiles::create_profile(name) {
                 Ok(meta) => {
                     shell.toast(&format!("Created local account “{}”", meta.name));
-                    shell.open("asx://settings/accounts", OpenTab::default());
+                    show_asx_in_active(&shell, "asx://settings/accounts");
                 }
                 Err(e) => shell.toast(&format!("Account create failed: {e}")),
             }
@@ -238,7 +304,7 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
                     shell.toast(&format!(
                         "Active local account: {id} — restart for full isolation"
                     ));
-                    shell.open("asx://settings/accounts", OpenTab::default());
+                    show_asx_in_active(&shell, "asx://settings/accounts");
                 }
                 Err(e) => shell.toast(&format!("Switch failed: {e}")),
             }
@@ -1677,7 +1743,7 @@ fn ask_clear_tools_cache(shell: &Shell) {
             let n = clear_tools_cache_dirs();
             let label = crate::features::asx_resources::format_pack_size(n);
             s.toast(&format!("Tools cache cleared ({label})"));
-            s.open("asx://tools", OpenTab::default());
+            show_asx_in_active(&s, "asx://tools");
         },
     );
 }
@@ -2819,7 +2885,7 @@ fn page_help() -> String {
   <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
 <h2>File Memory System (container, not Settings)</h2>
-<p>FMS is not a Settings page and is not in top chrome. Open it from the <strong>container</strong> sidebar: <strong>New File</strong> or <strong>Files</strong> → <code>asx://fms/{that-container-id}</code> (alias <code>asx://container/{id}/fms</code>). Not a modal.</p>
+<p>FMS is not a Settings page and is not in top chrome. Open it from the <strong>container</strong> sidebar: <strong>File Cabinet</strong> or <strong>Files</strong> → <code>asx://fms/{that-container-id}</code> (alias <code>asx://container/{id}/fms</code>). <strong>New File</strong> seals a file into this container (OS chooser). Not a modal. A second click on the same chrome page (Quick Links, Help, About, Dashboard, Settings, constitution, disclaimer, this container’s FMS) focuses the existing tab.</p>
 <h2>Tabs &amp; navigation</h2>
 <ul class="plain">
   <li><kbd>Ctrl</kbd>+<kbd>T</kbd> new tab · <kbd>Ctrl</kbd>+<kbd>W</kbd> close</li>
@@ -3534,10 +3600,66 @@ mod tests {
         assert!(help.contains("asx://fms/{that-container-id}"));
         assert!(help.contains("not a Settings page"));
         assert!(help.contains("Not a modal"));
+        assert!(help.contains("File Cabinet"));
         assert!(
             !page_dashboard_static().contains("asx://fms"),
             "FMS is container-scoped; Dashboard must not list it as app chrome"
         );
+    }
+
+    fn opts(foreground: bool) -> copper_core::OpenOptions {
+        copper_core::OpenOptions {
+            foreground,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chrome_identity_collapses_quick_links_aliases() {
+        let a = chrome_page_identity("asx://quick-links").unwrap();
+        let b = chrome_page_identity("asx://quicklinks").unwrap();
+        let c = chrome_page_identity("asx://links").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a, c);
+        assert_eq!(a, "asx://quick-links");
+        assert!(chrome_page_identity("https://example.test/quick-links").is_none());
+    }
+
+    #[test]
+    fn second_quick_links_click_focuses_existing_tab() {
+        let mut b = Browser::new();
+        let ql = b.open_tab("asx://quick-links", opts(true));
+        let other = b.open_tab("https://example.test/", opts(true));
+        assert_eq!(b.active_id(), Some(other));
+        assert_eq!(b.all_tabs().count(), 2);
+        let found = find_open_chrome_tab(&b, "asx://quicklinks").expect("reuse Quick Links");
+        assert_eq!(found, ql);
+        assert!(b.select(&found));
+        assert_eq!(b.active_id(), Some(ql));
+        assert_eq!(b.all_tabs().count(), 2, "second click must not open another tab");
+    }
+
+    #[test]
+    fn fms_different_container_ids_remain_two_tabs() {
+        let mut b = Browser::new();
+        let a_id = "AAAA1111-AAAA-1111-AAAA-111111111111";
+        let b_id = "BBBB2222-BBBB-2222-BBBB-222222222222";
+        let t_a = b.open_tab(&format!("asx://fms/{a_id}"), opts(true));
+        let t_b = b.open_tab(&format!("asx://fms/{b_id}"), opts(true));
+        assert_eq!(b.all_tabs().count(), 2);
+        assert_ne!(
+            chrome_page_identity(&format!("asx://fms/{a_id}")),
+            chrome_page_identity(&format!("asx://fms/{b_id}"))
+        );
+        assert_eq!(
+            find_open_chrome_tab(&b, &format!("asx://container/{a_id}/fms")),
+            Some(t_a.clone())
+        );
+        assert_eq!(
+            find_open_chrome_tab(&b, &format!("asx://container/{b_id}/fms")),
+            Some(t_b.clone())
+        );
+        assert_ne!(t_a, t_b);
     }
 
     #[test]
