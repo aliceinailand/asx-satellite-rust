@@ -313,8 +313,9 @@ impl Column {
         let tabs_pane: gtk::Widget = body_handle.clone().upcast();
         widget.append(&body_handle);
 
-        // Foot: scorpion | VPN | chips | door | reopen | quick_links |
-        // dashboard | restart | collapse. Search sits on the container header.
+        // Foot: scorpion | VPN | chips | door | reopen | file_cabinet |
+        // quick_links | dashboard | restart | collapse. Search sits on
+        // the container header.
         // Save Page lives on Nav. Password / Incognito / Container Note →
         // Edit Container (not foot). Print / </> stay on the header Aa strip.
         let foot = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -359,7 +360,7 @@ impl Column {
         );
         crate::window::apply_actionable(&reopen, can_reopen, show_disabled);
         foot.append(&reopen);
-        // Hamburger retired — Restart + Quick Links + Dashboard + Collapse.
+        // Hamburger retired — File Cabinet + Quick Links + Dashboard + Restart + Collapse.
         // Unique icons: Restart ≠ Reload (view-refresh); Dashboard ≠ Home (go-home).
         let restart = gtk::Button::from_icon_name("system-reboot-symbolic");
         restart.add_css_class("foot-button");
@@ -368,6 +369,24 @@ impl Column {
         restart.set_tooltip_text(Some("Restart ASX Satellite (keeps session)"));
         restart.update_property(&[gtk::accessible::Property::Label("Restart")]);
         restart.set_action_name(Some("win.restart"));
+        // File Cabinet — immediately left of Quick Links. Icon, not a New* label.
+        // Opens this container’s File Memory System page (not Settings, not a modal).
+        let file_cabinet = gtk::Button::from_icon_name("system-file-manager-symbolic");
+        file_cabinet.add_css_class("foot-button");
+        file_cabinet.add_css_class("flat");
+        file_cabinet.set_valign(gtk::Align::Center);
+        file_cabinet.set_tooltip_text(Some(
+            "File Cabinet — File Memory System for this container",
+        ));
+        file_cabinet.update_property(&[gtk::accessible::Property::Label(
+            "File Cabinet / File Memory System",
+        )]);
+        let weak_cab = shell.downgrade();
+        file_cabinet.connect_clicked(move |_| {
+            if let Some(s) = weak_cab.upgrade() {
+                crate::features::fms_ui::open_for_current(&s);
+            }
+        });
         // Quick Links — left of Dashboard (Construct directory of asx:// routes).
         // insert-link ≠ Dashboard grid, ≠ Star/favorite.
         let quick_links = gtk::Button::from_icon_name("insert-link-symbolic");
@@ -389,6 +408,7 @@ impl Column {
         dashboard.set_tooltip_text(Some("Dashboard — asx://dashboard"));
         dashboard.update_property(&[gtk::accessible::Property::Label("Dashboard")]);
         dashboard.set_action_name(Some("win.dashboard"));
+        foot.append(&file_cabinet);
         foot.append(&quick_links);
         foot.append(&dashboard);
         // Restart immediately left of Collapse sidebar.
@@ -1574,9 +1594,9 @@ fn pin_letter(t: &TabView) -> String {
     }
 }
 
-/// Split row: **New Container** | **New Tab** | **New File** | **File Cabinet**.
+/// Split row: **New Container** | **New Tab** | **New File**.
 /// Between Saved and Today. New File is ingest (OS chooser). File Cabinet
-/// opens this container's File Memory System page (`asx://fms/{id}`).
+/// lives on the foot strip, immediately left of Quick Links.
 fn new_tab_row(shell: &Shell) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     root.add_css_class("new-tab-row");
@@ -1707,53 +1727,9 @@ fn new_tab_row(shell: &Shell) -> gtk::Box {
     });
     file.add_controller(f_keys);
 
-    // File Cabinet — File Memory System page for this container (not Settings).
-    let cabinet = tabs::focusable_button(gtk::Orientation::Horizontal, 6);
-    cabinet.add_css_class("copper-row");
-    cabinet.add_css_class("file-cabinet-cell");
-    cabinet.set_hexpand(true);
-    let cab_icon = gtk::Image::from_icon_name("system-file-manager-symbolic");
-    cab_icon.set_pixel_size(14);
-    cab_icon.set_size_request(16, 16);
-    cabinet.append(&cab_icon);
-    let cab_label = gtk::Label::new(Some("File Cabinet"));
-    cab_label.add_css_class("title");
-    cab_label.set_hexpand(true);
-    cab_label.set_xalign(0.0);
-    cab_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    cabinet.append(&cab_label);
-    cabinet.set_tooltip_text(Some(
-        "File Cabinet — File Memory System for this container (asx://fms/{id})",
-    ));
-    cabinet.update_property(&[gtk::accessible::Property::Label(
-        "File Cabinet / File Memory System",
-    )]);
-    let weak = shell.downgrade();
-    let cab_click = gtk::GestureClick::new();
-    cab_click.connect_released(move |_, _, _, _| {
-        if let Some(s) = weak.upgrade() {
-            crate::features::fms_ui::open_for_current(&s);
-        }
-    });
-    cabinet.add_controller(cab_click);
-    let weak = shell.downgrade();
-    let cab_keys = gtk::EventControllerKey::new();
-    cab_keys.connect_key_pressed(move |_, key, _, _| {
-        use gtk::gdk::Key;
-        if matches!(key, Key::Return | Key::KP_Enter | Key::space) {
-            if let Some(s) = weak.upgrade() {
-                crate::features::fms_ui::open_for_current(&s);
-            }
-            return glib::Propagation::Stop;
-        }
-        glib::Propagation::Proceed
-    });
-    cabinet.add_controller(cab_keys);
-
     root.append(&container);
     root.append(&tab);
     root.append(&file);
-    root.append(&cabinet);
     // A tab dropped on this strip lands through the column's own target:
     // upper half ends Saved, lower half starts Today.
     root

@@ -425,8 +425,7 @@ window.copper { background: transparent; }
 .new-tab-row { min-height: 34px; }
 .new-tab-row .new-container-cell,
 .new-tab-row .new-tab-cell,
-.new-tab-row .new-file-cell,
-.new-tab-row .file-cabinet-cell {
+.new-tab-row .new-file-cell {
   min-height: 34px; padding: 0 6px 0 8px; border-radius: 9px;
   transition: background-color 120ms ease-out;
 }
@@ -437,8 +436,7 @@ window.copper { background: transparent; }
 }
 .copper-column.sidebar-collapsed .new-container-cell,
 .copper-column.sidebar-collapsed .new-tab-cell,
-.copper-column.sidebar-collapsed .new-file-cell,
-.copper-column.sidebar-collapsed .file-cabinet-cell {
+.copper-column.sidebar-collapsed .new-file-cell {
   padding: 0;
   justify-content: center;
 }

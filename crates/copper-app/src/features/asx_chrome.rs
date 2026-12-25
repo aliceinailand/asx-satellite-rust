@@ -2885,7 +2885,7 @@ fn page_help() -> String {
   <li><code>asx://settings/accounts</code> — local user accounts (Brave-like; not cloud)</li>
 </ul>
 <h2>File Memory System (container, not Settings)</h2>
-<p>FMS is not a Settings page and is not in top chrome. Open it from the <strong>container</strong> sidebar: <strong>File Cabinet</strong> or <strong>Files</strong> → <code>asx://fms/{that-container-id}</code> (alias <code>asx://container/{id}/fms</code>). <strong>New File</strong> seals a file into this container (OS chooser). Not a modal. A second click on the same chrome page (Quick Links, Help, About, Dashboard, Settings, constitution, disclaimer, this container’s FMS) focuses the existing tab.</p>
+<p>FMS is not a Settings page and is not in top chrome. Open it from the foot <strong>File Cabinet</strong> icon (immediately left of Quick Links) or sidebar <strong>Files</strong> → <code>asx://fms/{that-container-id}</code> (alias <code>asx://container/{id}/fms</code>). <strong>New File</strong> seals a file into this container (OS chooser). Not a modal. A second click on the same chrome page (Quick Links, Help, About, Dashboard, Settings, constitution, disclaimer, this container’s FMS) focuses the existing tab.</p>
 <h2>Tabs &amp; navigation</h2>
 <ul class="plain">
   <li><kbd>Ctrl</kbd>+<kbd>T</kbd> new tab · <kbd>Ctrl</kbd>+<kbd>W</kbd> close</li>

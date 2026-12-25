@@ -5,10 +5,11 @@
 //! the Container**, shown as a Files section attached under the container
 //! panel — not denotation badges on the container name chip itself.
 //!
-//! Decision (Alice 2026-12-25): FMS is `asx://fms/{container-id}`. Sidebar
-//! **File Cabinet** and **Files** open that page (reuse the tab if open).
-//! **New File** is the OS chooser (ingest). The page **New File** button
-//! uses the same picker for *that* container id. Not Settings. Not a modal.
+//! Decision (Alice 2026-12-25): FMS is `asx://fms/{container-id}`. Foot
+//! **File Cabinet** (left of Quick Links) and sidebar **Files** open that
+//! page (reuse the tab if open). **New File** is the OS chooser (ingest).
+//! The page **New File** button uses the same picker for *that* container
+//! id. Not Settings. Not a modal. Not a New* strip label.
 
 use crate::features::asx_fms;
 use crate::features::fms;
@@ -66,7 +67,7 @@ pub fn container_files_section(shell: &Shell, space_id: &str) -> gtk::Widget {
     box_.upcast()
 }
 
-/// Open the FMS page for the current container (sidebar File Cabinet / Files).
+/// Open the FMS page for the current container (foot File Cabinet / Files).
 pub fn open_for_current(shell: &Shell) {
     let id = shell.browser().current_space_id().to_string();
     open_for_space(shell, &id);

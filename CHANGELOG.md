@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.166 — 2026-12-25
+
+- **File Cabinet** is a foot icon immediately **left of Quick Links** (same visual family: icon, not a New* label). Opens `asx://fms/{container-id}` with tab reuse. New Container / New Tab / New File stay create actions in the sidebar strip.
+
 ## ASX Satellite face 0.8.165 — 2026-12-25
 
 - **Chrome tab reuse:** clicking Quick Links (or Help, About, Dashboard, Settings, constitution, disclaimer, this container’s FMS) focuses the existing tab of the same `asx://` / `copper://` host/path identity instead of opening another.
