@@ -79,6 +79,19 @@ impl SessionShape {
             None => self.tabs.len(),
         }
     }
+
+    /// Drop split-view tokens (tabs-only memory: keep URLs, forget splits).
+    pub fn without_splits(mut self) -> Self {
+        for e in &mut self.tabs {
+            e.split = None;
+        }
+        if let Some(pins) = &mut self.pins {
+            for e in pins {
+                e.split = None;
+            }
+        }
+        self
+    }
 }
 
 /// A space (`Space`): a row of tabs with a name, a colour and optionally its
@@ -270,6 +283,32 @@ impl ColorStop {
     pub fn hex(&self) -> String {
         let c = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         format!("#{:02x}{:02x}{:02x}", c(self.r), c(self.g), c(self.b))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_splits_clears_split_tokens() {
+        let shape = SessionShape {
+            tabs: vec![SessionEntry {
+                url: "https://example.com".into(),
+                split: Some("abc".into()),
+                ..Default::default()
+            }],
+            pins: Some(vec![SessionEntry {
+                url: "https://pin.example".into(),
+                split: Some("def".into()),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let stripped = shape.without_splits();
+        assert!(stripped.tabs[0].split.is_none());
+        assert!(stripped.pins.unwrap()[0].split.is_none());
+        assert_eq!(stripped.tabs[0].url, "https://example.com");
     }
 }
 

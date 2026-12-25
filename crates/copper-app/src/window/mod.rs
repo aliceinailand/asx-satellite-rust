@@ -131,7 +131,8 @@ impl Ui {
         body.append(&left_paned);
 
         // Path B: paned position owns width. Expanded chrome until collapse.
-        let want_collapsed = shell.settings().sidebar_collapsed();
+        let want_collapsed = shell.settings().remembers_geometry()
+            && shell.settings().sidebar_collapsed();
         column.apply_collapsed(want_collapsed, column.widget.upcast_ref());
         let start_w = if want_collapsed {
             column::COLLAPSED_WIDTH
@@ -688,7 +689,9 @@ impl Ui {
         }
         let from = self.left_paned.position();
         self.sidebar_collapsed.set(collapsed);
-        shell.update_settings(|st| st.set_sidebar_collapsed(collapsed));
+        if shell.settings().remembers_geometry() {
+            shell.update_settings(|st| st.set_sidebar_collapsed(collapsed));
+        }
         self.column
             .apply_collapsed(collapsed, &self.collapsed_css_host());
         match self.layout.get() {
@@ -807,7 +810,7 @@ impl Ui {
             if let Some(s) = weak.upgrade() {
                 if let Some(ui) = s.try_ui() {
                     *ui.width_save.borrow_mut() = None;
-                    if !ui.sidebar_collapsed.get() {
+                    if !ui.sidebar_collapsed.get() && s.settings().remembers_geometry() {
                         let w = (width as f64).clamp(column::WIDTH_MIN, column::WIDTH_MAX);
                         s.update_settings(|st| st.set_sidebar_width(w));
                     }

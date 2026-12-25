@@ -27,7 +27,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 const FILE: &str = "accessibility.json";
 
@@ -756,6 +755,42 @@ fn save_disk(state: &A11yState) {
     }
 }
 
+/// Write `accessibility.json` now (quit / discrete Aa choices).
+pub fn flush_save() {
+    SAVE_GEN.set(SAVE_GEN.get().wrapping_add(1));
+    STATE.with(|s| save_disk(&s.borrow()));
+}
+
+const FONT_IDS: [&str; 6] = [
+    "system",
+    "OpenDyslexic",
+    "Atkinson Hyperlegible",
+    "Lexie Read",
+    "Verdana",
+    "Arial",
+];
+
+fn apply_font_family(st: &mut A11yState, id: &str) {
+    st.font_family = id.into();
+    if id == "OpenDyslexic" || id == "Atkinson Hyperlegible" {
+        if st.letter_spacing <= 0.0 {
+            st.letter_spacing = 0.12;
+        }
+        if st.word_spacing <= 0.0 {
+            st.word_spacing = 0.16;
+        }
+        if (st.line_height - 1.5).abs() < 0.01 {
+            st.line_height = 1.6;
+        }
+    }
+}
+
+/// `None` when the GTK combo reports an invalid index (would otherwise
+/// clobber the saved typeface with `"system"`).
+fn font_id_at(index: usize) -> Option<&'static str> {
+    FONT_IDS.get(index).copied()
+}
+
 fn mirror_strip_layout_to_settings(shell: &Shell, layout: &[String]) {
     use copper_core::settings::keys;
     if let Ok(json) = serde_json::to_value(layout) {
@@ -1029,6 +1064,51 @@ pub fn accessibility_menu_construct_body(
             strip.show_font,
         ),
     );
+    let typeface = {
+        let current = with_state(|s| s.font_family.clone());
+        let mut btns = String::new();
+        for (id, label) in [
+            ("system", "System"),
+            ("OpenDyslexic", "OpenDyslexic"),
+            ("Atkinson Hyperlegible", "Atkinson Hyperlegible"),
+            ("Lexie Read", "Lexie Read"),
+            ("Verdana", "Verdana"),
+            ("Arial", "Arial"),
+        ] {
+            let sel = if id == current { " class=\"primary\"" } else { "" };
+            btns.push_str(&format!(
+                r#"<button type="button"{sel} onclick="asx('a11yPref',{{key:'font_family',value:'{id}'}})">{label}</button>"#,
+                id = crate::features::asx_chrome::html_escape_attr_public(id),
+                label = crate::features::asx_chrome::html_escape_lite_public(label),
+                sel = sel,
+            ));
+        }
+        btns
+    };
+    let text_size_btns = {
+        let current = with_state(|s| s.text_size);
+        let mut btns = String::new();
+        for (v, label) in [
+            (1.0_f64, "100%"),
+            (1.25, "125%"),
+            (1.5, "150%"),
+            (1.75, "175%"),
+            (2.0, "200%"),
+        ] {
+            let sel = if (current - v).abs() < 0.04 {
+                " class=\"primary\""
+            } else {
+                ""
+            };
+            btns.push_str(&format!(
+                r#"<button type="button"{sel} onclick="asx('a11yPref',{{key:'text_size',value:'{v}'}})">{label}</button>"#,
+                v = v,
+                label = label,
+                sel = sel,
+            ));
+        }
+        btns
+    };
     let force_dark_on = with_state(|s| s.force_dark);
     let force_dark_row = format!(
         r#"<label class="settings-toggle">
@@ -1044,6 +1124,8 @@ pub fn accessibility_menu_construct_body(
 <h1>Accessibility Menu</h1>
 <p class="lead">Aa on the header opens this page. Pick a section or tune the header strip below.</p>
 <nav class="jump" aria-label="Accessibility sections">
+  <a href="#sec-typeface">Typeface</a>
+  <a href="#sec-text-size">Text size</a>
   <a href="#sec-strip-menu">Header tool menu</a>
   <a href="#sec-strip-icons">Strip icons</a>
   <a href="#sec-customize">Customize strip</a>
@@ -1052,6 +1134,18 @@ pub fn accessibility_menu_construct_body(
   <a href="#sec-force-dark">Force dark (ASX theme)</a>
   <a href="#sec-advanced">Text &amp; display</a>
 </nav>
+
+<div class="card" id="sec-typeface">
+  <h2>Typeface</h2>
+  <p class="lead">Page font. Saved in <code>accessibility.json</code> (a setting, not session chrome).</p>
+  <div class="actions">{typeface}</div>
+</div>
+
+<div class="card" id="sec-text-size">
+  <h2>Text size</h2>
+  <p class="lead">Accessibility zoom for every page. Distinct from per-site Zoom − / +.</p>
+  <div class="actions">{text_size}</div>
+</div>
 
 <div class="card" id="sec-strip-menu">
   <h2>Header tool menu</h2>
@@ -1102,6 +1196,8 @@ pub fn accessibility_menu_construct_body(
   </div>
 </div>
 "##,
+        typeface = typeface,
+        text_size = text_size_btns,
         header_feature = header_feature_row,
         show_group = strip_chrome_bool_row(
             "show_group",
@@ -1116,6 +1212,44 @@ pub fn accessibility_menu_construct_body(
         touch = large_touch_row,
         force_dark = force_dark_row,
     )
+}
+
+/// Typeface / text-size from the Aa Construct menu (`a11yPref`).
+pub fn pref_message(shell: &Shell, body: &serde_json::Value) -> bool {
+    let Some(key) = body.get("key").and_then(|v| v.as_str()) else {
+        return true;
+    };
+    let Some(value) = body
+        .get("value")
+        .and_then(|v| v.as_str().map(|s| s.to_string()).or_else(|| {
+            v.as_f64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        }))
+    else {
+        return true;
+    };
+    match key {
+        "font_family" => {
+            if FONT_IDS.iter().any(|id| *id == value.as_str()) {
+                update_state(|st| apply_font_family(st, &value), shell);
+                shell.toast("Typeface saved");
+            } else {
+                shell.toast("Unknown typeface");
+            }
+        }
+        "text_size" => {
+            if let Ok(n) = value.parse::<f64>() {
+                let n = n.clamp(0.5, 3.0);
+                update_state(|st| st.text_size = n, shell);
+                shell.toast("Text size saved");
+            }
+        }
+        _ => {
+            shell.toast("Unknown accessibility preference");
+        }
+    }
+    true
 }
 
 /// Construct toggle for `force_dark` (`a11yForceDark` message).
@@ -1201,7 +1335,9 @@ fn with_state<R>(f: impl FnOnce(&A11yState) -> R) -> R {
 
 fn update_state(mut f: impl FnMut(&mut A11yState), shell: &Shell) {
     STATE.with(|s| f(&mut s.borrow_mut()));
-    schedule_save();
+    // Discrete Aa choices must hit disk before quit; sliders used to lose
+    // the last pick when the 500ms debounce never flushed on shutdown.
+    flush_save();
     refresh_all(shell);
     refresh_buttons();
     refresh_strip_chrome(shell);
@@ -1268,17 +1404,6 @@ pub fn refresh_strip_chrome(shell: &Shell) {
             tools_on && layout.iter().any(|x| x == "tooltips"),
         );
         reorder_strip_row(refs, &layout, &strip);
-    });
-}
-
-fn schedule_save() {
-    let save_gen = SAVE_GEN.get() + 1;
-    SAVE_GEN.set(save_gen);
-    glib::timeout_add_local_once(Duration::from_millis(500), move || {
-        if SAVE_GEN.get() != save_gen {
-            return;
-        }
-        STATE.with(|s| save_disk(&s.borrow()));
     });
 }
 
@@ -1871,16 +1996,8 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
         "Verdana",
         "Arial",
     ];
-    let font_ids = [
-        "system",
-        "OpenDyslexic",
-        "Atkinson Hyperlegible",
-        "Lexie Read",
-        "Verdana",
-        "Arial",
-    ];
     let font_sel = with_state(|s| {
-        font_ids
+        FONT_IDS
             .iter()
             .position(|id| *id == s.font_family)
             .unwrap_or(0)
@@ -1892,24 +2009,10 @@ pub fn preferences_page(shell: &Shell) -> adw::PreferencesPage {
         &fonts,
         font_sel,
         move |s, i| {
-            let id = font_ids.get(i).copied().unwrap_or("system");
-            update_state(
-                |st| {
-                    st.font_family = id.into();
-                    if id == "OpenDyslexic" || id == "Atkinson Hyperlegible" {
-                        if st.letter_spacing <= 0.0 {
-                            st.letter_spacing = 0.12;
-                        }
-                        if st.word_spacing <= 0.0 {
-                            st.word_spacing = 0.16;
-                        }
-                        if (st.line_height - 1.5).abs() < 0.01 {
-                            st.line_height = 1.6;
-                        }
-                    }
-                },
-                s,
-            );
+            let Some(id) = font_id_at(i) else {
+                return;
+            };
+            update_state(|st| apply_font_family(st, id), s);
         },
     ));
 
@@ -2691,6 +2794,25 @@ mod strip_chrome_tests {
 #[cfg(test)]
 mod force_dark_tests {
     use super::*;
+
+    #[test]
+    fn a11y_state_roundtrip_keeps_typeface_and_zoom() {
+        let mut s = A11yState::default();
+        s.font_family = "OpenDyslexic".into();
+        s.text_size = 1.25;
+        let bytes = serde_json::to_vec(&s).unwrap();
+        let back: A11yState = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(back.font_family, "OpenDyslexic");
+        assert!((back.text_size - 1.25).abs() < 0.001);
+    }
+
+    #[test]
+    fn invalid_combo_index_does_not_map_to_system() {
+        assert_eq!(font_id_at(0), Some("system"));
+        assert_eq!(font_id_at(1), Some("OpenDyslexic"));
+        assert!(font_id_at(usize::MAX).is_none());
+        assert!(font_id_at(FONT_IDS.len()).is_none());
+    }
 
     #[test]
     fn force_dark_false_by_default() {

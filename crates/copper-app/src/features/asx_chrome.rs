@@ -905,6 +905,9 @@ fn page_features_body(shell: &Shell) -> String {
     let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
     for (key, default, group, desc) in asx_safety::features::ALL {
         let on = asx_safety::feature_on(shell, key);
+        if *key == keys::FEATURE_READING_LIST || *key == keys::FEATURE_REMEMBER_CONTAINERS {
+            continue;
+        }
         if on {
             on_count += 1;
         }
@@ -2771,9 +2774,9 @@ fn page_help() -> String {
   <li><code>asx://stats</code> — Home (Alt+Home): Session · Hardware · live container stats</li>
   <li><code>asx://settings/fixes</code> (alias <code>asx://fixes</code>) — live-session remedies</li>
   <li><code>asx://settings/features</code> (alias <code>asx://features</code> / <code>asx://flags</code>) — feature toggles</li>
-  <li><code>asx://settings/accessibility</code> — Aa strip, Force dark (ASX theme), scroll strip</li>
+  <li><code>asx://settings/accessibility</code> — Aa typeface / text size, strip, Force dark (ASX theme)</li>
   <li><code>asx://settings/vps</code> (alias <code>asx://vps</code>) — container VPS / VPN on one page</li>
-  <li><code>asx://settings</code> — all preference toggles</li>
+  <li><code>asx://settings</code> — preference toggles; General has <strong>ASX Satellite Memory</strong></li>
   <li><code>asx://tools</code> — utilities card grid (Open vs Coming)</li>
   <li><code>asx://tools/calculator</code> (alias <code>asx://calculator</code>) — built-in calculator</li>
   <li><code>asx://tools/scorpion-review</code> — Alison Scorpion Review (paste-and-lint)</li>

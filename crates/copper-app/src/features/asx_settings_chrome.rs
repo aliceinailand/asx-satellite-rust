@@ -9,7 +9,7 @@ use crate::features::asx_safety;
 use crate::features::settings::general as settings_general;
 use crate::shell::{GtkShell, Shell};
 use copper_core::address::ENGINES;
-use copper_core::settings::{Look, ReadingDirection, keys};
+use copper_core::settings::{Look, ReadingDirection, SessionMemory, keys};
 use libadwaita::prelude::*;
 use serde_json::Value as JsonValue;
 
@@ -121,7 +121,7 @@ fn hub(shell: &Shell) -> String {
         .filter(|p| p.id != "about") // About is asx://about strip
         .map(|p| {
             let subtitle = match p.id.as_str() {
-                "general" => "Look, search, splash, spellcheck",
+                "general" => "Look, search, ASX Satellite Memory",
                 "tabs" => "Layout, switching, calendar pin",
                 "privacy" => "Cookies, cache, history, shields",
                 "intelligence" => "Model keys and AI helpers",
@@ -277,6 +277,8 @@ fn page_general(shell: &Shell) -> String {
 <h1>General</h1>
 <p class="lead">Appearance, search, downloads, spell check. Current look: <strong>{look}</strong>.</p>
 
+{memory}
+
 <div class="card">
   <h2>Appearance</h2>
   <div class="actions">
@@ -316,6 +318,7 @@ fn page_general(shell: &Shell) -> String {
 "#,
         look = crate::features::asx_chrome::html_escape_lite_public(look),
         ver = crate::features::asx_chrome::html_escape_lite_public(env!("CARGO_PKG_VERSION")),
+        memory = satellite_memory_section(shell),
         splash = bool_row(
             shell,
             keys::SPLASH_ANIMATION,
@@ -350,6 +353,49 @@ fn page_general(shell: &Shell) -> String {
         desk = crate::features::asx_chrome::html_escape_lite_public(&settings_general::desktop_id()),
     );
     wrap("General", &body)
+}
+
+fn satellite_memory_section(shell: &Shell) -> String {
+    let current = shell.settings().session_memory();
+    let mut actions = String::new();
+    for (mode, title, detail) in [
+        (
+            SessionMemory::Off,
+            "Do not remember session changes",
+            "Window size, tabs, and other session state are never remembered. Next launch starts clean. Your Settings (including this choice and Aa) still persist.",
+        ),
+        (
+            SessionMemory::Tabs,
+            "Only remember session tabs",
+            "Restore tabs only. Do not remember window size, geometry, zoom, split, or other non-tab session state.",
+        ),
+        (
+            SessionMemory::Full,
+            "Remember session",
+            "Remember window size, tabs, splits, and sidebar geometry (current default).",
+        ),
+    ] {
+        let sel = if mode == current { " class=\"primary\"" } else { "" };
+        actions.push_str(&format!(
+            r#"<p><button type="button"{sel} onclick="asx('setString',{{key:'{key}',value:'{val}'}})">{title}</button><br/><span class="mono" style="opacity:0.8">{detail}</span></p>"#,
+            key = keys::SESSION_MEMORY,
+            val = mode.as_str(),
+            title = title,
+            detail = detail,
+            sel = sel,
+        ));
+    }
+    format!(
+        r#"
+<div class="card" id="sec-satellite-memory">
+  <h2>ASX Satellite Memory</h2>
+  <p class="lead">What to restore on next launch. Settings prefs always persist. Key <code>{key}</code>.</p>
+  {actions}
+</div>
+"#,
+        key = keys::SESSION_MEMORY,
+        actions = actions,
+    )
 }
 
 fn language_pack_buttons(shell: &Shell) -> String {
@@ -1052,6 +1098,13 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
             crate::features::asx_a11y::force_dark_message(shell, body);
             true
         }
+        "a11yPref" => {
+            crate::features::asx_a11y::pref_message(shell, body);
+            if let Some(id) = shell.active_id() {
+                shell.reload(&id);
+            }
+            true
+        }
         "setString" => {
             let Some(key) = body.get("key").and_then(|v| v.as_str()) else {
                 return true;
@@ -1072,6 +1125,21 @@ pub fn on_message(shell: &Shell, op: &str, body: &JsonValue) -> bool {
                 );
             } else if key == keys::UI_READING_DIRECTION {
                 crate::features::asx_rtl_tabs::set_reading_direction(shell, value);
+                return true;
+            } else if key == keys::SESSION_MEMORY {
+                let memory = SessionMemory::parse(value).unwrap_or(SessionMemory::Full);
+                shell.update_settings(|st| st.set_session_memory(memory));
+                if !memory.remembers_tabs() {
+                    shell.save_now();
+                }
+                shell.toast(match memory {
+                    SessionMemory::Off => "Session changes will not be remembered",
+                    SessionMemory::Tabs => "Only session tabs will be remembered",
+                    SessionMemory::Full => "Full session will be remembered",
+                });
+                if let Some(id) = shell.active_id() {
+                    shell.reload(&id);
+                }
                 return true;
             } else {
                 shell.update_settings(|st| st.set(key, value));
@@ -1175,5 +1243,6 @@ fn string_key_allowed(key: &str) -> bool {
             | keys::VPN_CUSTOM_PROXY
             | keys::VPN_PROVIDER
             | keys::UI_READING_DIRECTION
+            | keys::SESSION_MEMORY
     )
 }

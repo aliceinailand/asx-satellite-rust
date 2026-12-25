@@ -41,6 +41,9 @@ pub const COLLAPSE_THRESHOLD: i32 = 60;
 pub const EXPAND_THRESHOLD: i32 = 250;
 
 pub fn sidebar_width_px(shell: &Shell) -> i32 {
+    if !shell.settings().remembers_geometry() {
+        return WIDTH as i32;
+    }
     shell
         .settings()
         .get(keys::SIDEBAR_WIDTH)

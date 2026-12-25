@@ -123,7 +123,18 @@ pub mod keys {
     /// Persist containers/tabs across launches (`session.json` + silent
     /// container autosave). Default true. When false, quit leaves an empty
     /// session; Crash Recovery can still offer a restore toast.
+    /// Kept in sync with [`SESSION_MEMORY`] (`off` → false, `tabs`/`full` → true).
     pub const FEATURE_REMEMBER_CONTAINERS: &str = "features.remember_containers";
+    /// ASX Satellite Memory: `off` | `tabs` | `full`. Default `full`
+    /// (today’s remember-everything behavior). Absent +
+    /// [`FEATURE_REMEMBER_CONTAINERS`] false → `off`.
+    pub const SESSION_MEMORY: &str = "session.memory";
+    /// Last window width (points). Session chrome; restored only when
+    /// [`SESSION_MEMORY`] is `full`.
+    pub const WINDOW_WIDTH: &str = "window.width";
+    /// Last window height (points). Session chrome; restored only when
+    /// [`SESSION_MEMORY`] is `full`.
+    pub const WINDOW_HEIGHT: &str = "window.height";
     /// On restore load policy when Startup Hibernation is on:
     /// `active` | `adjacent` | `all` | `first_n`. Default `active`.
     pub const RESTORE_LOAD: &str = "session.restore_load";
@@ -355,6 +366,46 @@ impl ReadingDirection {
             "auto" => Some(ReadingDirection::Auto),
             _ => None,
         }
+    }
+}
+
+/// How much of the last run to restore. Settings prefs (including this
+/// radio and Aa appearance) always persist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionMemory {
+    /// No `session.json` / geometry / tab restore. Next launch starts clean.
+    Off,
+    /// Tabs (and containers) only. No window size, sidebar width, split, or
+    /// per-site zoom restore.
+    Tabs,
+    /// Window size, tabs, splits, sidebar geometry (current default).
+    Full,
+}
+
+impl SessionMemory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Tabs => "tabs",
+            Self::Full => "full",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "off" | "none" | "never" => Some(Self::Off),
+            "tabs" | "tabs_only" | "tabs-only" => Some(Self::Tabs),
+            "full" | "session" | "all" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    pub fn remembers_tabs(self) -> bool {
+        self != Self::Off
+    }
+
+    pub fn remembers_geometry(self) -> bool {
+        self == Self::Full
     }
 }
 
@@ -711,6 +762,31 @@ impl Settings {
         self.set(keys::SECTIONS_ARCHIVE, v.as_str());
     }
 
+    /// ASX Satellite Memory (`session.memory`). Default [`SessionMemory::Full`].
+    pub fn session_memory(&self) -> SessionMemory {
+        if let Some(m) = self.string(keys::SESSION_MEMORY).and_then(SessionMemory::parse) {
+            return m;
+        }
+        if self.bool_or(keys::FEATURE_REMEMBER_CONTAINERS, true) {
+            SessionMemory::Full
+        } else {
+            SessionMemory::Off
+        }
+    }
+
+    pub fn set_session_memory(&mut self, memory: SessionMemory) {
+        self.set(keys::SESSION_MEMORY, memory.as_str());
+        self.set(keys::FEATURE_REMEMBER_CONTAINERS, memory.remembers_tabs());
+    }
+
+    pub fn remembers_tabs(&self) -> bool {
+        self.session_memory().remembers_tabs()
+    }
+
+    pub fn remembers_geometry(&self) -> bool {
+        self.session_memory().remembers_geometry()
+    }
+
     /// The zoom kept for `host` (1.0 when none).
     pub fn zoom_for(&self, host: &str) -> f64 {
         self.number(&format!("{}{host}", keys::ZOOM_PREFIX))
@@ -1019,6 +1095,29 @@ mod tests {
     }
 
     #[test]
+    fn session_memory_defaults_full_and_migrates_remember_containers() {
+        let mut s = Settings::default();
+        assert_eq!(s.session_memory(), SessionMemory::Full);
+        assert!(s.remembers_tabs());
+        assert!(s.remembers_geometry());
+        s.set(keys::FEATURE_REMEMBER_CONTAINERS, false);
+        assert_eq!(s.session_memory(), SessionMemory::Off);
+        assert!(!s.remembers_tabs());
+        assert!(!s.remembers_geometry());
+        s.set_session_memory(SessionMemory::Tabs);
+        assert_eq!(s.string(keys::SESSION_MEMORY), Some("tabs"));
+        assert!(s.bool_or(keys::FEATURE_REMEMBER_CONTAINERS, false));
+        assert!(s.remembers_tabs());
+        assert!(!s.remembers_geometry());
+        s.set_session_memory(SessionMemory::Full);
+        assert_eq!(s.session_memory(), SessionMemory::Full);
+        s.set_session_memory(SessionMemory::Off);
+        assert!(!s.bool_or(keys::FEATURE_REMEMBER_CONTAINERS, true));
+        assert_eq!(keys::SESSION_MEMORY, "session.memory");
+        assert_eq!(keys::WINDOW_WIDTH, "window.width");
+        assert_eq!(keys::WINDOW_HEIGHT, "window.height");
+    }
+
     fn autogroup_ignore_domains_default_empty_and_persists() {
         let mut s = Settings::default();
         assert!(s.autogroup_ignore_domains().is_empty());

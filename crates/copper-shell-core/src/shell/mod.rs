@@ -1143,7 +1143,9 @@ impl<P: Platform> Shell<P> {
             .filter(|t| !t.private)
             .and_then(|t| zoom_host(&t.url));
         if let Some(host) = site {
-            self.update_settings(|s| s.set_zoom_for(&host, next));
+            if self.settings().remembers_geometry() {
+                self.update_settings(|s| s.set_zoom_for(&host, next));
+            }
         }
         if (next - 1.0).abs() > 0.001 {
             self.toast(&format!("{}%", (next * 100.0).round()));
@@ -1468,19 +1470,20 @@ impl<P: Platform> Shell<P> {
             return;
         }
         let generation = self.browser().generation();
-        // ASX: Remember Containers off → empty session.json so next launch
-        // starts clean. Crash Recovery uses a separate working-session file.
-        let remember = self
-            .settings()
-            .bool_or(copper_core::settings::keys::FEATURE_REMEMBER_CONTAINERS, true);
-        if !remember {
+        // ASX Satellite Memory: off → empty session.json; tabs → session
+        // without splits; full → current window + tabs + splits.
+        let memory = self.settings().session_memory();
+        if !memory.remembers_tabs() {
             self.0.saved_generation.set(generation);
             self.0
                 .saver
                 .schedule_session(copper_core::session::SessionShape::default(), true);
         } else if generation != self.0.saved_generation.get() {
             self.0.saved_generation.set(generation);
-            let shape = self.browser().to_session();
+            let mut shape = self.browser().to_session();
+            if !memory.remembers_geometry() {
+                shape = shape.without_splits();
+            }
             self.0.saver.schedule_session(shape, true);
         }
         if self.0.settings_dirty.replace(false) {

@@ -72,5 +72,5 @@ pub use downloads::{Downloads, Keep};
 pub use history::{History, Suggestion, SuggestionKind, Visit};
 pub use saver::Saver;
 pub use session::{SessionEntry, SessionShape, Space, SpaceLock};
-pub use settings::Settings;
+pub use settings::{SessionMemory, Settings};
 pub use store::{DataFile, FileModel, LoadSource, Loaded, Paths, Store, StoreError};

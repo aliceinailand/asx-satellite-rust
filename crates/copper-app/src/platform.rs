@@ -7,10 +7,10 @@
 //! [`ShellView`] call lands on the widgets in [`crate::window`].
 
 use crate::actions::Registry;
-use crate::shell::Shell;
+use crate::shell::{GtkShell, Shell};
 use crate::window::{Refresh, Ui};
 use copper_core::TabId;
-use copper_core::settings::{Look, TabsPosition};
+use copper_core::settings::{keys, Look, TabsPosition};
 use copper_engine_webkitgtk::{WebKitEngine, WebKitPage};
 use copper_shell_core::format::{Calendar, Civil};
 use copper_shell_core::shell::pages::PageSlot;
@@ -320,9 +320,12 @@ impl ShellView<Gtk> for GtkView {
     /// Closing the window writes everything; a light/dark switch of the
     /// system redraws the tints. Then the window shows.
     fn present(&self, shell: &Shell) {
+        restore_window_geometry(self, shell);
         let weak = shell.downgrade();
         self.window.connect_close_request(move |_| {
             if let Some(s) = weak.upgrade() {
+                crate::features::asx_a11y::flush_save();
+                persist_window_geometry(&s);
                 s.shutdown();
             }
             glib::Propagation::Proceed
@@ -368,6 +371,32 @@ impl ShellView<Gtk> for GtkView {
 
     fn load_icon(&self, path: &Path) -> Option<gdk::Texture> {
         gdk::Texture::from_filename(path).ok()
+    }
+}
+
+fn restore_window_geometry(view: &GtkView, shell: &Shell) {
+    if !shell.settings().remembers_geometry() {
+        return;
+    }
+    let w = shell.settings().number(keys::WINDOW_WIDTH).unwrap_or(0.0) as i32;
+    let h = shell.settings().number(keys::WINDOW_HEIGHT).unwrap_or(0.0) as i32;
+    if w >= 640 && h >= 480 {
+        view.window.set_default_size(w, h);
+    }
+}
+
+pub fn persist_window_geometry(shell: &Shell) {
+    if !shell.settings().remembers_geometry() {
+        return;
+    }
+    let win = shell.window();
+    let w = win.width();
+    let h = win.height();
+    if w >= 640 && h >= 480 {
+        shell.update_settings(|st| {
+            st.set(keys::WINDOW_WIDTH, w as f64);
+            st.set(keys::WINDOW_HEIGHT, h as f64);
+        });
     }
 }
 

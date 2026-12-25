@@ -18,7 +18,7 @@ pub fn page(shell: &Shell) -> adw::PreferencesPage {
 
     for (key, default, group_name, desc) in asx_safety::features::ALL {
         // Reading List merged into Star System (0.8.0) — keep key for migration, hide row.
-        if *key == keys::FEATURE_READING_LIST {
+        if *key == keys::FEATURE_READING_LIST || *key == keys::FEATURE_REMEMBER_CONTAINERS {
             let _ = default;
             continue;
         }

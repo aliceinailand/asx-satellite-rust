@@ -10,6 +10,11 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.160 — 2026-12-24
+
+- **Aa persistence:** typeface and accessibility text size save immediately to `accessibility.json`. Invalid GTK combo index no longer resets the font.
+- **ASX Satellite Memory** (`session.memory`): off / tabs-only / full (default). Settings prefs including Aa still persist when session memory is off.
+
 ## ASX Satellite face 0.8.159 — 2026-12-24
 
 - **`asx://disclaimer`:** pack-only Disclaimer & Safety Contract, companion to constitution Section VIII. Charter bytes unchanged.

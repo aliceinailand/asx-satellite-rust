@@ -39,19 +39,34 @@ pub fn load(store: &Store) -> Loaded {
         _ => {}
     };
 
-    // history.json is the biggest file (a megabyte and more): read it on
-    // a thread of its own while the session is read and the tabs built.
+    // Settings first: ASX Satellite Memory decides whether session.json
+    // is restored. History still loads on a helper thread.
+    let settings = match store.load::<serde_json::Map<String, serde_json::Value>>() {
+        Ok(l) => Settings::new(l.value),
+        Err(e) => {
+            tracing::error!(error = %e, "settings.json");
+            Settings::default()
+        }
+    };
     std::thread::scope(|scope| {
         let history = scope.spawn(|| store.load::<Vec<copper_core::history::Visit>>());
-        let session: SessionShape = match store.load::<SessionShape>() {
-            Ok(l) => {
-                note(&mut notice, "tabs", &l.source);
-                l.value
-            }
-            Err(e) => {
-                tracing::error!(error = %e, "session.json");
-                notice.get_or_insert_with(|| "Your tabs couldn’t be read.".into());
-                SessionShape::default()
+        let session: SessionShape = if !settings.remembers_tabs() {
+            SessionShape::default()
+        } else {
+            match store.load::<SessionShape>() {
+                Ok(l) => {
+                    note(&mut notice, "tabs", &l.source);
+                    if settings.remembers_geometry() {
+                        l.value
+                    } else {
+                        l.value.without_splits()
+                    }
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "session.json");
+                    notice.get_or_insert_with(|| "Your tabs couldn’t be read.".into());
+                    SessionShape::default()
+                }
             }
         };
         let browser = browser_from(&session);
@@ -71,13 +86,6 @@ pub fn load(store: &Store) -> Loaded {
             Err(e) => {
                 tracing::error!(error = %e, "bookmarks.json");
                 Bookmarks::default()
-            }
-        };
-        let settings = match store.load::<serde_json::Map<String, serde_json::Value>>() {
-            Ok(l) => Settings::new(l.value),
-            Err(e) => {
-                tracing::error!(error = %e, "settings.json");
-                Settings::default()
             }
         };
         Loaded {
@@ -205,10 +213,74 @@ mod tests {
         let first = load(&store);
         assert_eq!(first.browser.all_tabs().count(), 0);
         assert!(first.notice.is_none());
+        assert_eq!(
+            first.settings.session_memory(),
+            copper_core::SessionMemory::Full
+        );
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::write(dir.join("data/session.json"), b"{ not json").unwrap();
         let broken = load(&store);
         assert!(broken.notice.is_some(), "a broken session is never silent");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_off_skips_session_tabs() {
+        let dir = std::env::temp_dir().join(format!(
+            "copper-app-session-mem-off-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::write(
+            dir.join("config/settings.json"),
+            br#"{"session.memory":"off"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("data/session.json"),
+            br#"{"tabs":[{"url":"https://example.com","title":"ex"}],"active":0}"#,
+        )
+        .unwrap();
+        let store = Store::new(copper_core::store::Paths::new(
+            dir.join("data"),
+            dir.join("config"),
+        ));
+        let loaded = load(&store);
+        assert_eq!(loaded.settings.session_memory(), copper_core::SessionMemory::Off);
+        assert_eq!(loaded.browser.all_tabs().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_tabs_strips_splits() {
+        let dir = std::env::temp_dir().join(format!(
+            "copper-app-session-mem-tabs-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::write(
+            dir.join("config/settings.json"),
+            br#"{"session.memory":"tabs"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("data/session.json"),
+            br#"{"tabs":[{"url":"https://example.com","title":"ex","split":"uuid-1"}],"active":0}"#,
+        )
+        .unwrap();
+        let store = Store::new(copper_core::store::Paths::new(
+            dir.join("data"),
+            dir.join("config"),
+        ));
+        let loaded = load(&store);
+        assert_eq!(loaded.settings.session_memory(), copper_core::SessionMemory::Tabs);
+        assert_eq!(loaded.browser.all_tabs().count(), 1);
+        let shape = loaded.browser.to_session();
+        assert!(shape.tabs.iter().all(|t| t.split.is_none()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -209,6 +209,8 @@ pub fn run(opts: Options) -> ExitCode {
         crate::window::tab_rendezvous::release();
         SHELL.with(|s| {
             if let Some(shell) = s.borrow_mut().take() {
+                crate::features::asx_a11y::flush_save();
+                crate::platform::persist_window_geometry(&shell);
                 shell.shutdown();
             }
         });

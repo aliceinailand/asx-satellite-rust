@@ -142,8 +142,12 @@ pub fn combo(
     r.set_selected(selected as u32);
     let weak = shell.downgrade();
     r.connect_selected_notify(move |r| {
+        let i = r.selected();
+        if i == gtk::INVALID_LIST_POSITION {
+            return;
+        }
         if let Some(s) = weak.upgrade() {
-            f(&s, r.selected() as usize);
+            f(&s, i as usize);
         }
     });
     r
