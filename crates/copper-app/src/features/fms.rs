@@ -264,6 +264,11 @@ pub async fn fms_ingest_at_for_space(
 
     // Append to activity.jsonl
     let activity_path = hash_dir.join("activity.jsonl");
+    let extract_status = match seal.get("extraction") {
+        Some(ex) if ex.get("error").is_some() => "extract_failed",
+        Some(_) => "extracted",
+        None => "none",
+    };
     let mut activity_entry = serde_json::json!({
         "at": &added_at,
         "disposition": "accepted",
@@ -274,6 +279,7 @@ pub async fn fms_ingest_at_for_space(
         "chat_id": chat_id,
         "context": context,
         "payload_ref": PAYLOAD_BIN,
+        "extract_status": extract_status,
     });
     if let Some(sid) = space_id {
         activity_entry["space_id"] = serde_json::json!(sid);
@@ -571,6 +577,22 @@ pub async fn reconstruct_named_copy_at(root: &Path, sha256: &str) -> Result<Path
     let dest = dest_dir.join(&orig_name);
     fs::copy(&payload, &dest).await?;
     Ok(dest)
+}
+
+/// Data path for chrome `asx('fmsOpenSeal', {sha256})`. Reconstructs a named
+/// temp copy from `{sha256}/payload.bin`. Does not use the original OS path.
+pub async fn execute_fms_open_seal(
+    root: &Path,
+    chrome_body: &serde_json::Value,
+) -> Result<PathBuf, FmsError> {
+    let sha256 = chrome_body
+        .get("sha256")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if sha256.is_empty() {
+        return Err(FmsError::MissingPayload("(empty sha256)".into()));
+    }
+    reconstruct_named_copy_at(root, sha256).await
 }
 
 /// SHA-256 of in-memory bytes (tests + small helpers).
@@ -1031,6 +1053,89 @@ mod tests {
         assert!(reject.contains(&first.sha256));
         assert!(reject.contains("first_seen"));
         assert!(!root.path().join("SPACE-B").exists());
+        // PLAN Task 4 current behavior (Alice A): second container does not
+        // gain membership. edges.jsonl is HOLD until Alice picks B.
+        let listed_a = list_seal_denotations_for_space_at(root.path(), "SPACE-A", false);
+        let listed_b = list_seal_denotations_for_space_at(root.path(), "SPACE-B", false);
+        assert_eq!(listed_a.len(), 1);
+        assert!(
+            listed_b.is_empty(),
+            "HIT must not invent cross-container edges without Alice"
+        );
+    }
+
+    #[tokio::test]
+    async fn activity_jsonl_snapshots_doctrine_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("note.txt");
+        std::fs::write(&src, b"activity-shape").unwrap();
+        let first = fms_ingest_at_for_space(root.path(), &src, Some("chat-12"), "new_file", Some("SPACE-A"))
+            .await
+            .unwrap();
+        let _ = fms_ingest_at_for_space(root.path(), &src, Some("chat-18"), "new_file", Some("SPACE-B"))
+            .await;
+        let events = fs::read_to_string(root.path().join(&first.sha256).join("activity.jsonl"))
+            .await
+            .unwrap();
+        let lines: Vec<&str> = events.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let accept: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(accept["disposition"].as_str(), Some("accepted"));
+        assert!(accept["at"].as_str().unwrap().contains('T'));
+        assert_eq!(accept["sha256"].as_str(), Some(first.sha256.as_str()));
+        assert_eq!(accept["size_bytes"].as_u64(), Some(first.size_bytes));
+        assert_eq!(accept["extract_status"].as_str(), Some("none"));
+        assert_eq!(accept["context"].as_str(), Some("new_file"));
+        assert!(accept.get("trust_current").is_none(), "do not invent TAR fields");
+        let reject: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(reject["disposition"].as_str(), Some("rejected_duplicate"));
+        assert_eq!(reject["sha256"].as_str(), Some(first.sha256.as_str()));
+        assert!(reject.get("first_seen").and_then(|v| v.as_str()).is_some());
+        assert_eq!(reject["chat_id"].as_str(), Some("chat-18"));
+    }
+
+    #[tokio::test]
+    async fn fms_open_seal_chrome_body_reconstructs_after_source_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("brief.txt");
+        std::fs::write(&src, b"chrome-open-bytes").unwrap();
+        let payload = fms_ingest_at_for_space(
+            root.path(),
+            &src,
+            None,
+            "test",
+            Some("SPACE-OPEN"),
+        )
+        .await
+        .unwrap();
+        let den = list_seal_denotations_for_space_at(root.path(), "SPACE-OPEN", false);
+        let html = crate::features::asx_fms::render_page("SPACE-OPEN", Some("Work"), &den);
+        assert!(html.contains(&format!("data-fms-open=\"{}\"", payload.sha256)));
+        assert!(html.contains("asx('fmsOpenSeal'"));
+        let chrome_body = serde_json::json!({
+            "op": "fmsOpenSeal",
+            "sha256": payload.sha256,
+        });
+        std::fs::remove_file(&src).unwrap();
+        let opened = execute_fms_open_seal(root.path(), &chrome_body)
+            .await
+            .unwrap();
+        assert_eq!(opened.file_name().unwrap(), "brief.txt");
+        assert_eq!(std::fs::read(&opened).unwrap(), b"chrome-open-bytes");
+        assert_ne!(opened, payload.path);
+    }
+
+    #[tokio::test]
+    async fn fms_open_seal_chrome_body_missing_is_unverified() {
+        let root = tempfile::tempdir().unwrap();
+        let chrome_body = serde_json::json!({
+            "op": "fmsOpenSeal",
+            "sha256": "aa".repeat(32),
+        });
+        let err = execute_fms_open_seal(root.path(), &chrome_body)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("UNVERIFIED"));
     }
 
     #[tokio::test]

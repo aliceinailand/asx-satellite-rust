@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.168 — 2026-12-27
+
+- **FMS Open chrome path:** `asx('fmsOpenSeal')` reconstructs from `payload.bin` through a shared handler (`execute_fms_open_seal`). Live GTK Open click remains UNVERIFIED. Activity accept lines include doctrine `extract_status`; HIT still does not invent cross-container edges (PLAN Task 4 Alice A).
+
 ## ASX Satellite face 0.8.167 — 2026-12-25
 
 - **FMS payload:** ingest MISS copies bytes to `fms/{sha256}/payload.bin`. The File Memory System page **Open** uses that copy, not only the original OS path. Legacy seals without a copy stay UNVERIFIED. VersionedSegmentVault still HOLD.

@@ -179,14 +179,16 @@ pub fn ingest_path(shell: &Shell, path: &Path, context: &str) {
     ingest_path_for_space(shell, path, context, &space_id);
 }
 
+/// Chrome `asx('fmsOpenSeal', {sha256})` — same JSON the FMS page script sends.
+pub fn open_sealed_payload_from_chrome(shell: &Shell, body: &serde_json::Value) {
+    let sha256 = body.get("sha256").and_then(|v| v.as_str()).unwrap_or("");
+    open_sealed_payload(shell, sha256);
+}
+
 /// Open reconstructed bytes from `{sha256}/payload.bin`. Not the original OS path.
 /// Legacy seals without a copy toast UNVERIFIED (do not invent bytes).
 pub fn open_sealed_payload(shell: &Shell, sha256: &str) {
-    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        shell.toast("UNVERIFIED: no sealed payload copy");
-        return;
-    }
-    let sha256 = sha256.to_string();
+    let chrome_body = serde_json::json!({ "op": "fmsOpenSeal", "sha256": sha256 });
     let weak = shell.downgrade();
     glib::spawn_future_local(async move {
         let root = match crate::features::fms::default_fms_root() {
@@ -198,24 +200,22 @@ pub fn open_sealed_payload(shell: &Shell, sha256: &str) {
                 return;
             }
         };
-        match crate::features::fms::open_payload_at(&root, &sha256) {
-            Err(_) => {
+        match crate::features::fms::execute_fms_open_seal(&root, &chrome_body).await {
+            Ok(path) => {
+                if let Some(s) = weak.upgrade() {
+                    crate::features::asx_file_drop::open_local_file(&s, &path);
+                }
+            }
+            Err(crate::features::fms::FmsError::MissingPayload(_)) => {
                 if let Some(s) = weak.upgrade() {
                     s.toast("UNVERIFIED: no sealed payload copy");
                 }
             }
-            Ok(_) => match crate::features::fms::reconstruct_named_copy_at(&root, &sha256).await {
-                Ok(path) => {
-                    if let Some(s) = weak.upgrade() {
-                        crate::features::asx_file_drop::open_local_file(&s, &path);
-                    }
+            Err(e) => {
+                if let Some(s) = weak.upgrade() {
+                    s.toast(&format!("UNVERIFIED: {e}"));
                 }
-                Err(e) => {
-                    if let Some(s) = weak.upgrade() {
-                        s.toast(&format!("UNVERIFIED: {e}"));
-                    }
-                }
-            },
+            }
         }
     });
 }
