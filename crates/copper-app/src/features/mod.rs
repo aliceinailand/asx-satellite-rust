@@ -44,6 +44,7 @@ pub mod asx_notify;
 pub mod asx_notifications;
 pub mod asx_reading_list;
 pub mod asx_star_system;
+pub mod asx_stars;
 pub mod asx_safety;
 pub mod asx_screenshot;
 pub mod asx_page_actions;

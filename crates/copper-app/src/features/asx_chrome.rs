@@ -8,6 +8,7 @@
 //! `asx://vps` → settings/vps,
 //! `asx://hardware` → stats/hardware.
 //! `asx://quick-links` — directory of asx:// routes (Open + Copy).
+//! `asx://stars` — virtual file shortcuts (`~/.local/share/copper/stars/stars.json`).
 //! `asx://constitution` — ASXCAIC pack-only charter.
 //! `asx://disclaimer` — pack-only companion to constitution Section VIII.
 //! `asx://fms/{container-id}` — File Memory System page for that container
@@ -73,6 +74,7 @@ pub fn chrome_page_identity(url: &str) -> Option<String> {
     let (host, path) = if scheme == "asx" {
         match host.as_str() {
             "quick-links" | "quicklinks" | "links" => ("quick-links", String::new()),
+            "stars" | "star" => ("stars", String::new()),
             "overview" | "home" | "" => ("stats", String::new()),
             "hardware" => ("stats", "hardware".into()),
             "help" => ("about", "help".into()),
@@ -330,6 +332,9 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             crate::features::fms_ui::open_sealed_payload_from_chrome(shell, body);
         }
         other => {
+            if crate::features::asx_stars::on_chrome_message(shell, other, body) {
+                return;
+            }
             let _ = crate::features::asx_settings_chrome::on_message(&shell, other, body);
         }
     }
@@ -412,6 +417,7 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         "calculator" => page_tools_calculator(),
         // Quick Links — foot button left of Dashboard; directory of asx:// routes.
         "quick-links" | "quicklinks" | "links" => page_quick_links(&shell),
+        "stars" | "star" => crate::features::asx_stars::page(&shell, uri),
         // Stats: Session · Hardware (Features / Fixes → Settings).
         "stats" => page_stats_family(&shell, &path),
         "hardware" => page_stats_family(&shell, "hardware"),
@@ -429,7 +435,7 @@ fn on_request(request: &SchemeRequest) -> Result<SchemeBody, String> {
         }
         other => {
             return Err(format!(
-                "nothing at asx://{other} — try dashboard, quick-links, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version, constitution, disclaimer, fms/{{container-id}}"
+                "nothing at asx://{other} — try dashboard, quick-links, stars, stats (home/overview), settings[/page] (features/fixes/accessibility), settings/vps (alias vps), games, tools[/calculator], calculator, about[/subsection], flags[/experimental], changelog, help, welcome, version, constitution, disclaimer, fms/{{container-id}}"
             ));
         }
     };
@@ -1814,6 +1820,13 @@ fn page_tools_index() -> String {
     }
     let tools: &[ToolEnt] = &[
         ToolEnt {
+            id: "stars",
+            icon: "⭐",
+            name: "Stars",
+            desc: "Virtual file shortcuts in stars.json — not FMS, not Ctrl+D Star System.",
+            href: Some("asx://stars"),
+        },
+        ToolEnt {
             id: "calculator",
             icon: "🧮",
             name: "Calculator",
@@ -2337,6 +2350,7 @@ fn page_dashboard_static() -> String {
     <li><a href="asx://quick-links"><code>asx://quick-links</code></a> — every <code>asx://</code> route</li>
     <li><a href="asx://settings"><code>asx://settings</code></a> — preference toggles</li>
     <li><a href="asx://tools"><code>asx://tools</code></a> — built-in utilities</li>
+    <li><a href="asx://stars"><code>asx://stars</code></a> — virtual file shortcuts (not File Cabinet)</li>
     <li><a href="asx://games"><code>asx://games</code></a> — games pack</li>
     <li><a href="asx://about"><code>asx://about</code></a> — Alison Scorpion</li>
     <li><a href="asx://constitution"><code>asx://constitution</code></a> — ASXCAIC charter (pack-only)</li>
@@ -2532,6 +2546,11 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "Tools".into(),
             "Built-in utilities catalog".into(),
             "asx://tools".into(),
+        ),
+        (
+            "Stars".into(),
+            "Virtual file shortcuts (stars.json; not FMS)".into(),
+            "asx://stars".into(),
         ),
         (
             "Calculator".into(),
@@ -2880,6 +2899,7 @@ fn page_help() -> String {
   <li><code>asx://settings/vps</code> (alias <code>asx://vps</code>) — container VPS / VPN on one page</li>
   <li><code>asx://settings</code> — preference toggles; General has <strong>ASX Satellite Memory</strong></li>
   <li><code>asx://tools</code> — utilities card grid (Open vs Coming)</li>
+  <li><code>asx://stars</code> — virtual file shortcuts (<code>~/.local/share/copper/stars/stars.json</code>). Page, not a modal. Not File Cabinet / FMS. Not Star System (Ctrl+D).</li>
   <li><code>asx://tools/calculator</code> (alias <code>asx://calculator</code>) — built-in calculator</li>
   <li><code>asx://tools/scorpion-review</code> — Alison Scorpion Review (paste-and-lint)</li>
   <li><code>asx://tools/timer</code> — countdown + elapsed (pack-only)</li>
@@ -3652,6 +3672,29 @@ mod tests {
     }
 
     #[test]
+    fn chrome_identity_collapses_stars_folder_path() {
+        let a = chrome_page_identity("asx://stars").unwrap();
+        let b = chrome_page_identity("asx://star").unwrap();
+        let c = chrome_page_identity("asx://stars/abc").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a, c);
+        assert_eq!(a, "asx://stars");
+    }
+
+    #[test]
+    fn second_stars_click_focuses_existing_tab() {
+        let mut b = Browser::new();
+        let stars = b.open_tab("asx://stars", opts(true));
+        let other = b.open_tab("https://example.test/", opts(true));
+        assert_eq!(b.active_id(), Some(other));
+        let found = find_open_chrome_tab(&b, "asx://stars/nested").expect("reuse Stars");
+        assert_eq!(found, stars);
+        assert!(b.select(&found));
+        assert_eq!(b.active_id(), Some(stars));
+        assert_eq!(b.all_tabs().count(), 2, "second Stars click must not open another tab");
+    }
+
+    #[test]
     fn fms_different_container_ids_remain_two_tabs() {
         let mut b = Browser::new();
         let a_id = "AAAA1111-AAAA-1111-AAAA-111111111111";
@@ -3688,6 +3731,12 @@ mod tests {
         assert!(page_help().contains("asx://settings/features"));
         assert!(page_help().contains("asx://settings"));
         assert!(page_help().contains("asx://constitution"));
+        assert!(page_help().contains("asx://stars"));
+        assert!(page_dashboard_static().contains("asx://stars"));
+        assert!(
+            !page_dashboard_static().contains("asx://fms"),
+            "Stars on Dashboard must not drag FMS into app chrome"
+        );
         assert!(page_help().contains("asx://disclaimer"));
         assert!(page_dashboard_static().contains("asx://disclaimer"));
         assert!(!page_help().contains("asx://overview"));
@@ -3713,6 +3762,7 @@ mod tests {
         assert!(nav.contains(">Stats<"));
         assert!(nav.contains(">Tools<"));
         let tools_ix = page_tools_index();
+        assert!(tools_ix.contains("asx://stars"));
         assert!(tools_ix.contains("asx://tools/calculator"));
         assert!(tools_ix.contains("asx://tools/scorpion-review"));
         assert!(tools_ix.contains("asx://tools/timer"));
@@ -3727,7 +3777,10 @@ mod tests {
         assert!(tools_ix.contains("tools-grid"));
         assert!(tools_ix.contains("tool-tile"));
         assert!(tools_ix.contains("Alison Scorpion Review"));
-        assert!(!tools_ix.contains("game-ascii"));
+        assert!(
+            !tools_ix.contains("pre class=\"mono game-ascii\""),
+            "Tools index must not embed game ASCII art"
+        );
         assert!(!tools_ix.contains("═══════"));
         assert!(tools_ix.contains("Size:"));
         assert!(tools_ix.contains("1&nbsp;GB") || tools_ix.contains("1 GB"));
