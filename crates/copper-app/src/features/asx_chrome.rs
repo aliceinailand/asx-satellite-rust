@@ -327,8 +327,7 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
             crate::features::fms_ui::prompt_new_file_for_space(shell, &space_id);
         }
         "fmsOpenSeal" => {
-            let sha256 = body.get("sha256").and_then(|v| v.as_str()).unwrap_or("");
-            crate::features::fms_ui::open_sealed_payload(shell, sha256);
+            crate::features::fms_ui::open_sealed_payload_from_chrome(shell, body);
         }
         other => {
             let _ = crate::features::asx_settings_chrome::on_message(&shell, other, body);
@@ -1518,6 +1517,7 @@ fn page_tools(path: &str) -> String {
         "" => page_tools_index(),
         "calculator" => page_tools_calculator(),
         "scorpion-review" => page_tools_scorpion_review(),
+        "summarizer" => page_tools_pack("summarizer.html", "Summarizer"),
         "timer" => page_tools_pack("timer.html", "Timer"),
         "calendar" => page_tools_pack("calendar.html", "Calendar"),
         "sticky-notes" => page_tools_pack("sticky-notes.html", "Sticky Notes"),
@@ -1557,6 +1557,7 @@ fn ensure_tools_pack_complete() {
     let _ = std::fs::create_dir_all(&dest);
     // Pack-only tool HTML files (not Construct-embedded pages).
     const PACK_FILES: &[&str] = &[
+        "summarizer.html",
         "timer.html",
         "calendar.html",
         "sticky-notes.html",
@@ -1818,6 +1819,13 @@ fn page_tools_index() -> String {
             name: "Calculator",
             desc: "Offline basic + scientific keys. Alias asx://calculator.",
             href: Some("asx://tools/calculator"),
+        },
+        ToolEnt {
+            id: "summarizer",
+            icon: "📝",
+            name: "Summarizer",
+            desc: "Extractive TF-IDF summarization — works offline, no LLM. Ported from ASX Satellite Rust.",
+            href: Some("asx://tools/summarizer"),
         },
         ToolEnt {
             id: "scorpion-review",

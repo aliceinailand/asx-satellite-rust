@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ASX Summarizer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+      background: #12141a;
+      color: #e8e6e1;
+      padding: 2rem;
+      line-height: 1.5;
+    }
+    h1 { color: #c4a35a; font-size: 1.75rem; margin-bottom: 0.35rem; }
+    .lead { color: #9a968c; margin-bottom: 1.5rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: #1c1f28;
+      border: 1px solid #2a2e3a;
+      border-radius: 10px;
+      padding: 1rem;
+    }
+    textarea {
+      width: 100%;
+      min-height: 250px;
+      background: #12141a;
+      border: 1px solid #2a2e3a;
+      border-radius: 6px;
+      color: #e8e6e1;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.9rem;
+      padding: 0.75rem;
+      resize: vertical;
+    }
+    textarea:focus { outline: none; border-color: #c4a35a; }
+    .button-row { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+    button {
+      border-radius: 6px;
+      padding: 0.5rem 1rem;
+      font-family: inherit;
+      font-size: 0.9rem;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .primary {
+      flex: 1;
+      background: #c4a35a;
+      color: #12141a;
+      border: none;
+    }
+    .primary:hover:not(:disabled) { background: #d4b36a; }
+    .primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .secondary {
+      background: transparent;
+      border: 1px solid #2a2e3a;
+      color: #9a968c;
+    }
+    .secondary:hover { color: #e8e6e1; border-color: #c4a35a; }
+    .char-count { font-size: 0.85rem; color: #9a968c; margin-top: 0.5rem; }
+    .result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; }
+    .result-title { color: #c4a35a; font-weight: 600; font-size: 1rem; }
+    .copy-btn {
+      background: transparent;
+      border: 1px solid #2a2e3a;
+      color: #9a968c;
+      border-radius: 6px;
+      padding: 0.35rem 0.75rem;
+      font-size: 0.85rem;
+    }
+    .copy-btn:hover { color: #e8e6e1; border-color: #c4a35a; }
+    pre {
+      background: #12141a;
+      border: 1px solid #2a2e3a;
+      border-radius: 6px;
+      padding: 0.75rem;
+      font-size: 0.85rem;
+      color: #9a968c;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+      min-height: 150px;
+      font-family: 'IBM Plex Mono', monospace;
+    }
+    .stats { margin-top: 0.75rem; font-size: 0.85rem; color: #9a968c; }
+    .info {
+      background: #1c1f28;
+      border: 1px solid #2a2e3a;
+      border-radius: 8px;
+      padding: 1rem;
+      font-size: 0.9rem;
+      color: #9a968c;
+      margin-top: 1.5rem;
+    }
+    .info h2 { color: #c4a35a; font-size: 1rem; margin-bottom: 0.5rem; }
+    .info ul { padding-left: 1.5rem; margin-top: 0.5rem; }
+    .info li { margin-bottom: 0.25rem; }
+    .info a { color: #c4a35a; }
+  </style>
+</head>
+<body>
+  <h1>ASX Summarizer</h1>
+  <p class="lead">Extractive TF-IDF summarizer · works offline · no LLM</p>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <textarea id="input" placeholder="Paste text to summarize..."></textarea>
+      </div>
+      <div class="button-row">
+        <button class="primary" id="summarizeBtn" onclick="summarize()">Summarize</button>
+        <button class="secondary" onclick="clearAll()">Clear</button>
+      </div>
+      <div class="char-count"><span id="charCount">0</span> / 100,000 characters</div>
+    </div>
+
+    <div class="panel">
+      <div class="result-header">
+        <div class="result-title">Result</div>
+        <button class="copy-btn" id="copyBtn" onclick="copyResult()" style="display: none;">Copy</button>
+      </div>
+      <pre id="result">// summary will appear here</pre>
+      <div class="stats" id="stats"></div>
+    </div>
+  </div>
+
+  <div class="info">
+    <h2>About</h2>
+    <p>This summarizer uses TF-IDF (Term Frequency-Inverse Document Frequency) to extract the most representative sentences from your text. It:</p>
+    <ul>
+      <li>Works completely offline (no network required)</li>
+      <li>Uses deterministic algorithms (no LLM, no AI hallucinations)</li>
+      <li>Identifies top terms and key passages</li>
+      <li>Preserves original text (extractive, not generative)</li>
+    </ul>
+  </div>
+
+  <script>
+    const STOP_WORDS = new Set([
+      "a", "about", "above", "after", "again", "against", "all", "also", "am", "an",
+      "and", "any", "are", "aren't", "as", "at", "be", "because", "been", "before",
+      "being", "below", "between", "both", "but", "by", "can", "can't", "cannot",
+      "could", "couldn't", "did", "didn't", "do", "does", "doesn't", "doing", "don't",
+      "down", "during", "each", "few", "for", "from", "further", "get", "got", "had",
+      "hadn't", "has", "hasn't", "have", "haven't", "having", "he", "he'd", "he'll",
+      "he's", "her", "here", "here's", "hers", "herself", "him", "himself", "his",
+      "how", "how's", "i", "i'd", "i'll", "i'm", "i've", "if", "in", "into", "is",
+      "isn't", "it", "it's", "its", "itself", "just", "let's", "like", "made", "make",
+      "may", "me", "might", "more", "most", "mustn't", "my", "myself", "new", "no",
+      "nor", "not", "of", "off", "on", "once", "one", "only", "or", "other", "ought",
+      "our", "ours", "ourselves", "out", "over", "own", "said", "same", "shall",
+      "shan't", "she", "she'd", "she'll", "she's", "should", "shouldn't", "so", "some",
+      "such", "than", "that", "that's", "the", "their", "theirs", "them", "themselves",
+      "then", "there", "there's", "these", "they", "they'd", "they'll", "they're",
+      "they've", "this", "those", "through", "to", "too", "two", "under", "until", "up",
+      "very", "was", "wasn't", "we", "we'd", "we'll", "we're", "we've", "were",
+      "weren't", "what", "what's", "when", "when's", "where", "where's", "which",
+      "while", "who", "who's", "whom", "why", "why's", "will", "with", "won't",
+      "would", "wouldn't", "you", "you'd", "you'll", "you're", "you've", "your",
+      "yours", "yourself", "yourselves",
+    ]);
+
+    const ABBREVS = new Set([
+      "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "vs.", "etc.", "e.g.", "i.e.",
+      "u.s.", "u.k.", "inc.", "ltd.", "corp.", "dept.", "no.", "vol.", "pp.", "fig.",
+    ]);
+
+    const MAX_INPUT = 100_000;
+    const TOP_SENTENCES = 8;
+    const TOP_TERMS = 10;
+
+    const inputEl = document.getElementById('input');
+    const resultEl = document.getElementById('result');
+    const charCountEl = document.getElementById('charCount');
+    const statsEl = document.getElementById('stats');
+    const copyBtnEl = document.getElementById('copyBtn');
+    const summarizeBtnEl = document.getElementById('summarizeBtn');
+
+    inputEl.addEventListener('input', () => {
+      charCountEl.textContent = inputEl.value.length.toLocaleString();
+    });
+
+    function tokenize(text) {
+      return text
+        .split(/[^a-zA-Z0-9']/g)
+        .map(t => t.trim().replace(/^'|'$/g, "").toLowerCase())
+        .filter(t => t.length > 1 && !STOP_WORDS.has(t) && !/^\d+$/.test(t));
+    }
+
+    function splitSentences(text) {
+      const out = [];
+      let cur = "";
+      const chars = text.split("");
+      let i = 0;
+      while (i < chars.length) {
+        const c = chars[i];
+        cur += c;
+        const isEnd = c === "." || c === "!" || c === "?";
+        if (isEnd) {
+          const lower = cur.toLowerCase();
+          const abbrev = Array.from(ABBREVS).some(a => lower.trimEnd().endsWith(a));
+          const section = c === "." && cur.trimEnd().endsWith("§");
+          const nextIsSpaceOrEnd = i + 1 >= chars.length ||
+            chars[i + 1].trim() === "" ||
+            chars[i + 1] === "\n";
+          const nextUpper = chars
+            .slice(i + 1)
+            .find(ch => !ch.trim() === "")
+            ?.match(/[A-Z0-9]/);
+          if (!abbrev && !section && nextIsSpaceOrEnd && (nextUpper || i + 1 >= chars.length)) {
+            const s = cur.trim();
+            if (s) out.push(s);
+            cur = "";
+          }
+        }
+        i++;
+      }
+      const s = cur.trim();
+      if (s) out.push(s);
+      return out;
+    }
+
+    function docFreq(docs) {
+      const df = new Map();
+      for (const doc of docs) {
+        const seen = new Set();
+        for (const t of doc) {
+          if (!seen.has(t)) {
+            seen.add(t);
+            df.set(t, (df.get(t) || 0) + 1);
+          }
+        }
+      }
+      return df;
+    }
+
+    function sentenceTfidf(tokens, df, nDocs) {
+      if (tokens.length === 0) return 0;
+      const tf = new Map();
+      for (const t of tokens) {
+        tf.set(t, (tf.get(t) || 0) + 1);
+      }
+      const len = tokens.length;
+      let sum = 0;
+      for (const [term, count] of tf) {
+        const tfV = count / len;
+        const d = df.get(term) || 1;
+        const idf = Math.log(nDocs / d);
+        sum += tfV * idf;
+      }
+      return sum;
+    }
+
+    function topTermsFromTokens(docs, k) {
+      const freq = new Map();
+      for (const doc of docs) {
+        for (const t of doc) {
+          freq.set(t, (freq.get(t) || 0) + 1);
+        }
+      }
+      const items = Array.from(freq.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      return items.slice(0, k);
+    }
+
+    function summarizeText(text) {
+      let truncated = false;
+      if (text.length > MAX_INPUT) {
+        text = text.slice(0, MAX_INPUT);
+        truncated = true;
+      }
+
+      const sentences = splitSentences(text);
+      const scored = sentences
+        .map((text, index) => ({
+          text,
+          score: 0,
+          index,
+        }))
+        .filter(s => s.text.length >= 20);
+
+      if (scored.length === 0) {
+        return {
+          passages: "",
+          topTerms: [],
+          truncated,
+          sentenceCount: 0,
+        };
+      }
+
+      const docs = scored.map(s => tokenize(s.text));
+      const df = docFreq(docs);
+      const nDocs = docs.length;
+
+      for (let i = 0; i < scored.length; i++) {
+        const s = scored[i];
+        let score = 0;
+        if (i < 2 || i + 3 >= scored.length) score += 3;
+        const wc = s.text.split(/\s+/).length;
+        if (wc >= 15 && wc <= 40) score += 1;
+        const tfidf = sentenceTfidf(docs[i], df, nDocs);
+        score += 0.5 * tfidf;
+        s.score = score;
+      }
+
+      const ranked = scored
+        .map((s, i) => ({ ...s, originalIndex: i }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, TOP_SENTENCES)
+        .sort((a, b) => a.originalIndex - b.originalIndex);
+
+      const passages = ranked.map(s => s.text).join(" ");
+      const topTerms = topTermsFromTokens(docs, TOP_TERMS);
+
+      return {
+        passages,
+        topTerms,
+        truncated,
+        sentenceCount: scored.length,
+      };
+    }
+
+    function formatResult(r) {
+      let out = "SUMMARY\n-------\nSource-grounded extractive summary (representative passages; no new claims):\n\n";
+      if (r.truncated) out += "(truncated)\n\n";
+      if (r.passages) {
+        out += r.passages;
+        out += "\n";
+      } else {
+        out += "(no representative passages)\n";
+      }
+      out += "\nTop terms:\n";
+      if (r.topTerms.length > 0) {
+        out += r.topTerms.map(([t, c]) => `${t}(${c})`).join(", ");
+      } else {
+        out += "(none)";
+      }
+      return out;
+    }
+
+    function summarize() {
+      const text = inputEl.value.trim();
+      if (!text) return;
+
+      summarizeBtnEl.disabled = true;
+      summarizeBtnEl.textContent = "...";
+
+      setTimeout(() => {
+        const summary = summarizeText(text);
+        resultEl.textContent = formatResult(summary);
+        statsEl.textContent = `${summary.sentenceCount} sentences processed · ${summary.topTerms.length} top terms`;
+        copyBtnEl.style.display = 'block';
+        summarizeBtnEl.disabled = false;
+        summarizeBtnEl.textContent = "Summarize";
+      }, 10);
+    }
+
+    function clearAll() {
+      inputEl.value = "";
+      resultEl.textContent = "// summary will appear here";
+      statsEl.textContent = "";
+      charCountEl.textContent = "0";
+      copyBtnEl.style.display = 'none';
+    }
+
+    function copyResult() {
+      const text = resultEl.textContent;
+      navigator.clipboard.writeText(text).then(() => {
+        const originalText = copyBtnEl.textContent;
+        copyBtnEl.textContent = "Copied!";
+        setTimeout(() => {
+          copyBtnEl.textContent = originalText;
+        }, 1500);
+      });
+    }
+  </script>
+</body>
+</html>
