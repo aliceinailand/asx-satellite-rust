@@ -1,3 +1,6 @@
 target/
 .DS_Store
 *.swp
+
+# Claude Code "don't ask again" allow-rules (Apiiro 2026-11). Global gitexclude is per-machine only.
+**/.claude/settings.local.json
