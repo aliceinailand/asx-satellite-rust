@@ -194,7 +194,7 @@ impl<H: Host> Mcp<H> {
                 reply(json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false }, "resources": {}, "prompts": {} },
-                    "serverInfo": { "name": "copper", "version": settings.version },
+                    "serverInfo": { "name": crate::MCP_SERVER_NAME, "version": settings.version },
                     "instructions": catalogue::instructions(settings.jev),
                 }))
             }
@@ -262,6 +262,9 @@ impl<H: Host> Mcp<H> {
         caller: Who,
         loopback: bool,
     ) -> (Vec<Content>, bool, Option<String>) {
+        let mut arguments = arguments.clone();
+        let sonic = crate::sonic::strip_json_object(&mut arguments);
+        let arguments = &arguments;
         {
             let mut state = self.state.borrow_mut();
             state.calls += 1;
@@ -271,8 +274,17 @@ impl<H: Host> Mcp<H> {
             who: caller.clone(),
             loopback,
             behind: opens_behind(name, arguments),
+            sonic,
             ..CallCtx::default()
         };
+        if let Some(f) = sonic {
+            ctx.set_summary(format!(
+                "asx sonic {} {} {}MB force_llm",
+                f.slug(),
+                f.openstack_flavor(),
+                f.ram_mb()
+            ));
+        }
         let landing = self.peek(arguments, &ctx);
         let on_screen = landing.as_ref().is_none_or(|t| t.selected);
         if on_screen && !ctx.behind && self.settings.borrow().announces {

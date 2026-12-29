@@ -38,6 +38,7 @@ pub mod ops_ledger;
 pub mod screenshot;
 pub mod secrets;
 pub mod server;
+pub mod sonic;
 pub mod shot;
 pub mod tools;
 pub mod transport;
@@ -50,6 +51,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 pub use host::{Content, EnginePage, GroupInfo, Host, IntelligenceSource, Page, TabId, TabInfo};
+pub use sonic::MCP_SERVER_NAME;
 pub use who::Who;
 
 /// A tool's failure: the text the agent reads (`isError: true`).
@@ -116,6 +118,8 @@ pub struct CallCtx {
     pub summary: Option<String>,
     /// A loopback client (not an agent link).
     pub loopback: bool,
+    /// `asx_*sonic::` flavor stripped from this call's arguments, if any.
+    pub sonic: Option<sonic::Flavor>,
 }
 
 impl CallCtx {

@@ -868,6 +868,34 @@ fn page_shell_about(title: &str, about_active: &str, body: &str) -> String {
 
 fn page_shell_ex(title: &str, host: &str, subnav: &str, body: &str) -> String {
     let main_class = if host == "tools" { "tools-main" } else { "" };
+    page_shell_custom_nav(title, main_class, &nav_html(host), subnav, body)
+}
+
+/// FMS container page — top chrome is About / Help / Files / Patterns (not global Games/Settings).
+pub(crate) fn page_shell_fms_public(title: &str, space_id: &str, body: &str) -> String {
+    let id_attr = html_escape_attr(space_id);
+    let url = format!("asx://fms/{space_id}");
+    let url_attr = html_escape_attr(&url);
+    let nav = format!(
+        r#"<nav class="links fms-chrome-nav" aria-label="File Memory System">
+<a href="asx://about">About</a>
+<a href="asx://about/help">Help</a>
+<a href="{url_attr}#fms-files">Files</a>
+<a href="{url_attr}#fms-patterns">Patterns</a>
+</nav>"#,
+        url_attr = url_attr,
+    );
+    let _ = id_attr;
+    page_shell_custom_nav(title, "fms-main", &nav, "", body)
+}
+
+fn page_shell_custom_nav(
+    title: &str,
+    main_class: &str,
+    nav: &str,
+    subnav: &str,
+    body: &str,
+) -> String {
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -888,7 +916,7 @@ fn page_shell_ex(title: &str, host: &str, subnav: &str, body: &str) -> String {
 </html>"#,
         title = title,
         css = chrome_css(),
-        nav = nav_html(host),
+        nav = nav,
         subnav = subnav,
         body = body,
         js = shell_js(),

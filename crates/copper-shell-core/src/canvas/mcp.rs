@@ -409,7 +409,10 @@ async fn run<P: Platform>(
                     format!("“{}” has no chat — only shared canvases do", e.name)
                 });
             }
-            let text = s(args, "text").ok_or("text required")?;
+            let raw = s(args, "text").ok_or("text required")?;
+            let parsed = copper_mcp::sonic::parse(raw);
+            let text = parsed.remainder.as_str();
+            let _flavor = parsed.flavor;
             let mentions: Vec<String> = args
                 .get("mentions")
                 .and_then(Value::as_array)

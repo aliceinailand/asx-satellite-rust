@@ -320,7 +320,7 @@ async fn route(request: &Request, shared: &Shared) -> Response {
         return Response::json(
             200,
             &json!({
-                "name": "copper",
+                "name": crate::MCP_SERVER_NAME,
                 "version": shared.config.version,
                 "mcp": PATH,
                 "running": !shared.jobs.is_closed(),

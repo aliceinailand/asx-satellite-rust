@@ -6,26 +6,41 @@
   <title>ASX Summarizer</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
     body {
       font-family: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
       background: #12141a;
       color: #e8e6e1;
-      padding: 2rem;
+      padding: 1rem 1.25rem;
       line-height: 1.5;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
     }
     h1 { color: #c4a35a; font-size: 1.75rem; margin-bottom: 0.35rem; }
-    .lead { color: #9a968c; margin-bottom: 1.5rem; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .lead { color: #9a968c; margin-bottom: 0.75rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; flex: 1; min-height: 0; }
     @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
     .panel {
       background: #1c1f28;
       border: 1px solid #2a2e3a;
       border-radius: 10px;
       padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
     }
+    .grid > div { display: flex; flex-direction: column; min-height: 0; }
+    .file-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; font-size: 0.85rem; color: #9a968c; }
+    .file-row input[type=file] { max-width: 14rem; }
+    .drop-hint { border: 1px dashed #2a2e3a; border-radius: 6px; padding: 0.35rem 0.5rem; }
+    .drop-hint.active { border-color: #c4a35a; color: #e8e6e1; }
+    #pattern { width: 100%; font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; margin-top: 0.35rem; background: #12141a; border: 1px solid #2a2e3a; color: #e8e6e1; border-radius: 6px; padding: 0.4rem; }
     textarea {
       width: 100%;
-      min-height: 250px;
+      flex: 1;
+      min-height: 12rem;
       background: #12141a;
       border: 1px solid #2a2e3a;
       border-radius: 6px;
@@ -86,35 +101,33 @@
       font-family: 'IBM Plex Mono', monospace;
     }
     .stats { margin-top: 0.75rem; font-size: 0.85rem; color: #9a968c; }
-    .info {
-      background: #1c1f28;
-      border: 1px solid #2a2e3a;
-      border-radius: 8px;
-      padding: 1rem;
-      font-size: 0.9rem;
-      color: #9a968c;
-      margin-top: 1.5rem;
-    }
-    .info h2 { color: #c4a35a; font-size: 1rem; margin-bottom: 0.5rem; }
-    .info ul { padding-left: 1.5rem; margin-top: 0.5rem; }
-    .info li { margin-bottom: 0.25rem; }
-    .info a { color: #c4a35a; }
+    .export-row { flex-wrap: wrap; }
+    .meta { font-size: 0.8rem; color: #9a968c; margin-top: 0.35rem; }
   </style>
 </head>
 <body>
   <h1>ASX Summarizer</h1>
-  <p class="lead">Extractive TF-IDF summarizer · works offline · no LLM</p>
+  <p class="lead">Extractive TF-IDF · offline · export md · json · jsonl · txt · zip</p>
 
   <div class="grid">
     <div>
-      <div class="panel">
+      <div class="panel" id="inputPanel">
+        <div class="file-row">
+          <label>Load <input type="file" id="filePick" accept=".txt,.md,.json,.jsonl,.csv,.log,.html"/></label>
+          <span class="drop-hint" id="dropHint">Drop one text file here</span>
+        </div>
+        <label class="meta" for="pattern">Pattern lines (substring hits — fread-style, no full-file load for stats on huge files uses first 512 KiB)</label>
+        <input type="text" id="pattern" placeholder="optional: term1, term2"/>
         <textarea id="input" placeholder="Paste text to summarize..."></textarea>
       </div>
       <div class="button-row">
         <button class="primary" id="summarizeBtn" onclick="summarize()">Summarize</button>
+        <button class="secondary" onclick="doShorter()">Shorter</button>
+        <button class="secondary" onclick="doLonger()">Longer</button>
+        <button class="secondary" onclick="doRestore()">Restore</button>
         <button class="secondary" onclick="clearAll()">Clear</button>
       </div>
-      <div class="char-count"><span id="charCount">0</span> / 100,000 characters</div>
+      <div class="char-count"><span id="charCount">0</span> / 100,000 characters · <span id="fileMeta">no file</span></div>
     </div>
 
     <div class="panel">
@@ -124,18 +137,14 @@
       </div>
       <pre id="result">// summary will appear here</pre>
       <div class="stats" id="stats"></div>
+      <div class="button-row export-row">
+        <button class="secondary" onclick="exportAs('md')">Export md</button>
+        <button class="secondary" onclick="exportAs('txt')">Export txt</button>
+        <button class="secondary" onclick="exportAs('json')">Export json</button>
+        <button class="secondary" onclick="exportAs('jsonl')">Export jsonl</button>
+        <button class="secondary" onclick="exportAs('zip')">Export zip</button>
+      </div>
     </div>
-  </div>
-
-  <div class="info">
-    <h2>About</h2>
-    <p>This summarizer uses TF-IDF (Term Frequency-Inverse Document Frequency) to extract the most representative sentences from your text. It:</p>
-    <ul>
-      <li>Works completely offline (no network required)</li>
-      <li>Uses deterministic algorithms (no LLM, no AI hallucinations)</li>
-      <li>Identifies top terms and key passages</li>
-      <li>Preserves original text (extractive, not generative)</li>
-    </ul>
   </div>
 
   <script>
@@ -169,8 +178,12 @@
     ]);
 
     const MAX_INPUT = 100_000;
-    const TOP_SENTENCES = 8;
+    const STATS_SLICE = 512 * 1024;
+    let TOP_SENTENCES = 8;
     const TOP_TERMS = 10;
+    const REV_KEY = 'asx-summarizer-revisions';
+    let lastResult = null;
+    let loadedName = '';
 
     const inputEl = document.getElementById('input');
     const resultEl = document.getElementById('result');
@@ -178,6 +191,62 @@
     const statsEl = document.getElementById('stats');
     const copyBtnEl = document.getElementById('copyBtn');
     const summarizeBtnEl = document.getElementById('summarizeBtn');
+
+    const fileMetaEl = document.getElementById('fileMeta');
+    const filePickEl = document.getElementById('filePick');
+    const dropHintEl = document.getElementById('dropHint');
+    const inputPanel = document.getElementById('inputPanel');
+
+    function pushRevision(action, payload) {
+      try {
+        const raw = localStorage.getItem(REV_KEY) || '';
+        const line = JSON.stringify({ at: new Date().toISOString(), action, payload });
+        const lines = (raw + line + '\n').split('\n').filter(Boolean);
+        localStorage.setItem(REV_KEY, lines.slice(-200).join('\n') + (lines.length ? '\n' : ''));
+      } catch (_) {}
+    }
+
+    function patternStats(text) {
+      const pat = (document.getElementById('pattern').value || '').split(/[,\\n]+/).map(s => s.trim()).filter(Boolean);
+      if (!pat.length) return '';
+      const slice = text.slice(0, STATS_SLICE);
+      return pat.map(p => {
+        let c = 0, i = -1;
+        const low = slice.toLowerCase(), needle = p.toLowerCase();
+        while ((i = low.indexOf(needle, i + 1)) >= 0) c++;
+        return p + '(' + c + ')';
+      }).join(', ');
+    }
+
+    function ingestText(text, name) {
+      inputEl.value = text.length > MAX_INPUT ? text.slice(0, MAX_INPUT) : text;
+      loadedName = name || '';
+      fileMetaEl.textContent = name ? name + (text.length > MAX_INPUT ? ' (truncated)' : '') : 'paste';
+      charCountEl.textContent = inputEl.value.length.toLocaleString();
+    }
+
+    filePickEl.addEventListener('change', () => {
+      const f = filePickEl.files && filePickEl.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => ingestText(String(reader.result || ''), f.name);
+      reader.readAsText(f);
+    });
+
+  ['dragenter', 'dragover'].forEach(ev => {
+      dropHintEl.addEventListener(ev, e => { e.preventDefault(); dropHintEl.classList.add('active'); });
+    });
+    ['dragleave', 'drop'].forEach(ev => {
+      dropHintEl.addEventListener(ev, e => { e.preventDefault(); dropHintEl.classList.remove('active'); });
+    });
+    inputPanel.addEventListener('drop', e => {
+      e.preventDefault();
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => ingestText(String(reader.result || ''), f.name);
+      reader.readAsText(f);
+    });
 
     inputEl.addEventListener('input', () => {
       charCountEl.textContent = inputEl.value.length.toLocaleString();
@@ -265,7 +334,8 @@
       return items.slice(0, k);
     }
 
-    function summarizeText(text) {
+    function summarizeText(text, sentenceCap) {
+      const cap = sentenceCap || TOP_SENTENCES;
       let truncated = false;
       if (text.length > MAX_INPUT) {
         text = text.slice(0, MAX_INPUT);
@@ -287,6 +357,7 @@
           topTerms: [],
           truncated,
           sentenceCount: 0,
+          patterns: patternStats(text),
         };
       }
 
@@ -308,7 +379,7 @@
       const ranked = scored
         .map((s, i) => ({ ...s, originalIndex: i }))
         .sort((a, b) => b.score - a.score)
-        .slice(0, TOP_SENTENCES)
+        .slice(0, cap)
         .sort((a, b) => a.originalIndex - b.originalIndex);
 
       const passages = ranked.map(s => s.text).join(" ");
@@ -319,6 +390,7 @@
         topTerms,
         truncated,
         sentenceCount: scored.length,
+        patterns: patternStats(text),
       };
     }
 
@@ -337,7 +409,18 @@
       } else {
         out += "(none)";
       }
+      if (r.patterns) out += "\n\nPattern hits (first 512KiB): " + r.patterns;
       return out;
+    }
+
+    function applyResult(summary) {
+      lastResult = summary;
+      resultEl.textContent = formatResult(summary);
+      let stats = `${summary.sentenceCount} sentences · ${summary.topTerms.length} top terms · cap ${TOP_SENTENCES}`;
+      if (summary.patterns) stats += ` · patterns: ${summary.patterns}`;
+      statsEl.textContent = stats;
+      copyBtnEl.style.display = 'block';
+      pushRevision('summarize', { cap: TOP_SENTENCES, truncated: summary.truncated });
     }
 
     function summarize() {
@@ -348,13 +431,119 @@
       summarizeBtnEl.textContent = "...";
 
       setTimeout(() => {
-        const summary = summarizeText(text);
-        resultEl.textContent = formatResult(summary);
-        statsEl.textContent = `${summary.sentenceCount} sentences processed · ${summary.topTerms.length} top terms`;
-        copyBtnEl.style.display = 'block';
+        applyResult(summarizeText(text));
         summarizeBtnEl.disabled = false;
         summarizeBtnEl.textContent = "Summarize";
       }, 10);
+    }
+
+    function doShorter() {
+      TOP_SENTENCES = Math.max(3, TOP_SENTENCES - 2);
+      const text = inputEl.value.trim();
+      if (text) applyResult(summarizeText(text));
+    }
+    function doLonger() {
+      TOP_SENTENCES = Math.min(24, TOP_SENTENCES + 2);
+      const text = inputEl.value.trim();
+      if (text) applyResult(summarizeText(text));
+    }
+    function doRestore() {
+      TOP_SENTENCES = 8;
+      const text = inputEl.value.trim();
+      if (text) applyResult(summarizeText(text));
+    }
+
+    function downloadBlob(name, blob) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function crc32(buf) {
+      let c = ~0;
+      for (let i = 0; i < buf.length; i++) {
+        c ^= buf[i];
+        for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+      }
+      return (~c) >>> 0;
+    }
+
+    function zipStore(files) {
+      const parts = [];
+      let offset = 0;
+      const central = [];
+      files.forEach(({ name, data }) => {
+        const nameBytes = new TextEncoder().encode(name);
+        const crc = crc32(data);
+        const local = new DataView(new ArrayBuffer(30));
+        local.setUint32(0, 0x04034b50, true);
+        local.setUint16(8, 0, true);
+        local.setUint32(14, crc, true);
+        local.setUint32(18, data.length, true);
+        local.setUint32(22, data.length, true);
+        local.setUint16(26, nameBytes.length, true);
+        const header = new Uint8Array(30);
+        header.set(new Uint8Array(local.buffer));
+        parts.push(header, nameBytes, data);
+        central.push({ nameBytes, crc, size: data.length, offset });
+        offset += 30 + nameBytes.length + data.length;
+      });
+      const cdStart = offset;
+      central.forEach(({ nameBytes, crc, size, offset: off }) => {
+        const cd = new DataView(new ArrayBuffer(46));
+        cd.setUint32(0, 0x02014b50, true);
+        cd.setUint32(16, crc, true);
+        cd.setUint32(20, size, true);
+        cd.setUint32(24, size, true);
+        cd.setUint16(28, nameBytes.length, true);
+        cd.setUint32(42, off, true);
+        const h = new Uint8Array(46);
+        h.set(new Uint8Array(cd.buffer));
+        parts.push(h, nameBytes);
+        offset += 46 + nameBytes.length;
+      });
+      const end = new DataView(new ArrayBuffer(22));
+      end.setUint32(0, 0x06054b50, true);
+      end.setUint16(8, central.length, true);
+      end.setUint16(10, central.length, true);
+      end.setUint32(12, offset - cdStart, true);
+      end.setUint32(16, cdStart, true);
+      parts.push(new Uint8Array(end.buffer));
+      let len = 0;
+      parts.forEach(p => { len += p.length; });
+      const out = new Uint8Array(len);
+      let pos = 0;
+      parts.forEach(p => { out.set(p, pos); pos += p.length; });
+      return out;
+    }
+
+    function exportAs(kind) {
+      if (!lastResult) return;
+      const stem = (loadedName || 'summary').replace(/\\.[^.]+$/, '') || 'summary';
+      const txt = formatResult(lastResult);
+      const ts = new Date().toISOString().replace(/[:.]/g, '-');
+      if (kind === 'md' || kind === 'txt') {
+        downloadBlob(`${stem}-${ts}.${kind}`, new Blob([txt], { type: 'text/plain' }));
+        return;
+      }
+      if (kind === 'json') {
+        downloadBlob(`${stem}-${ts}.json`, new Blob([JSON.stringify(lastResult, null, 2)], { type: 'application/json' }));
+        return;
+      }
+      if (kind === 'jsonl') {
+        downloadBlob(`${stem}-${ts}.jsonl`, new Blob([JSON.stringify(lastResult) + '\n'], { type: 'application/json' }));
+        return;
+      }
+      if (kind === 'zip') {
+        const enc = new TextEncoder();
+        const z = zipStore([
+          { name: 'summary.txt', data: enc.encode(txt) },
+          { name: 'summary.json', data: enc.encode(JSON.stringify(lastResult, null, 2)) },
+        ]);
+        downloadBlob(`${stem}-${ts}.zip`, new Blob([z], { type: 'application/zip' }));
+      }
     }
 
     function clearAll() {
@@ -362,7 +551,12 @@
       resultEl.textContent = "// summary will appear here";
       statsEl.textContent = "";
       charCountEl.textContent = "0";
+      fileMetaEl.textContent = 'no file';
+      loadedName = '';
+      lastResult = null;
+      TOP_SENTENCES = 8;
       copyBtnEl.style.display = 'none';
+      try { localStorage.removeItem(REV_KEY); } catch (_) {}
     }
 
     function copyResult() {

@@ -143,23 +143,30 @@ impl Ui {
         {
             let paned = left_paned.clone();
             let col = Rc::clone(&column);
-            let expanded_w = column::sidebar_width_px(shell);
+            let weak_shell = shell.downgrade();
             let place = Rc::new(move || {
-                let w = if col.is_collapsed() {
-                    column::COLLAPSED_WIDTH
-                } else {
-                    expanded_w
+                let Some(s) = weak_shell.upgrade() else {
+                    return;
                 };
-                if (paned.position() - w).abs() > 2 {
-                    paned.set_position(w);
+                if col.is_collapsed() {
+                    if (paned.position() - column::COLLAPSED_WIDTH).abs() > 2 {
+                        paned.set_position(column::COLLAPSED_WIDTH);
+                    }
+                    return;
+                }
+                let saved = column::sidebar_width_px(&s);
+                let pos = paned.position();
+                // Seed from settings only when still at collapsed strip or unset — never fight a user drag.
+                if pos < column::COLLAPSE_THRESHOLD && (pos - saved).abs() > 2 {
+                    paned.set_position(saved);
                 }
             });
-            let p0 = Rc::clone(&place);
-            glib::idle_add_local_once(move || p0());
-            for ms in [50_u64, 120, 250, 500, 1000] {
-                let p = Rc::clone(&place);
-                glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || p());
-            }
+            let p_idle = Rc::clone(&place);
+            glib::idle_add_local_once(move || p_idle());
+            let p_late = Rc::clone(&place);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
+                p_late();
+            });
         }
 
         let weak_shell = shell.downgrade();
@@ -645,7 +652,12 @@ impl Ui {
         let w = if collapsed {
             column::COLLAPSED_WIDTH
         } else {
-            column::sidebar_width_px(shell)
+            let cur = self.left_paned.position();
+            if cur >= column::COLLAPSE_THRESHOLD {
+                cur
+            } else {
+                column::sidebar_width_px(shell)
+            }
         };
         self.column.widget.set_collapsed(collapsed);
         if collapsed {
@@ -653,11 +665,14 @@ impl Ui {
             self.column.widget.set_hexpand(false);
             self.column.widget.set_halign(gtk::Align::Start);
         } else {
-            self.column.widget.set_size_request(w, -1);
+            // Path B: paned position owns width — do not pin min width to saved value.
+            self.column.widget.set_size_request(-1, -1);
             self.column.widget.set_halign(gtk::Align::Fill);
         }
         self.paned_guard.set(true);
-        self.left_paned.set_position(w);
+        if (self.left_paned.position() - w).abs() > 2 {
+            self.left_paned.set_position(w);
+        }
         self.paned_guard.set(false);
         self.column.widget.queue_resize();
         self.left_paned.queue_resize();

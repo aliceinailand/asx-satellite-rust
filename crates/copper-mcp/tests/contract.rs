@@ -723,7 +723,7 @@ async fn initialize_session_and_notifications() {
             let body: Value = serde_json::from_slice(&res.body).unwrap();
             let result = &body["result"];
             assert_eq!(result["protocolVersion"], "2025-06-18");
-            assert_eq!(result["serverInfo"], json!({"name": "copper", "version": "1.0.test"}));
+            assert_eq!(result["serverInfo"], json!({"name": "Alison Scorpion Server", "version": "1.0.test"}));
             assert_eq!(result["capabilities"], json!({"tools": {"listChanged": false}, "resources": {}, "prompts": {}}));
             let mac: Value = serde_json::from_str(include_str!("../../../fixtures/mac/mcp-initialize.json")).unwrap();
             assert!(mac["result"]["instructions"]

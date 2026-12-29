@@ -119,6 +119,8 @@ struct State {
     live_run: Option<u64>,
     /// This agent's own Jev run, while it runs.
     own_jev: Option<u64>,
+    /// Last `asx_*sonic::` flavor on a send (cleared when the next send has none).
+    sonic: Option<copper_mcp::sonic::Flavor>,
 }
 
 impl State {
@@ -222,10 +224,14 @@ impl<H: ChatHost> Chat<H> {
     /// Ask a question (`Agent.ask`). Without a model the question stays in
     /// the transcript with the Mac's "Not set up yet…" under it.
     pub fn send(&self, text: &str) -> Result<(), SendError> {
-        let text = text.trim();
+        let parsed = copper_mcp::sonic::parse(text);
+        let text = parsed.remainder.trim();
         if text.is_empty() {
             return Err(SendError::Empty);
         }
+        self.inner.edit(|s| {
+            s.sonic = parsed.flavor;
+        });
         if self.busy() {
             return Err(SendError::Busy);
         }
@@ -541,6 +547,21 @@ impl<H: ChatHost> Inner<H> {
     /// (`asx://`, `copper://`) are not research documents — they must not
     /// swallow ordinary questions.
     async fn question(&self, text: &str) -> String {
+        let sonic_tag = self
+            .state
+            .borrow()
+            .sonic
+            .map(copper_mcp::sonic::force_llm_tag)
+            .unwrap_or_default();
+        let body = self.question_body(text).await;
+        if sonic_tag.is_empty() {
+            body
+        } else {
+            format!("{sonic_tag}{body}")
+        }
+    }
+
+    async fn question_body(&self, text: &str) -> String {
         if let Some(url) = asked_http_url(text) {
             let current = self
                 .host

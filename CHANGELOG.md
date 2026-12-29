@@ -10,6 +10,20 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.172 — 2026-12-28
+
+- **Sidebar:** paned width drag no longer reset by startup/sync `size_request` fights.
+- **FMS page:** About / Help / Files / Patterns chrome (not global Tools nav); patterns panel; HOLD wall removed from landing.
+- **Summarizer:** file load/drop, exports (md·txt·json·jsonl·zip), pattern stats, Shorter/Longer/Restore.
+
+## ASX Satellite face 0.8.171 — 2026-12-28
+
+- **FMS workspace:** `asx://fms/{id}` is a three-column container page (Files · File detail · Alison Scorpion placeholder). New File stays ingest. How it works holds HOLD/UNVERIFIED cards. Import URL and container LLM chat are labeled later slices. List / Treemap / Heatmap toggle paints sealed sizes only — not Diskhoji, not a live disk scan.
+
+## ASX Satellite face 0.8.170 — 2026-12-27
+
+- **Sonic prefixes:** `asx_*sonic::` in chat and MCP tools/call strip to a DreamCompute `gp1.*` flavor and force LLM reasoning. MCP channel name **Alison Scorpion Server**. Face does not nova-boot.
+
 ## ASX Satellite face 0.8.168 — 2026-12-27
 
 - **FMS Open chrome path:** `asx('fmsOpenSeal')` reconstructs from `payload.bin` through a shared handler (`execute_fms_open_seal`). Live GTK Open click remains UNVERIFIED. Activity accept lines include doctrine `extract_status`; HIT still does not invent cross-container edges (PLAN Task 4 Alice A).

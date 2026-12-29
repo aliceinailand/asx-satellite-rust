@@ -358,6 +358,34 @@ pub struct SealDenotation {
     pub mime: String,
     /// True when `{sha256}/payload.bin` exists (openable from the FMS page).
     pub has_payload: bool,
+    pub size_bytes: u64,
+    pub added_at: String,
+    /// Original ingest path or URL string (not the product object).
+    pub source_path: String,
+    pub accepted: u32,
+    pub rejected_duplicate: u32,
+    pub has_extract: bool,
+}
+
+/// Counts `disposition` lines in `{sha256}/activity.jsonl`.
+pub fn activity_counts_at(fms_dir: &Path, sha256: &str) -> (u32, u32) {
+    let path = fms_dir.join(sha256).join("activity.jsonl");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return (0, 0);
+    };
+    let mut accepted = 0u32;
+    let mut rejected = 0u32;
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match v.get("disposition").and_then(|x| x.as_str()) {
+            Some("accepted") => accepted += 1,
+            Some("rejected_duplicate") => rejected += 1,
+            _ => {}
+        }
+    }
+    (accepted, rejected)
 }
 
 /// Sync list of seals tagged for `space_id` (plus unscoped legacy seals when
@@ -398,13 +426,22 @@ pub fn list_seal_denotations_for_space_at(
                 .unwrap_or("sealed-file")
                 .to_string();
             let short_hash = p.sha256.chars().take(8).collect();
-            let has_payload = fms_dir.join(&p.sha256).join(PAYLOAD_BIN).is_file();
+            let hash_dir = fms_dir.join(&p.sha256);
+            let has_payload = hash_dir.join(PAYLOAD_BIN).is_file();
+            let has_extract = hash_dir.join("extract.txt").is_file();
+            let (accepted, rejected_duplicate) = activity_counts_at(fms_dir, &p.sha256);
             SealDenotation {
                 display_name,
                 sha256: p.sha256,
                 short_hash,
                 mime: p.mime,
                 has_payload,
+                size_bytes: p.size_bytes,
+                added_at: p.added_at,
+                source_path: p.path.display().to_string(),
+                accepted,
+                rejected_duplicate,
+                has_extract,
             }
         })
         .collect();
@@ -975,6 +1012,23 @@ mod tests {
         assert_eq!(listed[0].display_name, "a.txt");
         assert!(listed.iter().all(|d| d.sha256 == a.sha256));
         assert!(!listed[0].has_payload);
+    }
+
+    #[test]
+    fn activity_counts_accepted_and_duplicate() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("ab".repeat(32));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("activity.jsonl"),
+            r#"{"disposition":"accepted"}
+{"disposition":"rejected_duplicate"}
+{"disposition":"rejected_duplicate"}
+"#,
+        )
+        .unwrap();
+        let (a, r) = activity_counts_at(tmp.path(), &"ab".repeat(32));
+        assert_eq!((a, r), (1, 2));
     }
 
     #[tokio::test]
