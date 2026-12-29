@@ -5,7 +5,7 @@ telescope edge of [Alison Scorpion](https://alisonscorpion.com): a quiet
 WebKitGTK shell that keeps tabs, containers, notes, and session evidence on
 your machine, and that agents can drive over loopback MCP.
 
-Face version: **0.8.57**. Release binary is typically **~25–26 MiB** (ELF);
+Face version: **0.8.173**. Release binary is typically **~32.6 MiB** (ELF);
 WebKitGTK is provided by the OS and is not bundled into that figure.
 
 ```sh
@@ -102,6 +102,9 @@ Chrome Web Store extension shopping — WebKitGTK gaps are listed below.
 - **Summarize / Deep Thought / Reason** — local research panels (LLM
   escalation off by default).
 - **Search Pack**, Define on context menu, FMS-oriented helpers.
+- **ASIST Seek** in Tools opens the installed ASIST scoped file-search desktop
+  app. Install ASIST separately and run its `install.sh` so the user desktop
+  entry is registered.
 - **Read to Me** (TTS) via foot speaker; YouTube transport in the audio modal
   (not grey rail ghosts).
 - **Memory monitor** — soft-reload cooldown + SPA exemptions (ChatGPT,
@@ -156,9 +159,10 @@ Everyday flow:
 2. Browse; pin standing tabs; Star pages you will need again.
 3. Use Notes / Summarize / session Info when the record matters.
 4. If a site misbehaves, open `asx://fixes` before guessing.
-5. Settings → Features to show/hide Home, hibernation, VPN slot, research
+5. Open Tools → ASIST Seek to launch the installed scoped local file-search app.
+6. Settings → Features to show/hide Home, hibernation, VPN slot, research
    panels, etc.
-6. Settings → About → **Changelog** for the embedded face history (same
+7. Settings → About → **Changelog** for the embedded face history (same
    markdown as `crates/copper-app/changelogs/*.md`).
 
 Build from this checkout:
@@ -236,10 +240,11 @@ Recent faces:
 
 | Face | Summary |
 |------|---------|
-| **0.8.57** | Nav Home / Print / session uptime |
-| **0.8.56** | `asx://fixes\|flags\|about\|help\|welcome` |
-| **0.8.55** | TextNow Google GIS cookies / ITP / SSO |
-| **0.8.54** | Soft-reload cooldown + ChatGPT/TextNow memory exemptions |
+| **0.8.173** | Tools launches installed ASIST Seek |
+| **0.8.172** | Summarizer exports, FMS page, sidebar sizing |
+| **0.8.171** | Container-scoped File Memory System workspace |
+| **0.8.170** | Sonic prefix routing for ASX Satellite tools |
+| **0.8.168** | FMS payload reconstruction and Open path |
 | **0.8.52** | Tokio/GLib Issue #2 (no reactor on UI thread) |
 
 ---

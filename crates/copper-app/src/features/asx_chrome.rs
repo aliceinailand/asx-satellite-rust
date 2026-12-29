@@ -213,6 +213,7 @@ pub fn on_message(shell: &Shell, body: &JsonValue) {
         "clearToolsCache" => {
             ask_clear_tools_cache(shell);
         }
+        "launchAsistSeek" => launch_asist_seek(shell),
         "scorpionReview" => {
             let verdict = body.get("verdict").and_then(|v| v.as_str()).unwrap_or("INCOMPLETE");
             let tier1 = body
@@ -1560,6 +1561,7 @@ fn page_tools(path: &str) -> String {
         "paint" => page_tools_pack("paint.html", "Paint"),
         "editor" => page_tools_pack("editor.html", "Rich Text Editor"),
         "viewer" | "document-viewer" => page_tools_pack("viewer.html", "Document Viewer"),
+        "asist-seek" => page_tools_asist_seek(),
         other => page_shell(
             "Tools",
             "tools",
@@ -1581,6 +1583,71 @@ fn tools_pack_roots() -> Vec<PathBuf> {
         home.join(".local/share/asx-satellite/tools"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools"),
     ]
+}
+
+fn asist_seek_desktop_entry() -> PathBuf {
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".local/share")
+        });
+    data_home.join("applications/asxseek-app.desktop")
+}
+
+fn launch_asist_seek(shell: &Shell) {
+    let desktop_entry = asist_seek_desktop_entry();
+    if !desktop_entry.is_file() {
+        tracing::warn!(path = %desktop_entry.display(), "ASIST Seek desktop entry is not installed");
+        shell.toast("ASIST Seek is not installed for this account");
+        return;
+    }
+
+    match std::process::Command::new("gio")
+        .arg("launch")
+        .arg(&desktop_entry)
+        .status()
+    {
+        Ok(status) if status.success() => shell.toast("ASIST Seek is opening"),
+        Ok(status) => {
+            tracing::error!(%status, path = %desktop_entry.display(), "gio could not launch ASIST Seek");
+            shell.toast("ASIST Seek did not start; check the desktop launcher");
+        }
+        Err(error) => {
+            tracing::error!(%error, path = %desktop_entry.display(), "could not invoke gio for ASIST Seek");
+            shell.toast("Could not launch ASIST Seek");
+        }
+    }
+}
+
+fn page_tools_asist_seek() -> String {
+    let desktop_entry = asist_seek_desktop_entry();
+    let (status, detail) = if desktop_entry.is_file() {
+        (
+            "Installed",
+            "Uses the ASIST desktop launcher installed for this account.",
+        )
+    } else {
+        (
+            "Not installed",
+            "Install ASIST Seek and its desktop launcher to use this tool.",
+        )
+    };
+    let body = format!(
+        r#"
+<p><a class="btn asx-back" href="asx://tools" role="button">Back to Tools Index</a></p>
+<h1>ASIST Seek</h1>
+<p class="lead">Local indexed file search, limited to folders you select in ASIST Seek.</p>
+<div class="card">
+  <p><strong>Status:</strong> {status}</p>
+  <p>{detail}</p>
+  <button type="button" class="primary" onclick="asx('launchAsistSeek')">Launch ASIST Seek</button>
+</div>
+"#,
+        status = html_escape_lite(status),
+        detail = html_escape_lite(detail),
+    );
+    page_shell("ASIST Seek", "tools", &body)
 }
 
 /// Heal / refresh tools pack: copy checkout HTML into the ASX share root when
@@ -1862,6 +1929,13 @@ fn page_tools_index() -> String {
             href: Some("asx://tools/calculator"),
         },
         ToolEnt {
+            id: "asist-seek",
+            icon: "🔎",
+            name: "ASIST Seek",
+            desc: "Open local indexed file search scoped to folders you choose.",
+            href: Some("asx://tools/asist-seek"),
+        },
+        ToolEnt {
             id: "summarizer",
             icon: "📝",
             name: "Summarizer",
@@ -1996,7 +2070,11 @@ fn page_tools_index() -> String {
     for t in tools {
         let bytes = tool_disk_bytes(t.id);
         total_bytes = total_bytes.saturating_add(bytes);
-        let size = tool_disk_label(t.id);
+        let size = if t.id == "asist-seek" {
+            "Installed desktop app".to_string()
+        } else {
+            tool_disk_label(t.id)
+        };
         if t.href.is_some() {
             open_n += 1;
         } else {
@@ -2586,6 +2664,11 @@ pub fn chrome_catalog(shell: &Shell) -> Vec<(String, String, String)> {
             "asx://tools/calculator".into(),
         ),
         (
+            "ASIST Seek".into(),
+            "Scoped local indexed file search".into(),
+            "asx://tools/asist-seek".into(),
+        ),
+        (
             "Alison Scorpion Review".into(),
             "Hedge + exhibit + date linter".into(),
             "asx://tools/scorpion-review".into(),
@@ -2929,6 +3012,7 @@ fn page_help() -> String {
   <li><code>asx://tools</code> — utilities card grid (Open vs Coming)</li>
   <li><code>asx://stars</code> — virtual file shortcuts (<code>~/.local/share/copper/stars/stars.json</code>). Page, not a modal. Not File Cabinet / FMS. Not Star System (Ctrl+D).</li>
   <li><code>asx://tools/calculator</code> (alias <code>asx://calculator</code>) — built-in calculator</li>
+  <li><code>asx://tools/asist-seek</code> — launches the installed ASIST scoped file-search desktop app</li>
   <li><code>asx://tools/scorpion-review</code> — Alison Scorpion Review (paste-and-lint)</li>
   <li><code>asx://tools/timer</code> — countdown + elapsed (pack-only)</li>
   <li><code>asx://tools/calendar</code> — month grid (pack-only)</li>
@@ -3640,6 +3724,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn asist_seek_is_open_in_tools_and_has_native_launch_route() {
+        let tools = page_tools_index();
+        assert!(
+            tools.contains("ASIST Seek"),
+            "ASIST Seek must be listed in Tools"
+        );
+        assert!(tools.contains("asx://tools/asist-seek"));
+        let route = page_tools("asist-seek");
+        assert!(
+            route.contains("launchAsistSeek"),
+            "the route must expose its native launch action"
+        );
+    }
+
+    #[test]
     fn help_documents_establish_group_and_dnd() {
         let help = page_help();
         assert!(help.contains("Establish Group"));
@@ -3792,6 +3891,7 @@ mod tests {
         let tools_ix = page_tools_index();
         assert!(tools_ix.contains("asx://stars"));
         assert!(tools_ix.contains("asx://tools/calculator"));
+        assert!(tools_ix.contains("asx://tools/asist-seek"));
         assert!(tools_ix.contains("asx://tools/scorpion-review"));
         assert!(tools_ix.contains("asx://tools/timer"));
         assert!(tools_ix.contains("asx://tools/calendar"));
@@ -3821,6 +3921,7 @@ mod tests {
         assert!(!tools_ix.contains("russian_roulette"));
         assert!(tools_ix.contains("asx://games"));
         assert!(page_tools_calculator().contains("Calculator"));
+        assert!(page_tools("asist-seek").contains("launchAsistSeek"));
         assert!(page_tools_scorpion_review().contains("ALISON SCORPION REVIEW"));
         assert!(page_tools_scorpion_review().contains("Alison Scorpion Review"));
         assert!(page_tools("scorpion-review").contains("hedge"));

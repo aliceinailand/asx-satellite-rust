@@ -10,6 +10,10 @@ below for lineage.
 
 ## Unreleased
 
+## ASX Satellite face 0.8.173 — 2026-12-28
+
+- **Tools:** ASIST Seek opens the installed scoped file-search desktop app through its user-level desktop entry.
+
 ## ASX Satellite face 0.8.172 — 2026-12-28
 
 - **Sidebar:** paned width drag no longer reset by startup/sync `size_request` fights.
